@@ -1,10 +1,10 @@
 {
-  "name": "compforge-teamwork",
+  "name": "team-plugins",
   "owner": {
     "name": "compforge"
   },
   "interface": {
-    "displayName": "Compforge Teamwork"
+    "displayName": "team-plugins"
   },
   "plugins": [
     {

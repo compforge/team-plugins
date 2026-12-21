@@ -111,7 +111,7 @@ export async function nativeMembers(run: TeamRun, leader: string, instructions: 
       for (const inbox of members.values()) inbox.drain()
   }
   const endpoint = await listenMcp((socket) => {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.2.0' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.2.1' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -208,7 +208,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.2.0' })
+      const client = new Client({ name: 'teamwork-child', version: '0.2.1' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)

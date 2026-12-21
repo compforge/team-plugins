@@ -9,7 +9,7 @@ import { memberSessions, boardTools, diagnostic, output } from '@compforge/teamw
 
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.2.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.2.1' })
 const sessions = memberSessions([process.env.TEAMWORK_CODEX_ACP || 'codex-acp'], (error) =>
   console.error('Teamwork adapter shutdown failed', error),
 )

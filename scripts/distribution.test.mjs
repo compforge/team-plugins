@@ -69,7 +69,8 @@ test('Codex marketplace ships the bundled plugin and preserves the released vers
     const fileName = '.agents/plugins/marketplace.json'
     const marketplace = JSON.parse(readFileSync(fileName, 'utf8'))
     const entry = marketplace.plugins.find((p) => p.name === 'teamwork')
-    assert.equal(marketplace.name, 'compforge-teamwork')
+    assert.equal(marketplace.name, 'team-plugins')
+    assert.equal(marketplace.interface.displayName, marketplace.name)
     assert.deepEqual(entry.source, {
       source: 'git-subdir',
       url: 'https://github.com/compforge/team-plugins.git',
