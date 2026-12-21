@@ -1,6 +1,6 @@
 # Inspecting a Team
 
-From the repository root run `pnpm build` and `pnpm teamwork inspect`. Open the
+[Install the CLI](../README.md#install-the-cli) and run `teamwork inspect`. Open the
 printed URL on the same machine. The server binds to IPv4 loopback on a random
 port, checks the Host and requires a random path. Treat the URL as private.
 Stop it with Ctrl+C. The page polls the session catalog every two seconds
@@ -108,12 +108,12 @@ Abrupt termination can lose pending writes. A reader ignores an incomplete
 final line until it is terminated. The event file cannot resume a Team.
 
 ```sh
-pnpm teamwork sessions
-pnpm --silent teamwork stats <thread-id>
-pnpm --silent teamwork board <thread-id> > board.md
-pnpm --silent teamwork board <thread-id> --activation <activation-id> --format json
-pnpm --silent teamwork tail <thread-id>
-pnpm teamwork inspect <thread-id>
+teamwork sessions
+teamwork stats <thread-id>
+teamwork board <thread-id> > board.md
+teamwork board <thread-id> --activation <activation-id> --format json
+teamwork tail <thread-id>
+teamwork inspect <thread-id>
 ```
 
 `board` uses Markdown by default. Without `--activation`, it exports every

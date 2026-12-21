@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -26,7 +26,13 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.equal(JSON.parse(run('stats', 'thread').stdout).runs[0].remaining, 3)
   assert.equal(run('stats', '../thread').status, 1)
 
-  const child = spawn(process.execPath, [cli, 'inspect', 'thread'], { cwd })
+  // Exercise the self-contained command away from the checkout and its node_modules.
+  const installed = join(cwd, 'teamwork')
+  await copyFile(new URL('../dist/teamwork', import.meta.url), installed)
+  const check = spawnSync(installed, ['sessions'], { cwd, encoding: 'utf8' })
+  assert.equal(check.status, 0, check.stderr)
+  assert.match(check.stdout, /thread/)
+  const child = spawn(installed, ['inspect', 'thread'], { cwd })
   t.after(() => child.kill())
   const [message] = await once(child.stdout, 'data')
   const url = String(message).match(/http:\/\/127\.0\.0\.1:\d+\/\S+/)[0]

@@ -54,14 +54,28 @@ is needed to run the Leader and collect buffered notices with `team_wait` (zero 
 For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
 then replace the first command with `codex plugin marketplace add "$PWD/dist/codex"`.
 
+## Install the CLI
+
+Run `make install` from the repository root with Node.js 24 and pnpm 10.
+It installs the CLI and embedded Inspector as one executable in
+`~/.local/bin/teamwork`. Add that directory to `PATH` if needed, or choose
+a different location with `make install PREFIX=/your/prefix`.
+Repeat the command to update. Only Node.js is needed at runtime.
+
+```sh
+teamwork --help
+teamwork list
+teamwork sessions
+teamwork inspect
+```
+
 ## Inspect Codex teamwork
 
-With the Codex plugin running, activate a Team. From a source checkout
-[build the CLI](#build-from-source), run `pnpm teamwork inspect` and open the
-printed local URL. Filter the activation list by Team, session, status or
+With the Codex plugin running, activate a Team. Run `teamwork inspect` from
+any directory and open the printed local URL. Filter the activation list by Team, session, status or
 last activity. Open Board to read posts across the selection, or choose a
 single activation to explore its handoffs, subscriptions and timeline.
-Use `pnpm --silent teamwork board <thread-id>` to export a session as Markdown.
+Use `teamwork board <thread-id>` to export a session as Markdown.
 
 To include native Leader coordination, review the two optional Teamwork
 hooks in `/hooks`. They record interaction metadata only.

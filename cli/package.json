@@ -9,5 +9,11 @@
   "dependencies": {
     "@compforge/teamwork": "workspace:*",
     "marked": "^17.0.6"
+  },
+  "scripts": {
+    "bundle": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0"
   }
 }
