@@ -5,13 +5,16 @@
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "build": "tsc -b && pnpm --filter @compforge/dsh-teamwork bundle",
-    "test": "pnpm build && node --test packages/*/test/*.test.mjs",
+    "test": "pnpm build && node --test packages/*/test/*.test.mjs scripts/*.test.mjs",
     "check": "tsc -b",
-    "smoke": "pnpm build && node packages/dsh/test/smoke.mjs"
+    "smoke": "pnpm build && node packages/dsh/test/smoke.mjs",
+    "smoke:git": "pnpm build && node scripts/distribution.mjs"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-plugin-market-index": "0.3.0-rc.4",
     "@types/node": "^24.0.0",
     "prettier": "^3.7.4",
+    "semver": "7.8.5",
     "typescript": "~5.9.3"
   }
 }

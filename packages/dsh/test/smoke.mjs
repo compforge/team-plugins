@@ -7,13 +7,13 @@ import assert from 'node:assert/strict'
 
 const workspace = mkdtempSync(join(tmpdir(), 'teamwork-smoke-'))
 const home = join(workspace, 'home')
-const plugin = fileURLToPath(new URL('../', import.meta.url))
+const plugin = process.argv[2] ?? fileURLToPath(new URL('../', import.meta.url))
 const patch = fileURLToPath(new URL('script.patch.yml', import.meta.url))
 function dsh(...args) {
   const result = spawnSync('dsh', args, {
     cwd: workspace,
     encoding: 'utf8',
-    timeout: 30000,
+    timeout: 120000,
     env: {
       PATH: process.env.PATH,
       HOME: home,

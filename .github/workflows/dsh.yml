@@ -1,0 +1,90 @@
+name: DSH distribution
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsh-distribution-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the package manager and target DSH CLI
+        run: |
+          manager=$(node -p 'require("./package.json").packageManager')
+          version=$(node -p 'require("./packages/dsh/package.json").engines.dsh')
+          npm install --prefix "$RUNNER_TEMP/cli" "$manager" "@deepseek-ai/dsh@$version"
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      - run: make lint
+      - run: make test
+      - name: Install the built plugin from Git and run a headless review
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            node scripts/distribution.mjs "$RUNNER_TEMP/distribution"
+          else
+            node scripts/distribution.mjs
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: dsh-distribution
+          path: ${{ runner.temp }}/distribution/release.bundle
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: verify
+    if: github.repository == 'compforge/teamwork' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dsh-distribution
+          path: ${{ runner.temp }}
+      - name: Publish the two verified histories together
+        run: |
+          git fetch --no-tags "$RUNNER_TEMP/release.bundle" \
+            refs/heads/dist-dsh:refs/heads/dist-dsh refs/heads/gh-pages:refs/heads/gh-pages
+          git push --atomic origin refs/heads/dist-dsh refs/heads/gh-pages
+          mkdir "$RUNNER_TEMP/site"
+          git show gh-pages:index.json > "$RUNNER_TEMP/site/index.json"
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: ${{ runner.temp }}/site
+
+  pages:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

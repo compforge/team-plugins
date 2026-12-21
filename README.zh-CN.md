@@ -12,7 +12,18 @@ Leader 处理分歧、向你提问并判断目标是否达成。
 Teamwork 在 DSH 中实现了 0.1 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
 [查看示例](examples/patch-review/TEAM.md) · [阅读运行机制](docs/architecture.md)
 
-## 本地体验
+## 从 GitHub 安装
+
+首次发布成功后，在 DSH `0.3.0-rc.4` 中任选一种方式安装。
+
+- **插件 → 添加插件**。粘贴 `https://github.com/compforge/teamwork.git#dist-dsh`，安装最新的预构建插件。
+- **插件 → 发现**。先在「实验性插件」中打开「自定义插件索引」，再到「发现」点击「添加索引源」，粘贴 `https://compforge.github.io/teamwork/index.json`。选择 **Teamwork** 安装兼容版本。索引将每个版本固定到具体的 Git 提交，推荐用这种方式接收更新。
+
+插件名为 `@compforge/dsh-teamwork`，DSH 会从配置的安装源下载运行时依赖。
+Team 需要单独添加。把 [devloop 目录](https://github.com/compforge/teams/tree/main/teams/devloop)
+完整复制到可信项目的 `.agents/teams/devloop`，在该项目中开启对话，试试「用 devloop 修复 CSV 的日期过滤问题并验证改动」。
+
+## 从源码构建
 
 使用 Node.js `^24.22.3 || >=26.13.1`、pnpm 10 和 DSH `0.3.0-rc.4`。
 在本仓库根目录执行以下命令。测试使用脚本化模型，无需模型账号。
@@ -21,7 +32,14 @@ Teamwork 在 DSH 中实现了 0.1 草案的 [Board 协作契约](https://github.
 pnpm install --frozen-lockfile
 pnpm test
 pnpm smoke
+pnpm smoke:git
 ```
+
+`pnpm smoke:git` 在临时 Git 仓库中验证预构建插件。
+[分发工作流](.github/workflows/dsh.yml) 会在 PR 中执行这项检查。
+要发布新版，递增 `packages/dsh/package.json` 的 `version`。
+合入 `main` 后，工作流会同时更新 `dist-dsh` 上的插件和 `gh-pages` 上的索引，
+再通过 GitHub Pages（来源选择 GitHub Actions）部署索引。同一版本重跑会保留两个提交。
 
 首次使用请选择一个**新 profile 名称**。第一条命令会重置同名已有 profile。
 如果要装到已有 profile，跳过第一条命令，后面换成已有名称。
