@@ -1,0 +1,14 @@
+{
+  "name": "@compforge/teamwork-acp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "dependencies": {
+    "@compforge/teamwork": "workspace:*",
+    "@modelcontextprotocol/server": "2.6.0",
+    "acpx": "~0.27.0",
+    "zod": "^4.6.7"
+  }
+}

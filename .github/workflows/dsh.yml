@@ -1,4 +1,4 @@
-name: DSH distribution
+name: Plugin distribution
 
 on:
   pull_request:
@@ -64,11 +64,13 @@ jobs:
         with:
           name: dsh-distribution
           path: ${{ runner.temp }}
-      - name: Publish the two verified histories together
+      - name: Publish the verified plugin and index histories together
         run: |
           git fetch --no-tags "$RUNNER_TEMP/release.bundle" \
-            refs/heads/dist-dsh:refs/heads/dist-dsh refs/heads/gh-pages:refs/heads/gh-pages
-          git push --atomic origin refs/heads/dist-dsh refs/heads/gh-pages
+            refs/heads/dist-dsh:refs/heads/dist-dsh \
+            refs/heads/dist-codex:refs/heads/dist-codex \
+            refs/heads/gh-pages:refs/heads/gh-pages
+          git push --atomic origin refs/heads/dist-dsh refs/heads/dist-codex refs/heads/gh-pages
           mkdir "$RUNNER_TEMP/site"
           git show gh-pages:index.json > "$RUNNER_TEMP/site/index.json"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4

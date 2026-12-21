@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
-import { TeamRun, type Team } from '@compforge/teamwork'
+import { TeamRun, type Team, type Seat } from '@compforge/teamwork'
 
 import { codexProvider, type Binding } from './codex.js'
 
@@ -14,10 +14,6 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-export interface Seat {
-  run: TeamRun
-  id: string
-}
 interface Child extends Seat {
   pending?: ReturnType<typeof Promise.withResolvers<SubagentRunEndInfo>>
 }
