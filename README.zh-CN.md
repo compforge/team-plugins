@@ -9,13 +9,23 @@
 Leader 处理分歧、向你提问并判断目标是否达成。
 
 [Teams](https://github.com/compforge/teams) 定义协作规范。
-Teamwork 实现了 0.1 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
+Teamwork 实现了 0.2 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
 [查看示例](examples/patch-review/TEAM.md) · [阅读运行机制](docs/architecture.md)
 
 ## 选择团队
 
 Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/teams/tree/main/teams/shipyard)
 完整复制到可信项目的 `.agents/teams/shipyard`，在该项目中开启对话，试试「用 shipyard 修复 CSV 的日期过滤问题并验证改动」。
+
+## 按成员选择模型和 Harness
+
+可在 `members/shipper/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
+也可以使用 `profile` 引用宿主配置的 ACP 适配器，或用 `native` 选择原生子 Agent。
+不同成员可以使用不同 Harness 或版本。省略文件或填写 `{}` 时使用默认值。
+
+宿主可在 `~/.agents/teamwork.json` 按 `shipyard/shipper` 等角色逐字段覆盖。
+[配置示例](docs/sessions.md#member-profiles) 展示了如何指定不同版本。启动命令只写在宿主配置中。
+原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
 ## Codex 插件
 
@@ -33,8 +43,6 @@ codex plugin add teamwork@team-plugins
 
 Leader 可以让可选任务在后台继续。当前轮结束后，需要新输入才能再次运行 Leader，
 通过 `team_wait`（等待 0 秒）读取积压通知。详见[等待机制](docs/architecture.md#codex-leader)。
-如果需要外部成员，在 MCP 服务的环境中将 `TEAMWORK_CODEX_ACP` 设为已配置登录的可信
-`codex-acp` 可执行文件路径。该服务下的所有成员都会改用 ACP。
 
 本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
 再将上面的第一条命令换成 `codex plugin marketplace add "$PWD/dist/codex"`。
@@ -43,8 +51,8 @@ Leader 可以让可选任务在后台继续。当前轮结束后，需要新输�
 
 在 DSH `0.3.0-rc.4` 中任选一种方式安装。
 
-- **插件 → 添加插件**。粘贴 `https://github.com/compforge/teamwork.git#dist-dsh`，安装最新的预构建插件。
-- **插件 → 发现**。先在「实验性插件」中打开「自定义插件索引」，再到「发现」点击「添加索引源」，粘贴 `https://compforge.github.io/teamwork/index.json`。选择 **Teamwork** 安装兼容版本。索引将每个版本固定到具体的 Git 提交，推荐用这种方式接收更新。
+- **插件 → 添加插件**。粘贴 `https://github.com/compforge/team-plugins.git#dist-dsh`，安装最新的预构建插件。
+- **插件 → 发现**。先在「实验性插件」中打开「自定义插件索引」，再到「发现」点击「添加索引源」，粘贴 `https://compforge.github.io/team-plugins/index.json`。选择 **Teamwork** 安装兼容版本。索引将每个版本固定到具体的 Git 提交，推荐用这种方式接收更新。
 
 插件名为 `@compforge/dsh-teamwork`，DSH 会从配置的安装源下载运行时依赖。
 
@@ -92,22 +100,20 @@ dsh teamwork
 通过时发布 `reviews.approved`。团队空闲后，Leader 对照目标检查结果。
 在聊天中要求退出团队即可结束本次协作。
 
-## DSH 可选的 Codex 开发成员
+## 通过 ACP 启动开发成员
 
-在 DSH 会话中，默认所有成员均由 DSH 执行。要试用 Codex，单独安装
-`@agentclientprotocol/codex-acp`，配置好它使用的账号。
-在 `$DSH_HOME/profiles/teamwork/cordis.patch.yml` 的补丁数组里加入以下配置。
-默认目录是 `~/.dsh`，如果文件内容是空数组 `[]`，直接用下面的内容替换。
+安装并登录支持 ACP 的适配器，例如 `@agentclientprotocol/codex-acp`。
+在 `~/.agents/teamwork.json` 中填写以下内容，将路径替换成本机可执行文件的实际路径。
 
-```yaml
-- id: teamwork
-  config:
-    codexRoles: [patch-review/developer]
-    codexCommand: [codex-acp]
+```json
+{
+  "profiles": {"coding": ["/opt/agents/bin/codex-acp"]},
+  "members": {"shipyard/developer": {"profile": "coding"}}
+}
 ```
 
-命令按参数数组填写，建议指定可信适配器的绝对路径。重启 DSH 后，只有该团队的
-developer 使用 Codex。外部 Agent 会收到团队目标、分工和它主动读取的 Board 内容。
+下次在 Codex 或 DSH 中激活 Shipyard 时，Developer 使用此适配器。
+未指定执行环境的成员使用宿主原生子 Agent。外部 Agent 会收到团队目标、分工和它主动读取的 Board 内容。
 适配器沿用本机 HOME 和 CODEX_HOME 等环境，Teamwork 不读取登录文件。
 外部进程使用自己的沙箱和凭据。当前版本拒绝 ACP 额外权限申请，遇到需要授权的操作
 可能停下。建议先在临时工作副本中试用。

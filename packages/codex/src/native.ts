@@ -109,15 +109,21 @@ export async function nativeMembers(
   leader: string,
   instructions: (role: Role) => string,
   requestChild: () => void,
+  external: ReadonlyMap<string, string[]>,
 ) {
-  const members = new Map(Array.from(run.team.members, ([id, role]) => [id, new Inbox(role)]))
+  const members = new Map(
+    Array.from(
+      [...run.team.members].filter(([id]) => !external.has(id)),
+      ([id, role]) => [id, new Inbox(role)],
+    ),
+  )
   function settled() {
     const status = run.status()
     if (!status.members.some((m) => m.running || m.queued) && !Object.keys(status.questions).length)
       for (const inbox of members.values()) inbox.drain()
   }
   const endpoint = await listenMcp((socket) => {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.2.2' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.3.0' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -145,6 +151,7 @@ export async function nativeMembers(
         role: inbox.role.id,
         instructions:
           instructions(inbox.role) +
+          '\nInvoke your declared write tools via team_call({name, input}).' +
           '\nCall team_next now. Treat ending a role turn as reporting this batch via team_next with batch and result or failure. After team_ask report the blocker as a result. Repeat on wait. End the Codex turn on idle or disconnection.',
       })
     })
@@ -179,7 +186,7 @@ export async function nativeMembers(
         .map(([role, m]) => ({
           role,
           ...(!m.thread
-            ? { invitation: ticket(m) }
+            ? { invitation: ticket(m), model: m.role.config.model }
             : { thread: m.thread, state: m.lost ? 'disconnected' : m.parked ? 'idle' : 'joined' }),
         }))
     },
@@ -218,7 +225,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.2.2' })
+      const client = new Client({ name: 'teamwork-child', version: '0.3.0' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)

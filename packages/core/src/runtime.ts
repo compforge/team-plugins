@@ -101,6 +101,7 @@ export class TeamRun {
       questions: Object.fromEntries(this.questions),
       members: Array.from(this.members, ([id, m]) => ({
         id,
+        config: { ...m.role.config },
         running: m.running,
         queued: m.queue.length,
         lastResult: m.lastResult,

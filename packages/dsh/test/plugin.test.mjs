@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, cp, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, cp, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,10 +19,15 @@ import { Script, reviewScript } from './script.mjs'
 function prompt(agent, text) {
   agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
 }
-async function fixture(t, reply, binding = {}, providerName = 'spawn') {
+async function fixture(t, reply, command, providerName = 'spawn') {
   const ctx = new Context()
   const cwd = await mkdtemp(join(tmpdir(), 'teamwork-test-'))
+  const previous = process.env.HOME
+  const home = join(cwd, 'home')
+  process.env.HOME = home
   t.after(async () => {
+    if (previous === undefined) delete process.env.HOME
+    else process.env.HOME = previous
     await ctx.fiber.dispose()
     await rm(cwd, { recursive: true, force: true })
   })
@@ -38,7 +43,17 @@ async function fixture(t, reply, binding = {}, providerName = 'spawn') {
   await ctx.plugin(SkillRegistry)
   await ctx.plugin(Subagents)
   await ctx.plugin(Spawn, { providerName })
-  await ctx.plugin(plugin, binding)
+  if (command) {
+    await mkdir(join(home, '.agents'), { recursive: true })
+    await writeFile(
+      join(home, '.agents/teamwork.json'),
+      JSON.stringify({
+        profiles: { script: command },
+        members: { 'patch-review/developer': { profile: 'script' } },
+      }),
+    )
+  }
+  await ctx.plugin(plugin)
   const model = new Script(reply)
   ctx.llm.registerAdapter(['script'], model)
   const errors = []
@@ -66,7 +81,7 @@ async function fixture(t, reply, binding = {}, providerName = 'spawn') {
   return { leader, errors, model, tools, ids, settle, cwd }
 }
 test(
-  'native member without board receives its assignment and team_ask only for collaboration',
+  'a native member with no writers retains shared read tools and its model preference',
   { timeout: 15000 },
   async (t) => {
     const { leader, model, settle, cwd, ids } = await fixture(t, ({ sessionId, turn, call }) => {
@@ -75,8 +90,15 @@ test(
         return call('team_activate', { name: 'patch-review', goal: 'Inspect patch', source: 'project' })
       if (turn === 2) return call('team_delegate', { member: 'developer', task: 'Inspect' })
     })
+    const directory = join(cwd, '.agents/teams/patch-review/members')
+    await rm(join(directory, 'developer/tools'), { recursive: true })
     await writeFile(
-      join(cwd, '.agents/teams/patch-review/members/developer.md'),
+      join(directory, 'reviewer/MEMBER.md'),
+      '---\ndescription: Review\n---\nReview changes',
+    )
+    await writeFile(join(directory, 'developer/config.json'), '{"model":"small"}')
+    await writeFile(
+      join(directory, 'developer/MEMBER.md'),
       '---\ndescription: Inspect a patch\n---\nReport observations to the Leader.',
     )
     prompt(leader, 'Use patch-review')
@@ -84,8 +106,9 @@ test(
     assert.equal(ids.length, 1)
     const member = model.requests.find((r) => r.sessionId === ids[0])
     assert.ok(member.tools.some((tool) => tool.name === 'team_ask'))
-    assert.ok(!member.tools.some((tool) => tool.name.startsWith('board_')))
-    assert.doesNotMatch(JSON.stringify(member.messages), /board_post|board_read/)
+    assert.ok(member.tools.some((tool) => tool.name === 'board_search'))
+    assert.ok(!member.tools.some((tool) => tool.name === 'submit-change'))
+    assert.equal(member.model, 'small')
   },
 )
 
@@ -96,7 +119,7 @@ test(
     const { leader, model, settle, ids, tools } = await fixture(
       t,
       (req) => (req.turn === 1 ? reviewScript(req) : undefined),
-      {},
+      undefined,
       'unused',
     )
     prompt(leader, 'Use patch-review')
@@ -115,14 +138,7 @@ test('Leader sees a failure when an external adapter skips MCP setup', { timeout
   const { leader, model, settle, ids } = await fixture(
     t,
     (req) => (req.turn <= 2 ? reviewScript(req) : undefined),
-    {
-      codexRoles: ['patch-review/developer'],
-      codexCommand: [
-        process.execPath,
-        fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
-        '--no-mcp',
-      ],
-    },
+    [process.execPath, fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), '--no-mcp'],
   )
   prompt(leader, 'Use patch-review')
   await settle()
@@ -209,10 +225,10 @@ test(
   'external developer uses one ACP session across two MCP review rounds',
   { timeout: 20000 },
   async (t) => {
-    const { leader, model, ids, settle } = await fixture(t, reviewScript, {
-      codexRoles: ['patch-review/developer'],
-      codexCommand: [process.execPath, fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url))],
-    })
+    const { leader, model, ids, settle } = await fixture(t, reviewScript, [
+      process.execPath,
+      fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+    ])
     prompt(leader, 'Use patch-review')
     await settle()
     const requests = model.requests
@@ -245,18 +261,15 @@ test('Leader can retry after an ACP handshake failure', { timeout: 20000 }, asyn
       }
       return reviewScript(request)
     },
-    {
-      codexRoles: ['patch-review/developer'],
-      codexCommand: [
-        process.execPath,
-        fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
-        join(dir, 'attempt'),
-      ],
-    },
+    [
+      process.execPath,
+      fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+      join(dir, 'attempt'),
+    ],
   )
   prompt(leader, 'Use patch-review')
   await settle()
-  assert.match(JSON.stringify(model.requests.at(-1).messages), /Codex ACP failed/)
+  assert.match(JSON.stringify(model.requests.at(-1).messages), /ACP member failed/)
   prompt(leader, 'Retry now')
   await settle()
   const review = model.requests.filter((r) => r.sessionId !== 'leader').at(-1)

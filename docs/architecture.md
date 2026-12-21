@@ -29,7 +29,7 @@ roles, the agent can match the request against Team descriptions.
 `.agents/teams/<name>/TEAM.md` under the project and the user's home.
 Listing Teams creates neither a TeamRun nor a Board. Equal names require an
 explicit source. Activation loads the selected Team and all listed members,
-validates their grants and binds a new [TeamRun](../packages/core/src/runtime.ts)
+validates their tools and subscriptions and binds a new [TeamRun](../packages/core/src/runtime.ts)
 to the conversation. A definition can serve many conversations. Each activation
 owns its goal, Board, questions, queues and dispatch budget. Two conversations
 using the same Team in the same checkout have independent Boards. A post in
@@ -43,46 +43,37 @@ history. [Session bindings](sessions.md) determine where each role runs.
 
 ## Board contract
 
-A role declares what it can see, what it can publish and what should wake it.
-The [reviewer](../examples/patch-review/members/reviewer.md) can inspect both
-channels and publish only to `reviews`.
+Each participant can look up the original evidence in the current activation.
+`board_list` returns available topics, the caller's subscriptions and up to
+30 posts. Filter by exact topic or pass the last page's cursor as `after`.
+`board_search` adds a case-insensitive substring query across the full post.
+`board_read` retrieves one original post by ID. Joining late, reading and
+searching leave subscriptions unchanged.
 
-```yaml
-board:
-  read: [changes, reviews]
-  write: [reviews]
-  subscribe: [changes.ready]
-```
-
-The [Team Spec](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board)
-applies to the Leader and each member independently. Omitting `board` grants
-no access. A declaration requires both lists, either of which may be empty.
-Assignments, questions and results also work without a Board declaration.
-
-[TeamBoard](../packages/core/src/board.ts) checks each operation against the
-acting role. A reader can list readable channels, read a channel or thread
-and change subscriptions. A writer can post to a channel. A reply requires
-both grants and stays in the original channel. The reviewer therefore opens
-a new post in `reviews` and includes the revision it inspected.
+A role contributes through its own `tools/*.md` files. For example, the
+[developer](../examples/patch-review/members/developer/MEMBER.md) uses
+[submit-change](../examples/patch-review/members/developer/tools/submit-change.md).
+The harness binds the author and topic, validates the object against the
+writer's JSON Schema 2020-12 and appends a snapshot. Each topic has one
+writer. Invalid writes leave history and recipient queues unchanged.
+The loader rejects legacy grants, duplicate writers and unknown subscriptions.
 
 ### Who wakes on a post
 
-1. Activation registers initial subscriptions before any member runs. A
-   subscription matches an exact `channel.event` and requires channel read
-   access. The first `changes.ready` can start a reviewer or reach a waiting
-   [native Codex child](sessions.md#codex-conversation-and-subagents).
-2. After storing a post, TeamBoard combines topic subscribers with prior
-   authors in that thread who have read access. It removes the sender and
-   sends one hint per recipient. Identical text in two posts creates two
-   events. Unsubscribing changes future topic matches and preserves thread
-   participation.
-3. A member's hint goes to its inbox. A Leader's hint becomes a host notice.
-   The hint identifies the thread so the recipient can fetch the relevant
-   content with `board_read` and page forward with `after`. Reading alone
-   does not subscribe the reader.
+1. Activation binds the exact topics in each role's `subscribe` list before
+   any child starts. An omitted list means no Board wakeups.
+2. [TeamBoard](../packages/core/src/board.ts) saves each post in the activation's
+   in-memory history, then sends its ID, author and topic once to each
+   matching subscriber except the author. An unsubscribed role can still
+   look up the post later.
+3. A member's notification enters its serial inbox. A Leader's notification
+   becomes a host notice. Direct assignments, questions, answers, failures
+   and idle notices have separate delivery paths.
 
-Routing follows writes through this activation's in-memory Board. A change
-on disk, a private model response or a post to another Board causes no wake.
+Every role receives the Team's nonempty `authority/{act,inform,consult}.md`
+instructions before working, including on subscription wakeups. These are
+model instructions. The harness still enforces its own permissions. A post
+cannot substitute for human approval.
 
 ## From an inbox to a turn
 
@@ -128,7 +119,7 @@ Wait again for required work. After an interrupted wait, inspect `team_status`.
 For advisory work, start the assigned child and continue the conversation.
 On the next turn or member update, `team_wait` with `seconds: 0` drains
 buffered notices immediately even while unrelated work is still running.
-Use the referenced Board thread to identify the original assignment.
+Use the referenced Board post to identify the original assignment.
 A finished Codex turn requires new input to run the Leader again. Native
 children waiting in `team_next` can receive Board events independently.
 For a new or idle subscriber, the first matching post wakes the Leader to

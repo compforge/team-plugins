@@ -56,11 +56,10 @@ export const reviewScript = ({ turn, text, call }) => {
     if (turn === 6) return call('team_exit', {})
   } else if (text.includes('You are developer')) {
     if (turn === 1 || turn === 3)
-      return call('board_post', { topic: 'changes.ready', text: turn === 1 ? 'patch A' : 'patch B' })
+      return call('submit-change', { text: turn === 1 ? 'patch A' : 'patch B' })
   } else if (text.includes('You are reviewer')) {
-    if (turn === 1 || turn === 4) return call('board_read', { channel: 'changes' })
-    if (turn === 2)
-      return call('board_post', { topic: 'reviews.changes_requested', text: 'Missing case' })
-    if (turn === 5) return call('board_post', { topic: 'reviews.approved', text: 'Approved patch B' })
+    if (turn === 1 || turn === 4) return call('board_list', { topic: 'changes.ready' })
+    if (turn === 2) return call('request-changes', { text: 'Missing case' })
+    if (turn === 5) return call('approve', { text: 'Approved patch B' })
   }
 }

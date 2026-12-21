@@ -5,14 +5,12 @@ import { isAbsolute } from 'node:path'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { TeamRun, discover, guidance, loadTeam, type Role, type Team } from '@compforge/teamwork'
-import { memberSessions, boardTools, diagnostic, output } from '@compforge/teamwork-acp'
+import { resolveProfiles, memberSessions, boardTools, diagnostic, output } from '@compforge/teamwork-acp'
 
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.2.2' })
-const sessions = memberSessions([process.env.TEAMWORK_CODEX_ACP || 'codex-acp'], (error) =>
-  console.error('Teamwork adapter shutdown failed', error),
-)
+const server = new McpServer({ name: 'teamwork-leader', version: '0.3.0' })
+const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
 let stopping = false
@@ -43,15 +41,16 @@ class Activation {
   private childRequested = false
   private wake?: () => void
 
-  constructor(team: Team, goal: string, cwd: string) {
+  constructor(team: Team, goal: string, cwd: string, commands: Map<string, string[]>) {
     const run: TeamRun = new TeamRun(team, goal, {
       run: async (role, input, signal) => {
-        if (this.native) return this.native.dispatch(role, input)
+        const command = commands.get(role.id)
+        if (!command) return this.native!.dispatch(role, input)
         const instructions =
           guidance({ run, id: role.id }, skills(role)) +
           '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Team. Report denied permissions or missing tools.'
         try {
-          return await sessions.dispatch(run, role, cwd, input, instructions, signal)
+          return await sessions.dispatch(run, role, command, cwd, input, instructions, signal)
         } catch (error) {
           throw new Error(diagnostic(error), { cause: error })
         }
@@ -149,16 +148,18 @@ server.registerTool(
         matches.length ? 'Specify project or user as source' : 'Team unavailable. See team_list.',
       )
     const team = await loadTeam(matches[0]!)
+    const commands = await resolveProfiles(team)
     ctx.mcpReq.signal.throwIfAborted()
     if (stopping) throw new Error('Teamwork is shutting down')
     if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Team before switching')
-    const seat = new Activation(team, args.goal, directory)
-    if (!process.env.TEAMWORK_CODEX_ACP) {
+    const seat = new Activation(team, args.goal, directory, commands)
+    if (commands.size < team.members.size) {
       seat.native = await nativeMembers(
         seat.run,
         id,
         (role) => guidance({ run: seat.run, id: role.id }, skills(role)),
         () => seat.requestChild(),
+        commands,
       )
       if (stopping || ctx.mcpReq.signal.aborted || leaders.has(id) || children.has(id)) {
         await seat.close()
@@ -166,7 +167,15 @@ server.registerTool(
       }
     }
     leaders.set(id, seat)
-    console.error('Teamwork activated', team.name, seat.run.id, seat.native ? 'native' : 'acp')
+    console.error(
+      'Teamwork activated',
+      team.name,
+      seat.run.id,
+      'ACP members',
+      commands.size,
+      'native members',
+      team.members.size - commands.size,
+    )
     return output({
       activation: seat.run.id,
       team: team.name,
@@ -176,9 +185,9 @@ server.registerTool(
         { run: seat.run, id: 'leader' },
         skills(team.leader),
         (seat.native
-          ? 'Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. '
+          ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. '
           : '') +
-          'Wait for required work with team_wait. Once advisory work is running, report it as pending and continue the conversation. Use team_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
+          'Invoke your declared write tools via team_call({name, input}). Wait for required work with team_wait. Once advisory work is running, report it as pending and continue the conversation. Use team_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
       ),
     })
   },

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { McpServer, type ServerContext, type CallToolResult } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
-import type { Seat, Access } from '@compforge/teamwork'
+import type { Seat } from '@compforge/teamwork'
 
 const str = z.string().min(1)
 const opt = str.optional()
@@ -17,7 +17,7 @@ type Forward = (tool: string, args: Record<string, unknown>) => Promise<CallTool
 export function boardTools(
   mcp: McpServer,
   resolve: (ctx: ServerContext) => Seat | Forward,
-  access?: Access,
+  bound?: Seat,
 ) {
   // The same tool schemas serve local roles and native children connected to a Team over MCP.
   async function call(
@@ -29,57 +29,64 @@ export function boardTools(
     const seat = resolve(ctx)
     return typeof seat === 'function' ? seat(name, args) : output(await local(seat))
   }
-  if (!access || access.read.length) {
-    mcp.registerTool(
-      'board_list',
-      {
-        description: 'List readable channels and subscriptions.',
-        inputSchema: z.object({}),
-      },
-      (args, ctx) => call(ctx, 'board_list', args, ({ run, id }) => run.board.list(id)),
-    )
-    mcp.registerTool(
-      'board_read',
-      {
-        description: 'Read a shared channel or a specific thread.',
-        inputSchema: z.object({ channel: str, thread: opt, after: opt }),
-      },
-      (args, ctx) =>
-        call(ctx, 'board_read', args, ({ run, id }) =>
-          run.board.read(id, args.channel, args.thread, args.after),
-        ),
-    )
-    for (const enabled of [true, false]) {
-      mcp.registerTool(
-        enabled ? 'board_subscribe' : 'board_unsubscribe',
-        {
-          description: enabled ? 'Wake on channel.event.' : 'Stop subscribing to channel.event.',
-          inputSchema: z.object({ topic: str }),
+  const filters = { topic: opt, after: opt }
+  mcp.registerTool(
+    'board_list',
+    {
+      description: 'List Board topics and posts, optionally filtering by exact topic and cursor.',
+      inputSchema: z.object(filters),
+    },
+    (args, ctx) =>
+      call(ctx, 'board_list', args, ({ run, id }) => run.board.list(id, args.topic, args.after)),
+  )
+  mcp.registerTool(
+    'board_search',
+    {
+      description: 'Search original Board posts, including task labels and evidence.',
+      inputSchema: z.object({ ...filters, query: str }),
+    },
+    (args, ctx) =>
+      call(ctx, 'board_search', args, ({ run, id }) =>
+        run.board.list(id, args.topic, args.after, args.query),
+      ),
+  )
+  mcp.registerTool(
+    'board_read',
+    { description: 'Read the original post by ID.', inputSchema: z.object({ id: str }) },
+    (args, ctx) => call(ctx, 'board_read', args, ({ run, id }) => run.board.read(id, args.id)),
+  )
+  if (bound) {
+    const { run, id } = bound
+    for (const tool of run.role(id).writers.values()) {
+      // Standard Schema exposes the original JSON Schema. The Board validates every call.
+      const inputSchema = {
+        '~standard': {
+          version: 1 as const,
+          vendor: 'teamwork',
+          validate: (value: unknown) => ({ value }),
+          jsonSchema: { input: () => tool.input, output: () => tool.input },
         },
-        (args, ctx) =>
-          call(ctx, enabled ? 'board_subscribe' : 'board_unsubscribe', args, ({ run, id }) =>
-            run.board.subscribe(id, args.topic, enabled),
-          ),
+      }
+      mcp.registerTool(tool.name, { description: tool.description, inputSchema }, (args) =>
+        output(run.board.publish(id, tool.name, args)),
       )
     }
-  }
-  if (!access || access.write.length) {
+  } else {
+    // Codex shares a static MCP catalog across threads. Resolve the writer on the bound seat.
     mcp.registerTool(
-      'board_post',
+      'team_call',
       {
-        description: 'Publish to channel.event, optionally replying in a thread.',
-        inputSchema: z.object({ topic: str, text: str, replyTo: opt }),
+        description: 'Invoke one named write tool from your role instructions with its declared input.',
+        inputSchema: z.strictObject({ name: str, input: z.record(z.string(), z.unknown()) }),
       },
       (args, ctx) =>
-        call(ctx, 'board_post', args, ({ run, id }) =>
-          run.board.post(id, args.topic, args.text, args.replyTo),
-        ),
+        call(ctx, 'team_call', args, ({ run, id }) => run.board.publish(id, args.name, args.input)),
     )
   }
 }
 function tools({ run, id }: Seat) {
   const mcp = new McpServer({ name: 'teamwork', version: '0.1.0' })
-  boardTools(mcp, () => ({ run, id }), run.role(id).board)
+  boardTools(mcp, () => ({ run, id }), { run, id })
   mcp.registerTool(
     'team_ask',
     {

@@ -7,6 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 const client = new Client({ name: 'test-member', version: '1.0.0' })
 let role
 let revision = 0
+let selected
 function send(message) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
 }
@@ -21,8 +22,23 @@ async function handle(method, params) {
   if (method === 'session/new') {
     const config = params.mcpServers.find((s) => s.name === 'teamwork')
     await client.connect(new StdioClientTransport({ command: config.command, args: config.args }))
-    return { sessionId: 'test-session' }
+    return {
+      sessionId: 'test-session',
+      models: {
+        currentModelId: 'standard',
+        availableModels: [
+          { modelId: 'standard', name: 'Standard' },
+          { modelId: 'quick', name: 'Quick' },
+        ],
+      },
+    }
   }
+  if (method === 'session/set_model') {
+    assert.equal(params.modelId, 'quick')
+    selected = params.modelId
+    return {}
+  }
+  if (process.argv.includes('--expect-quick')) assert.equal(selected, 'quick')
   assert.equal(method, 'session/prompt')
   const input = JSON.stringify(params.prompt)
   if (!role) {
@@ -40,13 +56,12 @@ async function handle(method, params) {
       return { stopReason: 'end_turn' }
     }
     assert.match(input, revision ? /reviews.changes_requested/ : /Leader answer.*CSV/)
-    await call('board_post', { topic: 'changes.ready', text: 'patch ' + ++revision })
+    await call('submit-change', { text: 'patch ' + ++revision })
   } else {
     assert.match(input, /changes.ready/)
-    const changes = await call('board_read', { channel: 'changes' })
+    const changes = await call('board_list', { topic: 'changes.ready' })
     assert.match(JSON.stringify(changes), new RegExp('patch ' + ++revision))
-    await call('board_post', {
-      topic: revision === 1 ? 'reviews.changes_requested' : 'reviews.approved',
+    await call(revision === 1 ? 'request-changes' : 'approve', {
       text: 'review ' + revision,
     })
   }

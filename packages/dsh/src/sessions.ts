@@ -1,3 +1,4 @@
+import { resolveProfiles } from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -6,7 +7,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import { TeamRun, type Team, type Seat } from '@compforge/teamwork'
 
-import { codexProvider, type Binding } from './codex.js'
+import { acpProvider } from './acp.js'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -19,12 +20,8 @@ interface Child extends Seat {
 }
 
 /** Owns the binding between a logical Team member and a DSH child across cold resumes. */
-export function nativeSessions(
-  ctx: Context,
-  binding: Binding,
-  guidance: (seat: Seat, skills: string) => string,
-) {
-  const codex = codexProvider(ctx, binding)
+export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: string) => string) {
+  const acp = acpProvider(ctx)
   const leaders = new Map<Agent, TeamRun>()
   const children = new Map<SessionId, Child>()
   const settling = new WeakSet<Agent>()
@@ -41,7 +38,7 @@ export function nativeSessions(
     leaders.delete(parent)
 
     run.close()
-    codex.close(run)
+    acp.close(run)
     for (const [id, child] of children) {
       if (child.run !== run) continue
       children.delete(id)
@@ -55,10 +52,14 @@ export function nativeSessions(
     ctx.logger.info('teamwork exit %s', run.id)
   }
 
-  function activate(parent: Agent, team: Team, goal: string) {
+  async function activate(parent: Agent, team: Team, goal: string, signal: AbortSignal) {
+    const commands = await resolveProfiles(team)
+    signal.throwIfAborted()
     if (seat(parent)) throw new Error('Exit the current Team before activating another')
     for (const role of team.members.values()) {
-      if (codex.matches(team.name, role.id)) continue
+      if (commands.has(role.id)) continue
+      if (role.config.model && !ctx.subagents.getProvider('spawn')?.capabilities.agentOptions)
+        throw new Error(role.id + ' requires native model selection')
       if (!ctx.subagents.getProvider('spawn')?.continuable)
         throw new Error(
           `${team.name}/${role.id} requires a continuable DSH spawn provider for follow-ups and wakeups`,
@@ -68,7 +69,8 @@ export function nativeSessions(
     const run: TeamRun = new TeamRun(team, goal, {
       async run(role, input, signal) {
         signal.throwIfAborted()
-        if (codex.matches(team.name, role.id)) {
+        const command = commands.get(role.id)
+        if (command) {
           const skills = role.skills.length
             ? 'Check your own skill catalog for ' +
               role.skills.join(', ') +
@@ -77,7 +79,7 @@ export function nativeSessions(
           const instructions =
             guidance({ run, id: role.id }, skills) +
             '\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.'
-          return codex.dispatch(parent, run, role, input, instructions, signal)
+          return acp.dispatch(parent, run, role, command, input, instructions, signal)
         }
         let childId = sessions.get(role.id)
         if (!childId) {
@@ -92,6 +94,7 @@ export function nativeSessions(
               childId,
               parent,
               provider: 'spawn',
+              agentOptions: role.config.model ? { model: role.config.model } : undefined,
               label: team.name + ' / ' + role.id,
               signal,
               prompt: [{ type: 'text', text: input }],

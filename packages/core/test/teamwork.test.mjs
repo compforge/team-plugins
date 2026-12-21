@@ -1,11 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, mkdir, writeFile, symlink } from 'node:fs/promises'
+import { mkdtemp, cp, rm, mkdir, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
-import { discover, loadTeam, TeamRun } from '../dist/index.js'
+import { discover, loadTeam, guidance, TeamRun } from '../dist/index.js'
 
 const example = {
   source: 'project',
@@ -48,12 +48,12 @@ test('catalog preserves both sources and validates members only on activation', 
     await symlink(example.directory, join(path, example.name))
   }
   const bad = join(base, '.agents/teams/bad')
-  await mkdir(join(bad, 'members'), { recursive: true })
+  await mkdir(join(bad, 'members/x'), { recursive: true })
   await writeFile(
     join(bad, 'TEAM.md'),
     '---\nname: bad\ndescription: demo\nmembers: [x]\n---\nInstructions',
   )
-  await symlink(join(example.directory, 'TEAM.md'), join(bad, 'members/x.md'))
+  await symlink(join(example.directory, 'TEAM.md'), join(bad, 'members/x/MEMBER.md'))
   const catalog = await discover(base, home)
   assert.deepEqual(catalog.errors, [])
   assert.deepEqual(
@@ -61,10 +61,13 @@ test('catalog preserves both sources and validates members only on activation', 
     ['project', 'user'],
   )
   assert.doesNotMatch(JSON.stringify(catalog), /Own the edits/)
-  await assert.rejects(loadTeam(catalog.entries.find((e) => e.name === 'bad')), /members.*x.md.*escapes/)
+  await assert.rejects(
+    loadTeam(catalog.entries.find((e) => e.name === 'bad')),
+    /members.*x.*MEMBER.md.*escapes/,
+  )
 })
 
-test('plain 0.1 roles, warnings, malformed Teams and invalid subscriptions', async (t) => {
+test('plain 0.2 roles, warnings, malformed Teams and invalid subscriptions', async (t) => {
   const directory = await folder(t)
   const load = () => loadTeam({ ...example, directory })
   const define = (head, body = 'Instructions') =>
@@ -80,13 +83,10 @@ test('plain 0.1 roles, warnings, malformed Teams and invalid subscriptions', asy
     valid + '\nspec: "2"',
     valid + '\nname: other',
     valid + '\nskills: [false]',
-    valid + '\nboard: {read: [], write: [], subscribe: [changes.ready]}',
-    valid + '\nboard: {read: [changes]}',
-    valid + '\nboard: {read: [], write: [], admin: true}',
-    valid + '\nboard: {read: [changes, changes], write: []}',
-    valid + '\nboard: {read: [changes], write: [], subscribe: [changes.ready.now]}',
-    valid + '\nboard: {read: [changes], write: [], subscribe: [changes.ready, changes.ready]}',
-    valid + '\nboard: {read: [], write: ["*"]}',
+    valid + '\nboard: {}',
+    valid + '\nsubscribe: [changes.ready, changes.ready]',
+    valid + '\nsubscribe: [changes.ready.now]',
+    valid + '\nspec: "0.1"',
   ]) {
     await define(head)
     await assert.rejects(load(), /TEAM.md/)
@@ -94,88 +94,90 @@ test('plain 0.1 roles, warnings, malformed Teams and invalid subscriptions', asy
   await define(valid, '   ')
   await assert.rejects(load(), /body/)
   await define(valid + '\nfuture: true')
-  await assert.rejects(load(), /members.*writer.md/)
-  await mkdir(join(directory, 'members'))
+  await assert.rejects(load(), /members.*writer.*MEMBER.md/)
+  await mkdir(join(directory, 'members/writer'), { recursive: true })
   await writeFile(
-    join(directory, 'members/writer.md'),
+    join(directory, 'members/writer/MEMBER.md'),
     '---\ndescription: Write\nskills: [edit]\n---\nWrite a brief',
   )
   const team = await load()
   assert.match(team.warnings[0], /future/)
   assert.deepEqual(team.members.get('writer').skills, ['edit'])
   assert.deepEqual(team.leader.skills, [])
-  for (const role of [team.leader, team.members.get('writer')])
-    assert.deepEqual(role.board, { read: [], write: [], subscribe: [] })
-  await define(valid + '\nboard: {read: [notes], write: [notes]}')
-  const { run, calls } = await setup(t, undefined, 8, await load())
-  const post = await run.board.post('leader', 'notes.private', 'draft')
-  assert.throws(() => run.board.list('writer'), /cannot list/)
-  await assert.rejects(run.board.read('writer', 'notes', post.id), /cannot read/)
-  await assert.rejects(run.board.post('writer', 'notes.reply', 'text'), /cannot write/)
-  assert.throws(() => run.board.subscribe('writer', 'notes.private', true), /cannot read/)
-  run.delegate('writer', 'Prepare a draft')
-  await tick()
-  assert.deepEqual(
-    calls.map((c) => c.id),
-    ['writer'],
-  )
+  for (const role of [team.leader, team.members.get('writer')]) {
+    assert.equal(role.writers.size, 0)
+    assert.deepEqual(role.subscribe, [])
+    assert.deepEqual(role.config, {})
+  }
+  await define(valid + '\nsubscribe: [notes.created]')
+  await assert.rejects(load(), /no writer for notes.created/)
 })
 
-test('channel access is checked for reads, replies, subscriptions and writes', async (t) => {
-  const team = await loadTeam(example)
-  team.leader.board = { read: ['secret'], write: ['secret'], subscribe: [] }
-  const { run, calls } = await setup(t, undefined, 8, team)
-  const hidden = await run.board.post('leader', 'secret.note', 'private')
-  await assert.rejects(run.board.read('reviewer', 'secret'), /cannot read/)
-  await assert.rejects(run.board.read('developer', 'changes', hidden.id), /Thread not in channel/)
-  await assert.rejects(
-    run.board.post('developer', 'changes.ready', 'reply', hidden.id),
-    /original channel/,
-  )
-  await assert.rejects(run.board.post('developer', 'reviews.approved', 'no'), /cannot write/)
-  assert.throws(() => run.board.subscribe('developer', 'secret.note', true), /cannot read/)
-  assert.deepEqual(run.board.list('reviewer').channels, ['changes', 'reviews'])
-  assert.deepEqual(run.board.list('leader').channels, ['secret'])
-  assert.equal(calls.length, 0)
+test('validate local definitions, one writer per topic, authority and member configuration', async (t) => {
+  const directory = await folder(t)
+  await cp(example.directory, directory, { recursive: true })
+  const load = () => loadTeam({ ...example, directory })
+  const member = join(directory, 'members/developer')
+  await mkdir(join(directory, 'authority'))
+  await writeFile(join(directory, 'authority/consult.md'), 'Ask before publishing')
+  await writeFile(join(member, 'config.json'), '{"profile":"fast","model":"small"}')
+  const team = await load()
+  assert.deepEqual(team.members.get('developer').config, { profile: 'fast', model: 'small' })
+  const { run } = await setup(t, undefined, 8, team)
+  for (const id of ['leader', 'reviewer', 'developer'])
+    assert.match(guidance({ run, id }, ''), /Ask before publishing/)
+  await writeFile(join(member, 'config.json'), '{"command":"untrusted"}')
+  await assert.rejects(load(), /config.json.*command/)
+  await writeFile(join(member, 'config.json'), '{}')
+  const path = join(member, 'tools/another.md')
+  for (const [topic, schema, pattern] of [
+    ['changes.ready', 'type: object', /Duplicate writer/],
+    ['changes.other', 'type: string', /object input/],
+    ['changes.other', 'type: object, required: 1', /schema is invalid/],
+    ['changes.other', 'type: object, $ref: "https:\/\/example.org/schema"', /Only local/],
+  ]) {
+    await writeFile(
+      path,
+      `---\nname: another\ndescription: extra\noperation: write\ntopic: ${topic}\ninput: {${schema}}\n---\nInstructions`,
+    )
+    await assert.rejects(load(), pattern)
+  }
 })
-test('topic filtering, dynamic subscriptions, thread replies and no self-wake', async (t) => {
-  const team = await loadTeam(example)
-  team.leader.board.write = ['changes']
-  const { run, calls } = await setup(t, undefined, 8, team)
-  const post = await run.board.post('developer', 'changes.draft', 'draft')
-  await tick()
-  assert.equal(calls.length, 0)
-  run.board.subscribe('reviewer', 'changes.draft', true)
-  await run.board.post('developer', 'changes.draft', 'draft update')
-  await tick()
-  run.board.subscribe('reviewer', 'changes.draft', false)
-  await run.board.post('developer', 'changes.draft', 'update 2')
-  run.board.subscribe('developer', 'changes.detail', true)
-  await run.board.post('leader', 'changes.detail', 'decision', post.id)
-  await tick()
-  assert.deepEqual(
-    calls.map((c) => c.id),
-    ['reviewer', 'developer'],
-  )
-  const page = await run.board.read('developer', 'changes', post.id)
 
-  assert.equal(page.messages[0].text, 'decision')
-  assert.equal(page.root.text, 'draft')
+test('read history without grants or side effects, reject unauthorized and invalid writes', async (t) => {
+  const { run, calls } = await setup(t)
+  const b = run.board
+  assert.throws(() => b.publish('leader', 'approve', { text: 'forged' }), /cannot write/)
+  for (const input of [{}, { text: '' }, { text: 'ok', topic: 'other' }])
+    assert.throws(() => b.publish('developer', 'submit-change', input))
+  assert.deepEqual(b.list('leader').messages, [])
+  const post = b.publish('reviewer', 'approve', { text: 'Original wording' })
+  post.input.text = 'changed'
+  const result = b.list('leader', undefined, undefined, 'original')
+  assert.equal(result.messages[0].input.text, 'Original wording')
+  assert.deepEqual(b.read('developer', post.id), result.messages[0])
+  for (let i = 0; i < 30; i++) b.publish('reviewer', 'approve', { text: 'item ' + i })
+  const first = b.list('leader')
+  assert.equal(first.messages.length, 30)
+  assert.equal(b.list('developer', undefined, first.cursor).messages.length, 1)
+  await tick()
+  assert.deepEqual(calls, [])
+  const other = await setup(t)
+  assert.throws(() => other.run.board.read('leader', post.id), /Unknown/)
+  assert.throws(() => other.run.board.list('leader', undefined, first.cursor), /cursor/)
 })
-test('Board grants are independent and subscribers receive each revision in their own activation', async (t) => {
-  const team = await loadTeam(example)
-  team.members.get('developer').board = { read: [], write: ['changes'], subscribe: [] }
+
+test('only exact subscribers wake and busy members keep every message reference', async (t) => {
   const gate = Promise.withResolvers()
-  const { run, calls } = await setup(t, () => gate.promise, 8, team)
-  const first = await run.board.post('developer', 'changes.ready', 'A')
+  const { run, calls } = await setup(t, () => gate.promise)
+  const publish = (text) => run.board.publish('developer', 'submit-change', { text })
+  const first = publish('A')
   await tick()
   assert.equal(calls.length, 1)
   assert.ok(calls[0].input.includes(first.id))
-  assert.equal((await run.board.read('reviewer', 'changes', first.id)).root.text, 'A')
-  await assert.rejects(run.board.read('developer', 'changes', first.id), /cannot read/)
-  await assert.rejects(run.board.post('leader', 'changes.ready', 'denied'), /cannot write/)
-  const second = await run.board.post('developer', 'changes.ready', 'B')
-  const third = await run.board.post('developer', 'changes.ready', 'C')
+  assert.equal(run.board.read('reviewer', first.id).input.text, 'A')
+  const second = publish('B'),
+    third = publish('C')
   await tick()
   assert.equal(calls.length, 1)
   gate.resolve('done')
@@ -185,13 +187,9 @@ test('Board grants are independent and subscribers receive each revision in thei
     ['reviewer', 'reviewer'],
   )
   assert.ok(calls[1].input.includes(second.id) && calls[1].input.includes(third.id))
-  assert.doesNotMatch(calls[1].input, new RegExp(first.id))
-  run.board.subscribe('reviewer', 'changes.draft', true)
+  assert.ok(!calls[1].input.includes(first.id))
   run.close()
   assert.throws(() => run.board.list('reviewer'), /abort/i)
-  const other = await setup(t)
-  assert.deepEqual(other.run.board.list('reviewer').subscriptions, ['changes.ready'])
-  assert.deepEqual((await other.run.board.read('reviewer', 'changes')).messages, [])
 })
 
 test('one serial inbox per role, parallel roles and a single idle notice', async (t) => {
@@ -238,7 +236,7 @@ test('closing cancels work and suppresses late results', async (t) => {
   gate.resolve('late result')
   await tick()
   assert.deepEqual(notices, [])
-  await assert.rejects(run.board.post('developer', 'changes.ready', 'late'), /abort/i)
+  assert.throws(() => run.board.publish('developer', 'submit-change', { text: 'late' }), /abort/i)
 })
 test('failure and exhausted budget reach the Leader without an event loop', async (t) => {
   const { run, notices, calls } = await setup(
@@ -256,4 +254,16 @@ test('failure and exhausted budget reach the Leader without an event loop', asyn
   assert.equal(calls.length, 1)
   assert.equal(run.status().paused, true)
   assert.match(notices[1], /budget exhausted/)
+})
+
+test('an author subscribed to its own topic stays idle and reading does not subscribe', async (t) => {
+  const team = await loadTeam(example)
+  team.members.get('reviewer').subscribe.push('reviews.approved')
+  const { run, calls, notices } = await setup(t, undefined, 8, team)
+  const first = run.board.publish('reviewer', 'approve', { text: 'first' })
+  run.board.read('leader', first.id)
+  run.board.publish('reviewer', 'approve', { text: 'second' })
+  await tick()
+  assert.deepEqual(calls, [])
+  assert.deepEqual(notices, [])
 })
