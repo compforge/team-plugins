@@ -93,5 +93,5 @@ export async function inspect(session?: string) {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Inspector did not start')
   const host = '127.0.0.1:' + address.port
-  console.log('Teamwork Inspector  http://' + host + prefix)
+  return 'http://' + host + prefix
 }
