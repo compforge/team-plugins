@@ -8,7 +8,7 @@ import {
 import type { Role, TeamRun, Seat } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
-export { boardTools, output } from './mcp.js'
+export { boardTools, output, listenMcp } from './mcp.js'
 
 class MissingMemberTools extends Error {}
 

@@ -23,13 +23,17 @@ with different roles, topics and completion criteria.
 
 ## From a definition to a live Team
 
+Ordinary requests stay with the current agent. For a goal that needs several
+roles, the agent can match the request against Team descriptions.
 [Discovery](../packages/core/src/loader.ts) looks for
 `.agents/teams/<name>/TEAM.md` under the project and the user's home.
-Listing Teams leaves the conversation unchanged. Equal names require an
+Listing Teams creates neither a TeamRun nor a Board. Equal names require an
 explicit source. Activation loads the selected Team and all listed members,
 validates their grants and binds a new [TeamRun](../packages/core/src/runtime.ts)
 to the conversation. A definition can serve many conversations. Each activation
-owns its goal, Board, questions, queues and dispatch budget.
+owns its goal, Board, questions, queues and dispatch budget. Two conversations
+using the same Team in the same checkout have independent Boards. A post in
+one conversation cannot wake a subscriber in the other.
 
 The original request stays with the Leader. The Leader chooses a goal safe to
 share. Each member receives [role guidance](../packages/core/src/guidance.ts),
@@ -65,7 +69,8 @@ a new post in `reviews` and includes the revision it inspected.
 
 1. Activation registers initial subscriptions before any member runs. A
    subscription matches an exact `channel.event` and requires channel read
-   access. The first `changes.ready` can start a reviewer with no session yet.
+   access. The first `changes.ready` can start a reviewer or reach a waiting
+   [native Codex child](sessions.md#codex-conversation-and-subagents).
 2. After storing a post, TeamBoard combines topic subscribers with prior
    authors in that thread who have read access. It removes the sender and
    sends one hint per recipient. Identical text in two posts creates two
@@ -120,13 +125,16 @@ the turn open with `team_wait`. The server buffers notices even if they arrive
 before the call. A wait returns current status and drains notices on a
 notification, open question, pause, idle state or timeout (up to 45 seconds).
 Wait again if work continues. After an interrupted wait, inspect `team_status`.
-A finished Codex turn requires new input to run the Leader again. Member routing can continue
-while the server and activation remain live.
+A finished Codex turn requires new input to run the Leader again. Native
+children waiting in `team_next` can receive Board events independently.
+After the Team goes idle, the Leader uses Codex to resume the same children
+for another round.
 
 ### Ending an activation
 
 Delivering a result leaves the Team available for follow-ups. `team_exit`
-cancels work, releases member sessions and closes the Board. Switching Teams
+cancels routing and closes the Board. The Leader also closes or interrupts
+native Codex children through Codex. Switching Teams
 requires exiting first. A fresh activation has a fresh identity. Losing the
 host process also loses the activation, even when the harness retains a
 transcript.

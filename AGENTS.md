@@ -5,8 +5,9 @@ have open. The current agent becomes the Leader and handles follow-ups. Each
 member works in its own session. Members share selected work through a Board
 and can wake each other without a Leader turn.
 
-For Codex, design for one parent thread with the Leader's members as native
-subagents. The plugin currently manages members in separate ACP sessions.
+Keep ordinary work in the current thread. Activation creates a Board shared
+by roles in that conversation. Two threads in the same project must never
+share messages or wakeups. Codex uses native subagents by default.
 
 ## Where changes belong
 
@@ -21,7 +22,8 @@ packages/
   dsh/src/                 Cordis plugin, DSH sessions and external role selection
   codex/
     plugin/                Leader Skill, plugin manifest and MCP launch config
-    src/server.ts          Leader tools, thread bindings and waiting
+    src/server.ts          Thread bindings, activation and Leader tools
+    src/native.ts          Child invitations, role bindings and inbox delivery
   acp/src/                 Persistent Codex member sessions and their MCP tools
 scripts/distribution.mjs   Git packages and marketplace indexes
 ```

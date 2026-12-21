@@ -23,21 +23,24 @@ ask “Use shipyard to fix the CSV date filter and verify the change.”
 
 ## Codex plugin
 
-Use Codex CLI with plugin support (tested with 0.179.0), Node.js 24 and a
-separately installed, authenticated `@agentclientprotocol/codex-acp`. Both
-`node` and `codex-acp` must be on the plugin's PATH. Install the published plugin with these commands.
+Use Codex CLI with plugins and native subagents (tested with 0.179.0).
+Put Node.js 24 on the plugin's PATH and install the published plugin.
 
 ```sh
 codex plugin marketplace add compforge/teamwork --ref dist-codex
 codex plugin add teamwork@compforge-teamwork
 ```
 
-Start a new Codex conversation in the project and ask “Use Teamwork to list
-Teams”, then delegate a goal. The current thread leads. Each member runs
-through its own local ACP session with access to the workspace and its own
-sandbox. Only use trusted Teams. `team_wait` delivers notices during an active
-turn. A finished Codex turn cannot be restarted by this plugin. See
-[how waiting works](docs/architecture.md#codex-leader).
+Keep using Codex normally. Try “List my Teams”, then “Use shipyard to fix
+the CSV filter and verify it.” The current conversation becomes the Leader.
+It starts native Codex subagents and shares a Board with them. A second
+conversation in the same project gets its own Board. Use trusted Teams.
+
+The Leader waits for updates during an active turn. After a finished turn,
+new input is needed to run the Leader again. See [how waiting works](docs/architecture.md#codex-leader).
+For external members, set `TEAMWORK_CODEX_ACP` in the MCP server environment
+to a trusted, authenticated `codex-acp` executable. This selects ACP for
+all members of that server.
 
 For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
 then replace the first command with `codex plugin marketplace add "$PWD/dist/codex"`.
@@ -126,7 +129,7 @@ checkout first.
 
 - One active Team per live root session and one session per member role.
 - The Board, bindings, questions and dispatch budget live in memory. Exiting
-  the Team, disposing the root or restarting DSH ends the activation.
+  the Team, disposing the root or losing the plugin process ends the activation.
 - The example is a collaboration recipe. Review quality and delivery decisions
   depend on the agents. Neither installation nor activation grants approval
   to push, merge or deploy.

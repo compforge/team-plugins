@@ -11,36 +11,51 @@ the DSH Leader.
 
 | Leader conversation | Where TeamRun lives | Where members run |
 | --- | --- | --- |
-| Codex thread | Local stdio MCP server started by the plugin | Separate Codex sessions via ACP |
+| Codex thread | Local stdio MCP server started by the plugin | Native Codex subagents by default, optional ACP |
 | DeepSeek Harness (DSH) root | In-process Cordis plugin | Native DSH children by default, Codex via ACP for selected roles |
 
 ## Codex conversation and subagents
 
-The target is one Codex conversation with the Leader as the parent agent and
-each active member as a native Codex subagent. For example, a developer's
-`changes.ready` post should start the Leader's reviewer. A second revision
-should resume that reviewer under the same Leader.
-
 The [Skill](../packages/codex/plugin/skills/teamwork/SKILL.md) guides the
 current agent through discovery, activation and [waiting](architecture.md#codex-leader).
-The [MCP server](../packages/codex/src/server.ts) supplies tools and owns
-runtime state. It never starts a second Leader. One server can serve several
-threads, so stateful calls require the Codex-supplied `_meta.threadId`.
-Discovery and activation take an absolute project directory because the
-server starts in the installed plugin directory. Two threads in the same
-directory can lead independent Teams.
+The [MCP server](../packages/codex/src/server.ts) binds each activation to
+Codex's `_meta.threadId`. The project path selects the catalog. The thread
+selects the live Team. Two threads in one checkout can lead the same Team
+independently, even if they use the same plugin process.
 
-The server currently starts members through [ACP](#external-members-over-acp).
-Teamwork owns their parent relationship and lifecycle. These sessions sit
-outside Codex's native subagent tree. A native integration needs to preserve
-the following behavior.
+### Joining the shared Board
 
-- Bind each child to its role before the first tool call. Give it the shared
-  goal, its instructions and its own collaboration tools.
-- Allow a Board event to start or resume the right child without asking the
-  Leader model to forward each post. Deliver an answer to that same child.
-- Observe completion and cancel owned work on exit. A late child result must
-  never appear in another activation.
+Codex can start a separate stdio plugin process for every child. The
+[native adapter](../packages/codex/src/native.ts) creates a private local
+socket for each activation so every role reaches the same TeamRun. The
+Leader and members each use their own Board grants. A subscription changes
+who receives work, while the child remains under its original Codex parent.
+
+The Leader uses Codex's spawn tool with fresh context. It passes one
+single-use invitation to each child. Invitations are bearer credentials
+for a role. Keep them out of Board posts and other children's prompts.
+`team_join` binds the child's thread and connection to that role and returns
+its instructions. Subsequent Board calls derive the role from the binding.
+This assumes trusted local processes sharing the same temporary directory.
+
+### Keeping members available
+
+Only Codex can start and resume its native agents. The Leader starts
+subscribers at activation so each can wait for its first matching post.
+Other members receive invitations on first assignment. The Leader keeps
+the Codex handles for follow-ups.
+
+A child calls `team_next` for a batch, then reports its ID and result or
+failure in the next call. One Codex turn can handle multiple batches.
+A waiting call receives new work directly from TeamRun. A busy member's
+inbox retains the next batch. A repeated report cannot settle another batch.
+
+On a wait timeout the child checks the returned state. While work continues
+it waits again. On idle it ends its Codex turn. To start another round, the
+Leader uses Codex to resume the same idle children, including subscribers.
+If a member disconnects, pending work fails. Exiting a Team revokes access
+and releases waiters. Closing native children is a separate Codex operation
+the Leader performs on exit.
 
 ## The host contract
 
@@ -86,7 +101,7 @@ whole Team activation and survives disposal of an individual turn.
 ACP carries turns to the external agent. A separate [MCP relay](../packages/acp/src/mcp.ts)
 lets that agent call `team_ask` and its permitted Board tools over a private
 Unix socket. The host binds the connection to one role. The Codex Leader
-endpoint advertises a fixed Board tool catalog, while member endpoints
+endpoint advertises a fixed Board tool catalog, while ACP member endpoints
 filter the tools they advertise. In both cases the Board checks the acting
 role and channel on every operation.
 
@@ -104,11 +119,13 @@ execution. Use trusted Teams, workspaces and commands.
 ## Verification
 
 - [Codex server tests](../packages/codex/test/server.test.mjs) check thread
-  isolation, questions, review rounds, wait timeouts and exit through the
-  bundled MCP server.
+  isolation, invitations, questions, review rounds and disconnects across
+  separate instances of the bundled MCP server.
 - [DSH plugin tests](../packages/dsh/test/plugin.test.mjs) exercise native
   continuation, answers, external sessions and setup failures with a scripted
   Agent Loop.
 
-Both suites use deterministic ACP peers. They test the session contract
-without a live model account or a native Codex subagent tree.
+The tests drive MCP clients and scripted ACP peers. For changes to the
+Codex lifecycle, also exercise spawn and resume in the CLI. Verify a
+developer can ask a question, handle a revision request from a reviewer
+and receive follow-up work after the Team goes idle.
