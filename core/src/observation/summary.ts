@@ -1,0 +1,139 @@
+import type { TeamEvent, Trigger } from './events.js'
+
+type Queued = Extract<TeamEvent, { type: 'member.queued' }>
+interface Batch {
+  role: string
+  batchId: string
+  started: string
+  received?: string
+  finished?: string
+  waitMs?: number
+  pickupMs?: number
+  workMs?: number
+  outcome?: 'completed' | 'failed'
+  triggers: Trigger[]
+  source: Trigger['kind'] | 'mixed' | 'unknown'
+}
+const elapsed = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from))
+
+/** @spec Count one dispatch per batch. A fan-in must retain every trigger without inflating the budget.
+ * @case id=fan-in,desc=`two posts in one batch`,expect=`two causes and one dispatch`
+ * @link docs/observation.md
+ */
+export function summarize(events: TeamEvent[]) {
+  const groups = new Map<string, TeamEvent[]>()
+  for (const e of events) {
+    const list = groups.get(e.activationId) ?? []
+    list.push(e)
+    groups.set(e.activationId, list)
+  }
+  return [...groups.values()].map((group) => {
+    const activation = group.find((e) => e.type === 'team.activated')
+    const pending = new Map<string, Queued>()
+    const byId = new Map<string, Batch>()
+    const questions = new Set<string>()
+    const bindings = new Map<string, { backend: string; session?: string }>()
+    let remaining = activation?.budget,
+      posts = 0,
+      paused = false,
+      closed: string | undefined
+    for (const e of group) {
+      switch (e.type) {
+        case 'member.bound':
+          bindings.set(e.role, { backend: e.backend, session: e.session })
+          break
+        case 'member.queued':
+          pending.set(e.queueId, e)
+          break
+        case 'member.dispatched': {
+          const inputs = e.queueIds.map((id) => pending.get(id)).filter((x) => x !== undefined)
+          for (const id of e.queueIds) pending.delete(id)
+          const triggers = inputs.map((i) => i.trigger)
+          const kinds = new Set(triggers.map((t) => t.kind))
+          const source =
+            inputs.length !== e.queueIds.length
+              ? 'unknown'
+              : kinds.size > 1
+                ? 'mixed'
+                : (triggers[0]?.kind ?? 'unknown')
+          byId.set(e.batchId, {
+            role: e.role,
+            batchId: e.batchId,
+            started: e.time,
+            triggers,
+            source,
+            waitMs: inputs[0] && elapsed(inputs[0].time, e.time),
+          })
+          remaining = e.remaining
+          break
+        }
+        case 'member.received': {
+          const b = byId.get(e.batchId)
+          if (b) {
+            b.received = e.time
+            b.pickupMs = elapsed(b.started, e.time)
+          }
+          break
+        }
+        case 'member.completed':
+        case 'member.failed': {
+          const b = byId.get(e.batchId)
+          if (b) {
+            b.outcome = e.type === 'member.failed' ? 'failed' : 'completed'
+            b.finished = e.time
+            if (b.received) b.workMs = elapsed(b.received, e.time)
+          }
+          break
+        }
+        case 'board.published':
+          posts++
+          break
+        case 'question.raised':
+          questions.add(e.questionId)
+          break
+        case 'question.answered':
+          questions.delete(e.questionId)
+          break
+        case 'budget.exhausted':
+          paused = true
+          break
+        case 'team.closed':
+          closed = e.reason
+          break
+      }
+    }
+    const batches = [...byId.values()]
+    const roles = (activation?.roles ?? []).map((role) => {
+      const jobs = batches.filter((b) => b.role === role.id)
+      return {
+        ...role,
+        ...bindings.get(role.id),
+        queued: [...pending.values()].filter((e) => e.role === role.id).length,
+        dispatched: jobs.length,
+        failed: jobs.filter((b) => b.outcome === 'failed').length,
+        inFlight: jobs.filter((b) => !b.outcome).length,
+      }
+    })
+    const first = group[0]!
+    return {
+      activationId: first.activationId,
+      team: activation?.team,
+      specHash: activation?.specHash,
+      started: first.time,
+      updated: group.at(-1)!.time,
+      closed,
+      paused,
+      remaining,
+      budget: activation?.budget,
+      posts,
+      openQuestions: questions.size,
+      queued: pending.size,
+      roles,
+      batches,
+      dispatches: batches.length,
+      bySource: Object.fromEntries(
+        Object.entries(Object.groupBy(batches, (b) => b.source)).map(([k, v]) => [k, v.length]),
+      ),
+    }
+  })
+}

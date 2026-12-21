@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
 import { mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -212,6 +213,27 @@ test(
     assert.deepEqual((await call('board_list', { topic: 'changes.ready' })).messages, [])
     await assert.rejects(call('team_join', reviewer, 'late'))
     await call('team_exit')
+    const lines = readFileSync(join(activate.cwd, '.teamwork/sessions/codex/root/events.jsonl'), 'utf8')
+    assert.ok(!lines.includes(developer.invitation) && !lines.includes(reviewer.invitation))
+    const events = lines
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    const [original, fresh] = summarize(events)
+    assert.equal(original.posts, 5)
+    assert.equal(fresh.posts, 0)
+    assert.equal(original.openQuestions, 0)
+    assert.deepEqual(original.bySource, { assignment: 1, answer: 1, subscription: 3 })
+    assert.equal(original.roles.find((r) => r.id === 'developer').session, 'child-1')
+    assert.deepEqual(
+      original.batches.map((b) => b.batchId),
+      [work.batch, answer.batch, first.batch, fix.batch, second.batch],
+    )
+    assert.ok(original.batches.every((b) => b.received && b.outcome === 'completed'))
+    const patch = events.find((e) => e.type === 'board.published' && e.input.text === 'patch A')
+    assert.equal(patch.batchId, answer.batch)
+    assert.equal(original.batches[2].triggers[0].postId, patch.postId)
+    assert.equal(events.filter((e) => e.type === 'member.completed').length, 5)
   },
 )
 

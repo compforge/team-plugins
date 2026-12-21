@@ -1,0 +1,77 @@
+import { createHash } from 'node:crypto'
+import type { Team } from '../loader/index.js'
+
+export type Trigger =
+  | { kind: 'assignment' }
+  | { kind: 'subscription'; postId: string; by: string; topic: string }
+  | { kind: 'answer'; questionId: string }
+
+export interface Participant {
+  id: string
+  subscribe: string[]
+  model?: string
+  profile?: string
+}
+
+export type Observation =
+  | { type: 'team.activated'; team: string; specHash: string; roles: Participant[]; budget: number }
+  | { type: 'team.closed'; reason: string }
+  | {
+      type: 'board.published'
+      role: string
+      postId: string
+      topic: string
+      input?: unknown
+      subscribers: string[]
+      batchId?: string
+    }
+  | {
+      type: 'board.read'
+      role: string
+      via: 'read' | 'list' | 'search'
+      postIds: string[]
+      batchId?: string
+    }
+  | { type: 'member.bound'; role: string; backend: string; session?: string }
+  | { type: 'member.queued'; role: string; queueId: string; trigger: Trigger }
+  | { type: 'member.dispatched'; role: string; batchId: string; queueIds: string[]; remaining: number }
+  | {
+      type: 'member.received' | 'member.completed' | 'member.failed'
+      role: string
+      batchId: string
+      detail?: string
+    }
+  | { type: 'question.raised' | 'question.answered'; role: string; questionId: string; detail?: string }
+  | { type: 'budget.exhausted'; pending: { role: string; queued: number }[] }
+
+export type TeamEvent = Observation & { time: string; activationId: string; id: string }
+
+export function activationEvent(team: Team, limit: number): Observation {
+  const roles = [team.leader, ...team.members.values()]
+  const definition = roles.map(
+    ({ id, description, instructions, skills, subscribe, config, writers }) => ({
+      id,
+      description,
+      instructions,
+      skills,
+      subscribe,
+      config,
+      tools: [...writers.values()].map(({ name, topic, description, input }) => ({
+        name,
+        topic,
+        description,
+        input,
+      })),
+    }),
+  )
+  const specHash = createHash('sha256')
+    .update(JSON.stringify([team.authority, definition]))
+    .digest('hex')
+  return {
+    type: 'team.activated',
+    team: team.name,
+    specHash,
+    budget: limit,
+    roles: roles.map(({ id, subscribe, config }) => ({ id, subscribe, ...config })),
+  }
+}

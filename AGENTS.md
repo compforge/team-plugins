@@ -16,6 +16,7 @@ core/src/
   loader/                 Discovery, roles, authority and writer schemas
   runtime/                TeamRun, member queues, Leader notices and guidance
   board/                  Shared history, scoped writes and exact subscriptions
+  observation/            Event contract, session journals and batch summaries
 plugins/
   codex/
     plugin/               Leader Skill, plugin manifest and MCP launch config
@@ -23,7 +24,8 @@ plugins/
     src/native.ts         Child invitations, role bindings and inbox delivery
   dsh/src/                Cordis plugin, DSH sessions and external role selection
   acp/src/                Shared host profiles, external sessions and MCP tools
-cli/src/                  Local Team discovery and validation
+cli/src/                  Discovery, validation, session queries and HTTP server
+cli/web/                  Read-only Inspector views
 examples/patch-review/    Team policy, roles and a runnable example
 scripts/distribution.mjs   Git packages and marketplace indexes
 ```
@@ -40,6 +42,9 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   permissions and routing in core so both hosts behave consistently.
 - Plugins and the CLI consume the public Core entry point. Keep the CLI
   independent of host SDKs. Listing and validating Teams leave sessions untouched.
+- [Observation](docs/observation.md) follows the Leader thread across activations.
+  Keep queue and batch IDs intact. Record only explicit handoffs. Keep trace
+  writes independent of scheduling and credentials out of recorded events.
 - Choose the Leader host and member backend separately. For a Codex member
   under DSH, start in `plugins/dsh/src/acp.ts` and `plugins/acp/src/`.
   Changes to how a Codex conversation leads belong in `plugins/codex/`.

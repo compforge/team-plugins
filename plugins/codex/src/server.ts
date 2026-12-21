@@ -4,12 +4,20 @@ import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { TeamRun, discover, guidance, loadTeam, type Role, type Team } from '@compforge/teamwork'
+import {
+  TeamRun,
+  journal,
+  discover,
+  guidance,
+  loadTeam,
+  type Role,
+  type Team,
+} from '@compforge/teamwork'
 import { resolveProfiles, memberSessions, boardTools, diagnostic, output } from '@compforge/teamwork-acp'
 
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.3.1' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.4.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -41,11 +49,14 @@ class Activation {
   private childRequested = false
   private wake?: () => void
 
-  constructor(team: Team, goal: string, cwd: string, commands: Map<string, string[]>) {
+  private readonly history: ReturnType<typeof journal>
+  constructor(threadId: string, team: Team, goal: string, cwd: string, commands: Map<string, string[]>) {
+    this.history = journal('codex', threadId)
     const run: TeamRun = new TeamRun(team, goal, {
-      run: async (role, input, signal) => {
+      observe: this.history.record,
+      run: async (role, input, signal, batchId) => {
         const command = commands.get(role.id)
-        if (!command) return this.native!.dispatch(role, input)
+        if (!command) return this.native!.dispatch(role, input, batchId)
         const instructions =
           guidance({ run, id: role.id }, skills(role)) +
           '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Team. Report denied permissions or missing tools.'
@@ -107,11 +118,12 @@ class Activation {
     return { ...this.status(), notices: this.notices.splice(0) }
   }
 
-  async close() {
-    this.run.close()
+  async close(reason: string) {
+    this.run.close(reason)
     this.wake?.()
     await this.native?.close()
     await sessions.release(this.run)
+    await this.history.flush()
     console.error('Teamwork closed', this.run.id)
   }
 }
@@ -152,17 +164,22 @@ server.registerTool(
     ctx.mcpReq.signal.throwIfAborted()
     if (stopping) throw new Error('Teamwork is shutting down')
     if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Team before switching')
-    const seat = new Activation(team, args.goal, directory, commands)
+    const seat = new Activation(id, team, args.goal, directory, commands)
     if (commands.size < team.members.size) {
-      seat.native = await nativeMembers(
-        seat.run,
-        id,
-        (role) => guidance({ run: seat.run, id: role.id }, skills(role)),
-        () => seat.requestChild(),
-        commands,
-      )
+      try {
+        seat.native = await nativeMembers(
+          seat.run,
+          id,
+          (role) => guidance({ run: seat.run, id: role.id }, skills(role)),
+          () => seat.requestChild(),
+          commands,
+        )
+      } catch (error) {
+        await seat.close('setup failed')
+        throw error
+      }
       if (stopping || ctx.mcpReq.signal.aborted || leaders.has(id) || children.has(id)) {
-        await seat.close()
+        await seat.close('cancelled')
         throw new Error('Activation cancelled or thread already bound')
       }
     }
@@ -247,7 +264,7 @@ server.registerTool(
   async (_, ctx) => {
     const seat = active(ctx)
     leaders.delete(thread(ctx))
-    await seat.close()
+    await seat.close('exit')
     return output({ closed: seat.run.id })
   },
 )
@@ -257,7 +274,7 @@ async function shutdown() {
   if (stopping) return
   stopping = true
   children.close()
-  const pending = Array.from(leaders.values(), (seat) => seat.close())
+  const pending = Array.from(leaders.values(), (seat) => seat.close('shutdown'))
   leaders.clear()
   await Promise.all(pending)
   await server.close()

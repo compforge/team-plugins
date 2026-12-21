@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { required, type Team } from '../loader/index.js'
 
+import type { Observation } from '../observation/events.js'
+
 interface Post {
   id: string
   topic: string
@@ -19,7 +21,8 @@ export class TeamBoard {
   constructor(
     private team: Team,
     private signal: AbortSignal,
-    private deliver: (role: string, hint: string) => void,
+    private deliver: (role: string, post: Post) => void,
+    private record: (event: Extract<Observation, { type: 'board.published' | 'board.read' }>) => void,
   ) {
     const roles = [team.leader, ...team.members.values()]
     for (const role of roles)
@@ -46,9 +49,16 @@ export class TeamBoard {
     }
     const post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) }
     this.posts.set(post.id, post)
-    for (const role of this.topics.get(post.topic)!)
-      if (role !== id)
-        this.deliver(role, `${id} published ${post.topic}. Read it via board_read(id="${post.id}").`)
+    const subscribers = [...this.topics.get(post.topic)!].filter((role) => role !== id)
+    this.record({
+      type: 'board.published',
+      role: id,
+      postId: post.id,
+      topic: post.topic,
+      input: post.input,
+      subscribers,
+    })
+    for (const role of subscribers) this.deliver(role, post)
     return structuredClone(post)
   }
 
@@ -56,6 +66,7 @@ export class TeamBoard {
     this.role(id)
     const post = this.posts.get(message)
     if (!post) throw new Error('Unknown Board message')
+    this.record({ type: 'board.read', role: id, via: 'read', postIds: [message] })
     return structuredClone(post)
   }
 
@@ -80,6 +91,12 @@ export class TeamBoard {
       }
       messages.push(post)
     }
+    this.record({
+      type: 'board.read',
+      role: id,
+      via: needle === undefined ? 'list' : 'search',
+      postIds: messages.map((m) => m.id),
+    })
     return {
       topics: [...this.topics.keys()],
       subscriptions: [...role.subscribe],
