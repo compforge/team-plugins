@@ -10,10 +10,10 @@
         "zh": "在一个 DSH 会话中委托团队，通过 Board 协调独立的成员会话。"
       },
       "author": "Compforge",
-      "homepage": "https://github.com/compforge/team-plugins",
+      "homepage": "https://github.com/compforge/teamwork",
       "repository": {
-        "url": "https://github.com/compforge/team-plugins",
-        "directory": "packages/dsh"
+        "url": "https://github.com/compforge/teamwork",
+        "directory": "plugins/dsh"
       },
       "metadata": {
         "keywords": [
@@ -24,6 +24,18 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.2.1",
+          "publishTimestamp": 1797845826,
+          "engines": {
+            "dsh": "0.3.0-rc.4"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/compforge/teamwork",
+            "commit": "7a8e27bdf86b2ca04ef1653bb2189946a4c7a1e6"
+          }
+        },
         {
           "version": "0.2.0",
           "publishTimestamp": 1797843453,
