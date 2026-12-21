@@ -28,7 +28,7 @@ example with an available model ID. An optional `profile` selects a local
 ACP adapter or `native`. Omit the file or use `{}` to inherit defaults.
 
 Override either field for a role such as `shipyard/shipper` in
-`~/.agents/teamwork.json`. See [member profiles](docs/sessions.md#member-profiles)
+`~/.teamwork/config.json`. See [member profiles](docs/sessions.md#member-profiles)
 for different harnesses and versions. Only the host supplies commands.
 Native Codex relies on the Leader to pass the invitation's model to spawn.
 MCP cannot independently confirm the model used.
@@ -162,7 +162,7 @@ result. Ask to exit the Team to stop routing subsequent messages to it.
 
 Install and authenticate a compatible adapter such as
 `@agentclientprotocol/codex-acp`. Put the following in
-`~/.agents/teamwork.json` using your executable path.
+`~/.teamwork/config.json` using your executable path.
 
 ```json
 {

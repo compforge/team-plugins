@@ -93,6 +93,9 @@ before steering the Leader. Otherwise the notice can remain parked.
 ## Member profiles
 
 Both hosts resolve [profiles](../plugins/acp/src/profiles.ts) at activation.
+Keep Team definitions in `.agents/teams/`. To upgrade from a previous release,
+move `~/.agents/teamwork.json` to `~/.teamwork/config.json` before starting
+a new Team. If both files exist, merge your settings into the new file.
 For example, put this in `members/shipper/config.json` to select a named
 adapter and request a model. The names here are illustrative.
 
@@ -100,7 +103,7 @@ adapter and request a model. The names here are illustrative.
 {"profile":"delivery","model":"fast-model"}
 ```
 
-Each field in the host's `~/.agents/teamwork.json` member override takes
+Each field in the host's `~/.teamwork/config.json` member override takes
 precedence over the corresponding Team field. Omitted fields inherit the
 Team choice, then the host default. An absent file or `{}` works.
 Only configure trusted commands. Any trusted Team you activate can request

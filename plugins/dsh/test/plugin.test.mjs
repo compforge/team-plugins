@@ -44,9 +44,9 @@ async function fixture(t, reply, command, providerName = 'spawn') {
   await ctx.plugin(Subagents)
   await ctx.plugin(Spawn, { providerName })
   if (command) {
-    await mkdir(join(home, '.agents'), { recursive: true })
+    await mkdir(join(home, '.teamwork'), { recursive: true })
     await writeFile(
-      join(home, '.agents/teamwork.json'),
+      join(home, '.teamwork/config.json'),
       JSON.stringify({
         profiles: { script: command },
         members: { 'patch-review/developer': { profile: 'script' } },
