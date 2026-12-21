@@ -103,7 +103,7 @@ replaced with a new session.
 [The optional Codex provider](../packages/dsh/src/codex.ts) registers each
 turn as a DSH external activation so the host can wait for it. An acpx
 persistent session is shared across that role's turns. Its process receives
-a [stdio MCP relay](../packages/dsh/src/mcp.ts) for one role, connected to a
+a [stdio MCP relay](../packages/acp/src/mcp.ts) for one role, connected to a
 private Unix socket in a temporary directory. The external adapter runs on
 the local machine with the privileges of the invoking OS account. Use trusted
 Team definitions and commands. DSH shell sandbox settings do not carry over.
@@ -116,6 +116,36 @@ permission bridge is implemented.
 `team_exit` aborts pending work, interrupts owned sessions and closes the
 Board. A new activation gets a new identity. Runtime state does not survive
 host disposal, although DSH and Codex can retain their normal session logs.
+
+## Codex Leader
+
+The [Codex plugin](../packages/codex/plugin) starts a local stdio MCP server.
+Its Skill tells the current thread to discover and activate a Team. The MCP
+server starts in the installed plugin directory, so discovery and activation
+take the absolute project directory. Teamwork binds each activation to the
+Codex-supplied `_meta.threadId` and rejects missing identity on stateful calls.
+A thread cannot select another thread's activation through tool arguments.
+
+The [Leader server](../packages/codex/src/server.ts) shares TeamRun and the
+[ACP session manager](../packages/acp/src/index.ts) with DSH. Each member gets
+a separate role-bound MCP connection. The Leader endpoint advertises a fixed
+Board tool catalog and checks grants on every operation. Member commands come
+from the host (`codex-acp` on PATH or the `TEAMWORK_CODEX_ACP` executable in the
+server environment). Team files supply instructions only. Additional ACP
+permission requests are denied. Board grants cover Teamwork tools only.
+
+### Waiting for members
+
+`team_delegate` returns after enqueueing. Members publish to the Board and
+resume one another even while the Leader waits. `team_wait` returns on a
+question, notification, failure, idle state or timeout (up to 45 seconds).
+It drains queued notices and includes current status. If still busy the
+Leader waits again. After a cancelled wait, use `team_status` to inspect work
+and answer outstanding questions by ID. A wait occupies a tool call in the
+current turn. Once that turn ends, Codex needs new input to run the Leader
+again. There is no background daemon. Exiting the Team or losing the server
+ends the activation. Reopening a conversation cannot recover in-memory state
+from a previous process.
 
 ## Tests
 

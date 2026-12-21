@@ -1,0 +1,7 @@
+{
+  "name": "teamwork",
+  "version": "0.1.0",
+  "description": "Delegate a goal to a Team and coordinate independent Codex sessions through a shared Board.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

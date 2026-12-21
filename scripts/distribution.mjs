@@ -14,6 +14,48 @@ function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 }
 
+// The install root contains only built runtime files. Never ship workspace references or build hooks.
+function commitFiles(directory, branch, files, history, message) {
+  const run = (...args) => git(directory, ...args)
+  run('read-tree', '--empty')
+  for (const [path, content] of Object.entries(files)) {
+    const file = join(directory, path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, content)
+  }
+  run('add', '--force', '--', ...Object.keys(files))
+  const sha = run('commit-tree', run('write-tree'), ...(history ? ['-p', branch] : []), '-m', message)
+  run('update-ref', 'refs/heads/' + branch, sha)
+  return sha
+}
+
+export function stageCodex(directory, root, source, history, ref = 'refs/heads/dist-codex') {
+  const manifest = 'plugins/teamwork/.codex-plugin/plugin.json'
+  const { version } = JSON.parse(readFileSync(join(root, manifest), 'utf8'))
+  if (history) {
+    git(directory, 'fetch', '-q', '--no-tags', history, ref + ':refs/heads/dist-codex')
+    const latest = JSON.parse(git(directory, 'show', 'dist-codex:' + manifest)).version
+    if (latest === version) return git(directory, 'rev-parse', 'dist-codex')
+    if (!semver.gt(version, latest))
+      throw new Error('Expected a newer Codex plugin version than ' + latest)
+  }
+  const files = [
+    '.agents/plugins/marketplace.json',
+    manifest,
+    'plugins/teamwork/.mcp.json',
+    'plugins/teamwork/skills/teamwork/SKILL.md',
+    'plugins/teamwork/mcp/server.mjs',
+    'plugins/teamwork/THIRD_PARTY_NOTICES.txt',
+  ]
+  return commitFiles(
+    directory,
+    'dist-codex',
+    Object.fromEntries(files.map((path) => [path, readFileSync(join(root, path))])),
+    history,
+    'teamwork-codex@' + version + ' from ' + source,
+  )
+}
+
 // Use a disposable Git repository. No release operation changes the source checkout.
 export function stage(directory, plugin, source, history, refs = 'refs/heads') {
   const pkg = JSON.parse(readFileSync(join(plugin, 'package.json'), 'utf8'))
@@ -59,26 +101,8 @@ export function stage(directory, plugin, source, history, refs = 'refs/heads') {
     previous = saved.plugins.find((p) => p.name === name).versions
   }
 
-  // The install root contains only built runtime files. Never ship workspace references or build hooks.
-  function commit(branch, files) {
-    run('read-tree', '--empty')
-    for (const [path, content] of Object.entries(files)) {
-      const file = join(directory, path)
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, content)
-    }
-    run('add', '--force', '--', ...Object.keys(files))
-    const sha = run(
-      'commit-tree',
-      run('write-tree'),
-      ...(history ? ['-p', branch] : []),
-      '-m',
-      name + '@' + version + ' from ' + source,
-    )
-    run('update-ref', 'refs/heads/' + branch, sha)
-    return sha
-  }
-
+  const commit = (branch, files) =>
+    commitFiles(directory, branch, files, history, name + '@' + version + ' from ' + source)
   const commitId = commit('dist-dsh', {
     'package.json': json(manifest),
     [main]: readFileSync(join(plugin, main)),
@@ -127,7 +151,12 @@ if (import.meta.main) {
       'refs/remotes/origin/gh-pages',
     )
     const history = output && refs ? resolve('.') : undefined
-    stage(dir, 'packages/dsh', git('.', 'rev-parse', 'HEAD'), history, 'refs/remotes/origin')
+    const source = git('.', 'rev-parse', 'HEAD')
+    stage(dir, 'packages/dsh', source, history, 'refs/remotes/origin')
+    const ref = 'refs/remotes/origin/dist-codex'
+    const codexHistory =
+      output && git('.', 'for-each-ref', '--format=%(refname)', ref) ? resolve('.') : undefined
+    console.log('Codex marketplace', stageCodex(dir, 'dist/codex', source, codexHistory, ref))
     git(dir, 'symbolic-ref', 'HEAD', 'refs/heads/dist-dsh')
     const sha = git(dir, 'rev-parse', 'dist-dsh')
     execFileSync(
@@ -144,6 +173,7 @@ if (import.meta.main) {
         resolve(output, 'release.bundle'),
         'refs/heads/dist-dsh',
         'refs/heads/gh-pages',
+        'refs/heads/dist-codex',
       )
     }
   } finally {

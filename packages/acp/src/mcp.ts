@@ -3,27 +3,28 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { McpServer } from '@modelcontextprotocol/server'
+import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
-import type { Seat } from './sessions.js'
+import type { Seat, Access } from '@compforge/teamwork'
 
-function tools({ run, id }: Seat) {
-  const mcp = new McpServer({ name: 'teamwork', version: '0.1.0' })
-  const access = run.role(id).board
-  const str = z.string().min(1)
-  const opt = str.optional()
-  function output(value: unknown) {
-    return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] }
-  }
-  if (access.read.length) {
+const str = z.string().min(1)
+const opt = str.optional()
+export function output(value: unknown) {
+  return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] }
+}
+export function boardTools(mcp: McpServer, resolve: (ctx: ServerContext) => Seat, access?: Access) {
+  if (!access || access.read.length) {
     mcp.registerTool(
       'board_list',
       {
         description: 'List readable channels and subscriptions.',
         inputSchema: z.object({}),
       },
-      () => output(run.board.list(id)),
+      (_, ctx) => {
+        const { run, id } = resolve(ctx)
+        return output(run.board.list(id))
+      },
     )
     mcp.registerTool(
       'board_read',
@@ -31,7 +32,10 @@ function tools({ run, id }: Seat) {
         description: 'Read a shared channel or a specific thread.',
         inputSchema: z.object({ channel: str, thread: opt, after: opt }),
       },
-      async ({ channel, thread, after }) => output(await run.board.read(id, channel, thread, after)),
+      async ({ channel, thread, after }, ctx) => {
+        const { run, id } = resolve(ctx)
+        return output(await run.board.read(id, channel, thread, after))
+      },
     )
     for (const enabled of [true, false]) {
       mcp.registerTool(
@@ -40,20 +44,30 @@ function tools({ run, id }: Seat) {
           description: enabled ? 'Wake on channel.event.' : 'Stop subscribing to channel.event.',
           inputSchema: z.object({ topic: str }),
         },
-        ({ topic }) => output(run.board.subscribe(id, topic, enabled)),
+        ({ topic }, ctx) => {
+          const { run, id } = resolve(ctx)
+          return output(run.board.subscribe(id, topic, enabled))
+        },
       )
     }
   }
-  if (access.write.length) {
+  if (!access || access.write.length) {
     mcp.registerTool(
       'board_post',
       {
         description: 'Publish to channel.event, optionally replying in a thread.',
         inputSchema: z.object({ topic: str, text: str, replyTo: opt }),
       },
-      async ({ topic, text, replyTo }) => output(await run.board.post(id, topic, text, replyTo)),
+      async ({ topic, text, replyTo }, ctx) => {
+        const { run, id } = resolve(ctx)
+        return output(await run.board.post(id, topic, text, replyTo))
+      },
     )
   }
+}
+function tools({ run, id }: Seat) {
+  const mcp = new McpServer({ name: 'teamwork', version: '0.1.0' })
+  boardTools(mcp, () => ({ run, id }), run.role(id).board)
   mcp.registerTool(
     'team_ask',
     {

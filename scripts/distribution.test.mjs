@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { stage } from './distribution.mjs'
+import { stage, stageCodex } from './distribution.mjs'
 import { marketInstallTarget, parseMarketIndex } from '@deepseek-ai/dsh-plugin-market-index'
 
 test('Git releases preserve previous versions and bind each install to its built commit', (t) => {
@@ -51,4 +51,31 @@ test('Git releases preserve previous versions and bind each install to its built
   assert.equal(retry.sha, next.sha)
   assert.equal(retry.git('rev-parse', 'gh-pages'), next.git('rev-parse', 'gh-pages'))
   assert.throws(() => build('0.1.0', next.dir), /newer plugin version/)
+})
+
+test('Codex marketplace ships the bundled plugin and preserves the released version', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'teamwork-catalog-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  function release(history) {
+    const dir = mkdtempSync(join(root, 'repo-'))
+    stage(dir, 'packages/dsh', 'b'.repeat(40))
+    const sha = stageCodex(dir, 'dist/codex', 'b'.repeat(40), history)
+    const read = (path) =>
+      execFileSync('git', ['show', sha + ':' + path], {
+        cwd: dir,
+        encoding: 'utf8',
+        maxBuffer: 10_000_000,
+      })
+    const catalog = JSON.parse(read('.agents/plugins/marketplace.json'))
+    const base = catalog.plugins[0].source.path.slice(2) + '/'
+    const plugin = JSON.parse(read(base + '.codex-plugin/plugin.json'))
+    const mcp = JSON.parse(read(base + plugin.mcpServers.slice(2)))
+    assert.equal(plugin.name, catalog.plugins[0].name)
+    assert.match(read(base + 'skills/teamwork/SKILL.md'), /team_wait/)
+    const file = base + mcp.mcpServers.teamwork_leader.args[0].slice(2)
+    assert.ok(read(file) === readFileSync(join('dist/codex', file), 'utf8'))
+    return { dir, sha }
+  }
+  const first = release()
+  assert.equal(release(first.dir).sha, first.sha)
 })

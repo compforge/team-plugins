@@ -1,0 +1,220 @@
+// Initialize Zod before the bundled MCP SDK evaluates its schemas.
+import { z } from 'zod'
+import { realpath, stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
+import { TeamRun, discover, guidance, loadTeam, type Role, type Team } from '@compforge/teamwork'
+import { memberSessions, boardTools, diagnostic, output } from '@compforge/teamwork-acp'
+
+const server = new McpServer({ name: 'teamwork-leader', version: '0.1.0' })
+const sessions = memberSessions([process.env.TEAMWORK_CODEX_ACP || 'codex-acp'], (error) =>
+  console.error('Teamwork adapter shutdown failed', error),
+)
+const leaders = new Map<string, Activation>()
+let stopping = false
+
+// One MCP server may see multiple conversations. Identity comes from Codex, never tool arguments.
+function thread(ctx: ServerContext) {
+  const id = ctx.mcpReq._meta?.threadId
+  if (typeof id !== 'string' || !id) throw new Error('Teamwork requires Codex MCP threadId metadata')
+  return id
+}
+
+function active(ctx: ServerContext) {
+  const seat = leaders.get(thread(ctx))
+  if (!seat) throw new Error('No active Team for this thread. Use team_activate first.')
+  return seat
+}
+
+function skills(role: Role) {
+  return role.skills.length
+    ? 'Check your own skill catalog for ' + role.skills.join(', ') + '. Report unavailable skills.'
+    : ''
+}
+
+class Activation {
+  readonly run: TeamRun
+  private notices: string[] = []
+  private wake?: () => void
+
+  constructor(team: Team, goal: string, cwd: string) {
+    const run: TeamRun = new TeamRun(team, goal, {
+      async run(role, input, signal) {
+        const instructions =
+          guidance({ run, id: role.id }, skills(role)) +
+          '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Team. Report denied permissions or missing tools.'
+        try {
+          return await sessions.dispatch(run, role, cwd, input, instructions, signal)
+        } catch (error) {
+          throw new Error(diagnostic(error), { cause: error })
+        }
+      },
+      notify: (text) => {
+        this.notices.push(text)
+        this.wake?.()
+      },
+      log(event, detail) {
+        console.error('Teamwork', run.id, event, detail)
+      },
+    })
+    this.run = run
+    console.error('Teamwork activated', team.name, run.id)
+  }
+
+  // A notice may arrive before the Leader starts waiting. Keep it until a live wait consumes it.
+  async wait(signal: AbortSignal, seconds: number) {
+    if (this.wake) throw new Error('A team_wait call is already pending for this Team')
+    const status = this.run.status()
+    if (
+      !this.notices.length &&
+      !status.paused &&
+      !Object.keys(status.questions).length &&
+      status.members.some((m) => m.running || m.queued)
+    ) {
+      const ready = Promise.withResolvers<void>()
+      const wake = () => ready.resolve()
+      this.wake = wake
+      const timer = setTimeout(ready.resolve, seconds * 1000)
+      signal.addEventListener('abort', wake, { once: true })
+      try {
+        signal.throwIfAborted()
+        await ready.promise
+      } finally {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', wake)
+        this.wake = undefined
+      }
+    }
+    signal.throwIfAborted()
+    if (this.run.closed) throw new Error('Team exited')
+    return { ...this.run.status(), notices: this.notices.splice(0) }
+  }
+
+  async close() {
+    this.run.close()
+    this.wake?.()
+    await sessions.release(this.run)
+    console.error('Teamwork closed', this.run.id)
+  }
+}
+
+const str = z.string().trim().min(1)
+const cwd = str.refine(isAbsolute, 'Pass the absolute working directory of the current Codex project')
+server.registerTool(
+  'team_list',
+  {
+    description: 'Discover project and user Teams for the absolute project cwd. Does not start a Team.',
+    inputSchema: z.object({ cwd }),
+    annotations: { readOnlyHint: true },
+  },
+  async ({ cwd }) => output(await discover(cwd)),
+)
+
+server.registerTool(
+  'team_activate',
+  {
+    description:
+      'Become Leader in this conversation. Use the current absolute project cwd and a goal safe to share with members. Follow the returned instructions.',
+    inputSchema: z.object({ cwd, name: str, goal: str, source: z.enum(['project', 'user']).optional() }),
+  },
+  async (args, ctx) => {
+    const id = thread(ctx)
+    const directory = await realpath(args.cwd)
+    if (!(await stat(directory)).isDirectory()) throw new Error('Expected a project directory')
+    const catalog = await discover(directory)
+    const matches = catalog.entries.filter(
+      (e) => e.name === args.name && (!args.source || args.source === e.source),
+    )
+    if (matches.length !== 1)
+      throw new Error(
+        matches.length ? 'Specify project or user as source' : 'Team unavailable. See team_list.',
+      )
+    const team = await loadTeam(matches[0]!)
+    ctx.mcpReq.signal.throwIfAborted()
+    if (stopping) throw new Error('Teamwork is shutting down')
+    if (leaders.has(id)) throw new Error('Exit the active Team before switching')
+    const seat = new Activation(team, args.goal, directory)
+    leaders.set(id, seat)
+    return output({
+      activation: seat.run.id,
+      team: team.name,
+      warnings: team.warnings,
+      instructions: guidance(
+        { run: seat.run, id: 'leader' },
+        skills(team.leader),
+        'When waiting for work, use team_wait until a question, failure or idle state. If still busy after a timeout, wait again. Ending your turn stops automatic delivery to you.',
+      ),
+    })
+  },
+)
+
+server.registerTool(
+  'team_delegate',
+  {
+    description: 'Queue an assignment for a named member. Subscriptions handle follow-ups.',
+    inputSchema: z.object({ member: str, task: str }),
+  },
+  ({ member, task }, ctx) => {
+    active(ctx).run.delegate(member, task)
+    return output({ queued: member })
+  },
+)
+server.registerTool(
+  'team_answer',
+  {
+    description: 'Resume the original member with the answer to its question.',
+    inputSchema: z.object({ questionId: str, answer: str }),
+  },
+  ({ questionId, answer }, ctx) => {
+    active(ctx).run.answer(questionId, answer)
+    return output({ answered: questionId })
+  },
+)
+server.registerTool(
+  'team_status',
+  {
+    description: 'Inspect this thread’s Team, current assignments, questions and results.',
+    annotations: { readOnlyHint: true },
+    inputSchema: z.object({}),
+  },
+  (_, ctx) => output(active(ctx).run.status()),
+)
+
+server.registerTool(
+  'team_wait',
+  {
+    description: 'Wait for a question, failure, Board notification or idle Team. Repeat if still busy.',
+    annotations: { readOnlyHint: true },
+    inputSchema: z.object({ seconds: z.number().int().min(1).max(45).optional() }),
+  },
+  async ({ seconds }, ctx) => output(await active(ctx).wait(ctx.mcpReq.signal, seconds ?? 45)),
+)
+
+server.registerTool(
+  'team_exit',
+  {
+    description: 'End this activation, interrupt members and release the Board.',
+    inputSchema: z.object({}),
+  },
+  async (_, ctx) => {
+    const seat = active(ctx)
+    leaders.delete(thread(ctx))
+    await seat.close()
+    return output({ closed: seat.run.id })
+  },
+)
+boardTools(server, (ctx) => ({ run: active(ctx).run, id: 'leader' }))
+
+async function shutdown() {
+  if (stopping) return
+  stopping = true
+  const pending = Array.from(leaders.values(), (seat) => seat.close())
+  leaders.clear()
+  await Promise.all(pending)
+  await server.close()
+}
+process.stdin.once('end', shutdown)
+process.once('SIGTERM', shutdown)
+process.once('SIGINT', shutdown)
+await server.connect(new StdioServerTransport())

@@ -4,28 +4,53 @@
 
 > Teams define collaboration. Teamwork makes it happen.
 
-Give a goal to one Leader in a DeepSeek Harness (DSH) conversation. The Leader
+Give a goal to one Leader in a Codex or DeepSeek Harness (DSH) conversation. The Leader
 can start members, answer questions and check delivery. Members keep their own
 sessions and publish selected work to a shared Board. A subscription can wake
 another member without asking the Leader to relay the message.
 
 [Teams](https://github.com/compforge/teams) defines the portable format.
-Teamwork implements the 0.1 draft for local DSH sessions, including the
+Teamwork implements the 0.1 draft for local sessions, including the
 [Board contract](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board). [See the example](examples/patch-review/TEAM.md) ·
 [Read the architecture](docs/architecture.md)
 
-## Install from GitHub
+## Choose a Team
 
-For DSH `0.3.0-rc.4`, choose one of these paths after the first successful release.
+Team definitions are separate. Copy the entire
+[shipyard directory](https://github.com/compforge/teams/tree/main/teams/shipyard)
+to `.agents/teams/shipyard` in a trusted project. Open a conversation there and
+ask “Use shipyard to fix the CSV date filter and verify the change.”
+
+## Codex plugin
+
+Use Codex CLI with plugin support (tested with 0.179.0), Node.js 24 and a
+separately installed, authenticated `@agentclientprotocol/codex-acp`. Both
+`node` and `codex-acp` must be on the plugin's PATH. Install the published plugin with these commands.
+
+```sh
+codex plugin marketplace add compforge/teamwork --ref dist-codex
+codex plugin add teamwork@compforge-teamwork
+```
+
+Start a new Codex conversation in the project and ask “Use Teamwork to list
+Teams”, then delegate a goal. The current thread leads. Each member runs
+through its own local ACP session with access to the workspace and its own
+sandbox. Only use trusted Teams. `team_wait` delivers notices during an active
+turn. A finished Codex turn cannot be restarted by this plugin. See
+[how waiting works](docs/architecture.md#codex-leader).
+
+For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
+then replace the first command with `codex plugin marketplace add "$PWD/dist/codex"`.
+
+## DSH plugin
+
+For DSH `0.3.0-rc.4`, choose one installation method.
 
 - **Plugins → Add plugin**. Paste `https://github.com/compforge/teamwork.git#dist-dsh` to install the latest prebuilt bundle.
 - **Plugins → Discover**. Enable **Custom plugin indexes** under **Experimental plugins**, then choose **Add index source** and paste `https://compforge.github.io/teamwork/index.json`. Select **Teamwork** to install a compatible version pinned to a Git commit. Use this path for updates.
 
 The plugin is `@compforge/dsh-teamwork`. DSH fetches its runtime dependencies
-from the configured registry. Team definitions are separate. Copy the entire
-[devloop directory](https://github.com/compforge/teams/tree/main/teams/devloop)
-to `.agents/teams/devloop` in a trusted project. Open a conversation there and
-ask “Use devloop to fix the CSV date filter and verify the change.”
+from the configured registry.
 
 ## Build from source
 
@@ -42,10 +67,11 @@ pnpm smoke:git
 
 `pnpm smoke:git` tests the prebuilt package in a temporary Git repository.
 The [distribution workflow](.github/workflows/dsh.yml) runs this check on pull
-requests. To ship changes, increase `version` in `packages/dsh/package.json`.
+requests. For DSH releases, increase `version` in `packages/dsh/package.json`.
 On `main`, the workflow publishes the bundle to `dist-dsh` and its index to
 `gh-pages` together, then deploys the index via GitHub Pages (Actions source).
-Rerunning the same version preserves both commits.
+For Codex, bump `packages/codex/plugin/.codex-plugin/plugin.json` to update
+`dist-codex`. Each plugin keeps its published commit until its version increases.
 
 For interactive use, pick a **new** profile name. The template command resets
 an existing profile with that name. To add Teamwork to a profile you already
@@ -73,9 +99,9 @@ publishes `reviews.changes_requested` or `reviews.approved`. A revision request
 resumes the developer's session. When work settles the Leader checks the
 result. Ask to exit the Team to stop routing subsequent messages to it.
 
-## Choose an external developer
+## Choose an external developer in DSH
 
-Members use DSH by default. For an experimental Codex developer, install
+In a DSH conversation, members use DSH by default. For an experimental Codex developer, install
 `@agentclientprotocol/codex-acp` separately and configure its login. Add this
 entry to the patch array in `$DSH_HOME/profiles/teamwork/cordis.patch.yml`
 (default home `~/.dsh`). Replace an empty `[]` with the example.

@@ -4,24 +4,46 @@
 
 > Teams define collaboration. Teamwork makes it happen.
 
-你在一个 DeepSeek Harness（DSH）会话里把目标交给 Leader。成员各自维护 Session，
+你在一个 Codex 或 DeepSeek Harness（DSH）会话里把目标交给 Leader。成员各自维护 Session，
 把需要协作的结果发布到 Board。订阅匹配时，Teamwork 直接唤醒下一个成员。
 Leader 处理分歧、向你提问并判断目标是否达成。
 
 [Teams](https://github.com/compforge/teams) 定义协作规范。
-Teamwork 在 DSH 中实现了 0.1 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
+Teamwork 实现了 0.1 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
 [查看示例](examples/patch-review/TEAM.md) · [阅读运行机制](docs/architecture.md)
 
-## 从 GitHub 安装
+## 选择团队
 
-首次发布成功后，在 DSH `0.3.0-rc.4` 中任选一种方式安装。
+Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/teams/tree/main/teams/shipyard)
+完整复制到可信项目的 `.agents/teams/shipyard`，在该项目中开启对话，试试「用 shipyard 修复 CSV 的日期过滤问题并验证改动」。
+
+## Codex 插件
+
+使用支持插件的 Codex CLI（已验证 0.179.0）和 Node.js 24，单独安装
+`@agentclientprotocol/codex-acp` 并配置好账号。确保插件能从 PATH 找到
+`node` 和 `codex-acp`。首次发布后执行以下命令。
+
+```sh
+codex plugin marketplace add compforge/teamwork --ref dist-codex
+codex plugin add teamwork@compforge-teamwork
+```
+
+在项目中开启新对话，先说「用 Teamwork 列出可用团队」，再委托目标。
+当前会话担任 Leader，各成员通过 ACP 独立运行，使用自己的沙箱并可访问项目。
+请只使用可信团队。Leader 在当前轮通过 `team_wait` 收到通知，轮次结束后插件无法自行唤醒它。
+详见[等待机制](docs/architecture.md#codex-leader)。
+
+本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
+再将上面的第一条命令换成 `codex plugin marketplace add "$PWD/dist/codex"`。
+
+## DSH 插件
+
+在 DSH `0.3.0-rc.4` 中任选一种方式安装。
 
 - **插件 → 添加插件**。粘贴 `https://github.com/compforge/teamwork.git#dist-dsh`，安装最新的预构建插件。
 - **插件 → 发现**。先在「实验性插件」中打开「自定义插件索引」，再到「发现」点击「添加索引源」，粘贴 `https://compforge.github.io/teamwork/index.json`。选择 **Teamwork** 安装兼容版本。索引将每个版本固定到具体的 Git 提交，推荐用这种方式接收更新。
 
 插件名为 `@compforge/dsh-teamwork`，DSH 会从配置的安装源下载运行时依赖。
-Team 需要单独添加。把 [devloop 目录](https://github.com/compforge/teams/tree/main/teams/devloop)
-完整复制到可信项目的 `.agents/teams/devloop`，在该项目中开启对话，试试「用 devloop 修复 CSV 的日期过滤问题并验证改动」。
 
 ## 从源码构建
 
@@ -37,9 +59,10 @@ pnpm smoke:git
 
 `pnpm smoke:git` 在临时 Git 仓库中验证预构建插件。
 [分发工作流](.github/workflows/dsh.yml) 会在 PR 中执行这项检查。
-要发布新版，递增 `packages/dsh/package.json` 的 `version`。
+要发布 DSH 新版，递增 `packages/dsh/package.json` 的 `version`。
 合入 `main` 后，工作流会同时更新 `dist-dsh` 上的插件和 `gh-pages` 上的索引，
-再通过 GitHub Pages（来源选择 GitHub Actions）部署索引。同一版本重跑会保留两个提交。
+再通过 GitHub Pages（来源选择 GitHub Actions）部署索引。
+Codex 插件通过递增 `packages/codex/plugin/.codex-plugin/plugin.json` 的版本更新 `dist-codex`。各插件同一版本重跑时均保留原提交。
 
 首次使用请选择一个**新 profile 名称**。第一条命令会重置同名已有 profile。
 如果要装到已有 profile，跳过第一条命令，后面换成已有名称。
@@ -64,9 +87,9 @@ dsh teamwork
 通过时发布 `reviews.approved`。团队空闲后，Leader 对照目标检查结果。
 在聊天中要求退出团队即可结束本次协作。
 
-## 可选的 Codex 开发成员
+## DSH 可选的 Codex 开发成员
 
-默认所有成员均由 DSH 执行。要试用 Codex，单独安装
+在 DSH 会话中，默认所有成员均由 DSH 执行。要试用 Codex，单独安装
 `@agentclientprotocol/codex-acp`，配置好它使用的账号。
 在 `$DSH_HOME/profiles/teamwork/cordis.patch.yml` 的补丁数组里加入以下配置。
 默认目录是 `~/.dsh`，如果文件内容是空数组 `[]`，直接用下面的内容替换。

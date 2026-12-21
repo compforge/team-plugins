@@ -1,0 +1,152 @@
+import { randomUUID } from 'node:crypto'
+import {
+  createAcpRuntime,
+  createAgentRegistry,
+  isAcpRuntimeError,
+  type AcpSessionRecord,
+} from 'acpx/runtime'
+import type { Role, TeamRun, Seat } from '@compforge/teamwork'
+import { serveMember } from './mcp.js'
+
+export { boardTools, output } from './mcp.js'
+
+class MissingMemberTools extends Error {}
+
+async function connect(seat: Seat, cwd: string, command: string[]) {
+  const relay = await serveMember(seat)
+  const records = new Map<string, AcpSessionRecord>()
+  try {
+    const acp = createAcpRuntime({
+      cwd,
+      agentRegistry: createAgentRegistry({ overrides: { codex: command } }),
+      sessionStore: {
+        async load(id) {
+          return records.get(id)
+        },
+        async save(record) {
+          records.set(record.acpxRecordId, record)
+        },
+      },
+      mcpServers: [relay.config],
+      permissionMode: 'deny-all',
+      nonInteractivePermissions: 'deny',
+      agentProcessEnvAllow: ['CODEX_HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'],
+      timeoutMs: 60000,
+    })
+    const close = async () => {
+      try {
+        await acp.shutdown?.()
+      } finally {
+        await relay.close()
+      }
+    }
+    try {
+      const handle = await acp.ensureSession({
+        sessionKey: seat.run.id + '-' + seat.id,
+        agent: 'codex',
+        mode: 'persistent',
+      })
+      return {
+        close,
+        async invoke(text: string, signal: AbortSignal) {
+          signal.throwIfAborted()
+          const turn = acp.startTurn({
+            handle,
+            text,
+            signal,
+            mode: 'prompt',
+            requestId: randomUUID(),
+            timeoutMs: 1800000,
+          })
+          let output = ''
+          for await (const event of turn.events) {
+            if (
+              event.type === 'text_delta' &&
+              event.stream !== 'thought' &&
+              event.tag !== 'agent_thought_chunk'
+            )
+              output += event.text
+          }
+          const result = await turn.result
+          if (result.status === 'failed') throw new Error(result.error.message)
+          if (result.status !== 'completed' || (result.stopReason && result.stopReason !== 'end_turn'))
+            throw new Error('Codex stopped: ' + (result.stopReason ?? result.status))
+          // Some ACP adapters start MCP servers lazily during the first turn.
+          if (!relay.initialized)
+            throw new MissingMemberTools(
+              'Codex finished without initializing the Teamwork MCP tools. Check adapter support before retrying.',
+            )
+          return output
+        },
+      }
+    } catch (error) {
+      await acp.shutdown?.()
+      throw error
+    }
+  } catch (error) {
+    await relay.close()
+    throw error
+  }
+}
+
+type Client = Awaited<ReturnType<typeof connect>>
+
+export function diagnostic(error: unknown) {
+  const code = isAcpRuntimeError(error) ? error.code : error instanceof Error ? error.name : 'UNKNOWN'
+  return error instanceof MissingMemberTools
+    ? error.message
+    : `Codex ACP failed (${code}). Check the adapter command, login and workspace permissions.`
+}
+
+/** Each activation owns one persistent ACP session per assigned role. */
+export function memberSessions(command: string[], onError: (error: unknown) => void) {
+  const clients = new Map<TeamRun, Map<string, { cwd: string; client: Promise<Client> }>>()
+
+  async function release(run: TeamRun) {
+    const group = clients.get(run)
+    if (!group) return
+    clients.delete(run)
+    await Promise.all(
+      [...group.values()].map(async ({ client }) => {
+        try {
+          await (await client).close()
+        } catch (error) {
+          onError(error)
+        }
+      }),
+    )
+  }
+
+  return {
+    release,
+    runs: () => clients.keys(),
+    async dispatch(
+      run: TeamRun,
+      role: Role,
+      cwd: string,
+      input: string,
+      instructions: string,
+      active: AbortSignal,
+    ) {
+      active.throwIfAborted()
+      let group = clients.get(run)
+      if (!group) {
+        group = new Map()
+        clients.set(run, group)
+      }
+      let session = group.get(role.id)
+      const first = !session
+      if (!session) {
+        session = { cwd, client: connect({ id: role.id, run }, cwd, command) }
+        group.set(role.id, session)
+      }
+      if (session.cwd !== cwd) throw new Error('Workspace changed during Codex assignment')
+      const client = await session.client.catch((error) => {
+        // A failed handshake never established a session. Allow explicit reassignment.
+        group.delete(role.id)
+        throw error
+      })
+      return client.invoke(first ? instructions + '\n\n' + input : input, active)
+    },
+  }
+}
