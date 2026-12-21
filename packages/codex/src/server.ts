@@ -148,15 +148,10 @@ server.registerTool(
         matches.length ? 'Specify project or user as source' : 'Team unavailable. See team_list.',
       )
     const team = await loadTeam(matches[0]!)
+    const commands = await resolveProfiles(team)
     ctx.mcpReq.signal.throwIfAborted()
     if (stopping) throw new Error('Teamwork is shutting down')
     if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Team before switching')
-    const commands = await resolveProfiles(team, () =>
-      process.env.TEAMWORK_CODEX_ACP ? [process.env.TEAMWORK_CODEX_ACP] : undefined,
-    )
-    ctx.mcpReq.signal.throwIfAborted()
-    if (stopping || leaders.has(id) || children.has(id))
-      throw new Error('Activation cancelled or thread already bound')
     const seat = new Activation(team, args.goal, directory, commands)
     if (commands.size < team.members.size) {
       seat.native = await nativeMembers(

@@ -50,8 +50,6 @@ conversation in the same project gets its own Board. Use trusted Teams.
 
 The Leader can leave optional work running. After a finished turn, new input
 is needed to run the Leader and collect buffered notices with `team_wait` (zero seconds). See [how waiting works](docs/architecture.md#codex-leader).
-For external members, set `TEAMWORK_CODEX_ACP` in the MCP server environment
-to a trusted, authenticated `codex-acp` executable. This sets the default for members without a profile.
 
 For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
 then replace the first command with `codex plugin marketplace add "$PWD/dist/codex"`.
@@ -115,22 +113,21 @@ publishes `reviews.changes_requested` or `reviews.approved`. A revision request
 resumes the developer's session. When work settles the Leader checks the
 result. Ask to exit the Team to stop routing subsequent messages to it.
 
-## Choose an external developer in DSH
+## Run a developer over ACP
 
-In a DSH conversation, members use DSH by default. For an experimental Codex developer, install
-`@agentclientprotocol/codex-acp` separately and configure its login. Add this
-entry to the patch array in `$DSH_HOME/profiles/teamwork/cordis.patch.yml`
-(default home `~/.dsh`). Replace an empty `[]` with the example.
+Install and authenticate a compatible adapter such as
+`@agentclientprotocol/codex-acp`. Put the following in
+`~/.agents/teamwork.json` using your executable path.
 
-```yaml
-- id: teamwork
-  config:
-    codexRoles: [patch-review/developer]
-    codexCommand: [codex-acp]
+```json
+{
+  "profiles": {"coding": ["/opt/agents/bin/codex-acp"]},
+  "members": {"shipyard/developer": {"profile": "coding"}}
+}
 ```
 
-The command is an argv array. Prefer an absolute path to a trusted adapter.
-Restart DSH. Only that team/role pair uses Codex. Enabling it sends the
+The next activation uses that adapter for Shipyard's developer under either
+host. Members without a profile use native subagents. The adapter receives the
 assignment, shared goal and requested Board content to that external agent.
 It uses the local account environment, including HOME and CODEX_HOME.
 Teamwork never reads the login files. The external adapter runs with its own

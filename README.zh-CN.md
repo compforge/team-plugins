@@ -43,8 +43,6 @@ codex plugin add teamwork@team-plugins
 
 Leader 可以让可选任务在后台继续。当前轮结束后，需要新输入才能再次运行 Leader，
 通过 `team_wait`（等待 0 秒）读取积压通知。详见[等待机制](docs/architecture.md#codex-leader)。
-如果需要外部成员，在 MCP 服务的环境中将 `TEAMWORK_CODEX_ACP` 设为已配置登录的可信
-`codex-acp` 可执行文件路径。未指定执行环境的成员默认使用 ACP。
 
 本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
 再将上面的第一条命令换成 `codex plugin marketplace add "$PWD/dist/codex"`。
@@ -102,22 +100,20 @@ dsh teamwork
 通过时发布 `reviews.approved`。团队空闲后，Leader 对照目标检查结果。
 在聊天中要求退出团队即可结束本次协作。
 
-## DSH 可选的 Codex 开发成员
+## 通过 ACP 启动开发成员
 
-在 DSH 会话中，默认所有成员均由 DSH 执行。要试用 Codex，单独安装
-`@agentclientprotocol/codex-acp`，配置好它使用的账号。
-在 `$DSH_HOME/profiles/teamwork/cordis.patch.yml` 的补丁数组里加入以下配置。
-默认目录是 `~/.dsh`，如果文件内容是空数组 `[]`，直接用下面的内容替换。
+安装并登录支持 ACP 的适配器，例如 `@agentclientprotocol/codex-acp`。
+在 `~/.agents/teamwork.json` 中填写以下内容，将路径替换成本机可执行文件的实际路径。
 
-```yaml
-- id: teamwork
-  config:
-    codexRoles: [patch-review/developer]
-    codexCommand: [codex-acp]
+```json
+{
+  "profiles": {"coding": ["/opt/agents/bin/codex-acp"]},
+  "members": {"shipyard/developer": {"profile": "coding"}}
+}
 ```
 
-命令按参数数组填写，建议指定可信适配器的绝对路径。重启 DSH 后，只有该团队的
-developer 使用 Codex。外部 Agent 会收到团队目标、分工和它主动读取的 Board 内容。
+下次在 Codex 或 DSH 中激活 Shipyard 时，Developer 使用此适配器。
+未指定执行环境的成员使用宿主原生子 Agent。外部 Agent 会收到团队目标、分工和它主动读取的 Board 内容。
 适配器沿用本机 HOME 和 CODEX_HOME 等环境，Teamwork 不读取登录文件。
 外部进程使用自己的沙箱和凭据。当前版本拒绝 ACP 额外权限申请，遇到需要授权的操作
 可能停下。建议先在临时工作副本中试用。

@@ -76,8 +76,8 @@ surface to the Leader because replacing the session would lose its context.
 ## Native DSH children
 
 The [Cordis plugin](../packages/dsh/src/index.ts) derives the project from
-the root session and installs role-specific guidance and tools. The DSH
-profile selects external members by Team and role. For every remaining
+the root session and installs role-specific guidance and tools. The shared
+host configuration selects external members by Team and role. For every remaining
 member, activation requires a continuable spawn provider.
 
 The [session adapter](../packages/dsh/src/sessions.ts) reserves and binds a
@@ -123,9 +123,7 @@ a named profile. A member file cannot provide a command or credentials.
 Each command array holds an executable followed by arguments. Separate
 profiles can pin different versions or different compatible ACP adapters.
 Check support for persistent sessions, MCP and the requested model. Use
-`native` for the host's own subagents. With no profile selection, Codex
-uses its `TEAMWORK_CODEX_ACP` default if set. DSH uses its configured
-`codexRoles` and `codexCommand`. Other roles run natively.
+`native` for the host's own subagents. Both hosts use native subagents when no profile is selected.
 
 An unknown profile blocks activation. An adapter startup or model selection
 failure is reported to the Leader when that role first runs. ACP selects the
@@ -140,7 +138,7 @@ Both hosts use the [ACP session manager](../packages/acp/src/index.ts).
 The host chooses the trusted adapter command. The first batch establishes a
 persistent session in the project directory and supplies role instructions.
 Subsequent batches reuse that handle and require the same directory. Under
-DSH, the [external provider](../packages/dsh/src/codex.ts) registers each
+DSH, the [external provider](../packages/dsh/src/acp.ts) registers each
 turn with DSH so the parent can wait for it. The ACP session belongs to the
 whole Team activation and survives disposal of an individual turn.
 

@@ -13,8 +13,6 @@ import {
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { discover, loadTeam, guidance, type Role } from '@compforge/teamwork'
 
-import schema from '@deepseek-ai/schemastery'
-import type { Binding } from './codex.js'
 import { nativeSessions } from './sessions.js'
 
 export const name = 'teamwork'
@@ -29,12 +27,7 @@ const output = {
   render: (_: unknown, text: string) => [{ type: 'text' as const, text }],
 }
 
-export const Config: schema<Binding> = schema.object({
-  codexRoles: schema.array(schema.string().min(1)).default([]),
-  codexCommand: schema.array(schema.string().min(1)).min(1).default(['codex-acp']),
-})
-
-export function apply(ctx: Context, binding: Binding = {}) {
+export function apply(ctx: Context) {
   const registry = new AgentToolRegistry()
   const writers = new WeakMap<object, ToolDefinition[]>()
   ctx.tools.include({
@@ -45,7 +38,7 @@ export function apply(ctx: Context, binding: Binding = {}) {
       return scope ? (writers.get(scope) ?? []) : []
     },
   })
-  const { seat, activate, close } = nativeSessions(ctx, binding, guidance)
+  const { seat, activate, close } = nativeSessions(ctx, guidance)
   const catalogs = new WeakMap<Agent, Catalog>()
   const prompts = new WeakMap<Agent, string>()
   function active(agent: Agent) {

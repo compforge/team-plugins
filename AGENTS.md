@@ -39,7 +39,7 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   The host runs each batch to completion in that role's session. Keep ordering,
   permissions and routing in core so both hosts behave consistently.
 - Choose the Leader host and member backend separately. For a Codex member
-  under DSH, start in `packages/dsh/src/codex.ts` and `packages/acp/src/`.
+  under DSH, start in `packages/dsh/src/acp.ts` and `packages/acp/src/`.
   Changes to how a Codex conversation leads belong in `packages/codex/`.
 - Derive the acting role from the host session or connection. Scope work to
   the activation so late results cannot reach its successor. Role write tools

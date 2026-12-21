@@ -6,11 +6,6 @@ import { delegationDepthOf, type SubagentResult } from '@deepseek-ai/dsh-subagen
 import { memberSessions, diagnostic } from '@compforge/teamwork-acp'
 import type { Role, TeamRun } from '@compforge/teamwork'
 
-export interface Binding {
-  codexRoles?: string[]
-  codexCommand?: string[]
-}
-
 type Job = { parent: Agent; execute: (cwd: string, signal: AbortSignal) => Promise<string> }
 
 /**
@@ -18,11 +13,10 @@ type Job = { parent: Agent; execute: (cwd: string, signal: AbortSignal) => Promi
  * Each DSH activation accounts for one ACP turn. The ACP session survives DSH's
  * per-activation disposal and belongs to the Team until exit.
  */
-export function codexProvider(ctx: Context, binding: Binding) {
+export function acpProvider(ctx: Context) {
   const jobs = new Map<string, Job>()
-  const provider = 'teamwork-codex'
+  const provider = 'teamwork-acp'
   const sessions = memberSessions((error) => ctx.logger.warn('teamwork ACP shutdown: %o', error))
-  const roles = new Set(binding.codexRoles)
   const closing = new Set<Promise<void>>()
   ctx.subagents.registerProvider({
     name: provider,
@@ -70,8 +64,6 @@ export function codexProvider(ctx: Context, binding: Binding) {
   })
 
   return {
-    defaultCommand: (team: string, role: string) =>
-      roles.has(team + '/' + role) ? (binding.codexCommand ?? ['codex-acp']) : undefined,
     close,
     async dispatch(
       parent: Agent,

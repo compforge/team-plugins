@@ -25,8 +25,18 @@ async function connect(t, id = 'first', acp = false) {
   const env = {
     HOME: cwd,
     PATH: process.env.PATH,
-    ...(acp && { TEAMWORK_CODEX_ACP: fileURLToPath(new URL('member.mjs', import.meta.url)) }),
   }
+  if (acp)
+    writeFileSync(
+      join(cwd, '.agents/teamwork.json'),
+      JSON.stringify({
+        profiles: { script: [process.execPath, fileURLToPath(new URL('member.mjs', import.meta.url))] },
+        members: {
+          'patch-review/developer': { profile: 'script' },
+          'patch-review/reviewer': { profile: 'script' },
+        },
+      }),
+    )
   await client.connect(new StdioClientTransport({ ...config, cwd: plugin, env }))
   t.after(() => client.close())
   async function call(name, args = {}, threadId = id) {

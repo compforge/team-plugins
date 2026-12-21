@@ -13,11 +13,7 @@ const config = z.strictObject({
  * @spec Team packages can reference a host profile. Only the host supplies executables.
  * @link docs/sessions.md#member-profiles
  */
-export async function resolveProfiles(
-  team: Team,
-  defaults: (role: string) => string[] | undefined,
-  file = join(homedir(), '.agents', 'teamwork.json'),
-) {
+export async function resolveProfiles(team: Team, file = join(homedir(), '.agents', 'teamwork.json')) {
   let source = '{}'
   try {
     source = await readFile(file, 'utf8')
@@ -39,12 +35,7 @@ export async function resolveProfiles(
     const override = Object.hasOwn(members, key) ? memberConfig(members[key]) : {}
     role.config = { ...role.config, ...override }
     const profile = role.config.profile
-    if (profile === 'native') continue
-    if (profile === undefined) {
-      const command = defaults(role.id)
-      if (command) commands.set(role.id, command)
-      continue
-    }
+    if (profile === undefined || profile === 'native') continue
     if (!Object.hasOwn(profiles, profile))
       throw new Error(key + ' requires an available ACP profile: ' + profile)
     commands.set(role.id, profiles[profile]!)

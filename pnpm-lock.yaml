@@ -72,9 +72,6 @@ importers:
 
   packages/dsh:
     dependencies:
-      '@deepseek-ai/schemastery':
-        specifier: ~3.20.1
-        version: 3.20.1
       '@modelcontextprotocol/server':
         specifier: 2.6.0
         version: 2.6.0

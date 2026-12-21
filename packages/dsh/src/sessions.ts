@@ -7,7 +7,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import { TeamRun, type Team, type Seat } from '@compforge/teamwork'
 
-import { codexProvider, type Binding } from './codex.js'
+import { acpProvider } from './acp.js'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -20,12 +20,8 @@ interface Child extends Seat {
 }
 
 /** Owns the binding between a logical Team member and a DSH child across cold resumes. */
-export function nativeSessions(
-  ctx: Context,
-  binding: Binding,
-  guidance: (seat: Seat, skills: string) => string,
-) {
-  const codex = codexProvider(ctx, binding)
+export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: string) => string) {
+  const acp = acpProvider(ctx)
   const leaders = new Map<Agent, TeamRun>()
   const children = new Map<SessionId, Child>()
   const settling = new WeakSet<Agent>()
@@ -42,7 +38,7 @@ export function nativeSessions(
     leaders.delete(parent)
 
     run.close()
-    codex.close(run)
+    acp.close(run)
     for (const [id, child] of children) {
       if (child.run !== run) continue
       children.delete(id)
@@ -57,7 +53,7 @@ export function nativeSessions(
   }
 
   async function activate(parent: Agent, team: Team, goal: string, signal: AbortSignal) {
-    const commands = await resolveProfiles(team, (id) => codex.defaultCommand(team.name, id))
+    const commands = await resolveProfiles(team)
     signal.throwIfAborted()
     if (seat(parent)) throw new Error('Exit the current Team before activating another')
     for (const role of team.members.values()) {
@@ -83,7 +79,7 @@ export function nativeSessions(
           const instructions =
             guidance({ run, id: role.id }, skills) +
             '\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.'
-          return codex.dispatch(parent, run, role, command, input, instructions, signal)
+          return acp.dispatch(parent, run, role, command, input, instructions, signal)
         }
         let childId = sessions.get(role.id)
         if (!childId) {
