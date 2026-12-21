@@ -39,8 +39,8 @@ Use Codex CLI with plugins and native subagents (tested with 0.179.0).
 Put Node.js 24 on the plugin's PATH and install the published plugin.
 
 ```sh
-codex plugin marketplace add compforge/team-plugins
-codex plugin add teamwork@team-plugins
+codex plugin marketplace add compforge/teamwork
+codex plugin add teamwork@teamwork
 ```
 
 Keep using Codex normally. Try “List my Teams”, then “Use shipyard to fix
@@ -58,8 +58,8 @@ then replace the first command with `codex plugin marketplace add "$PWD/dist/cod
 
 For DSH `0.3.0-rc.4`, choose one installation method.
 
-- **Plugins → Add plugin**. Paste `https://github.com/compforge/team-plugins.git#dist-dsh` to install the latest prebuilt bundle.
-- **Plugins → Discover**. Enable **Custom plugin indexes** under **Experimental plugins**, then choose **Add index source** and paste `https://compforge.github.io/team-plugins/index.json`. Select **Teamwork** to install a compatible version pinned to a Git commit. Use this path for updates.
+- **Plugins → Add plugin**. Paste `https://github.com/compforge/teamwork.git#dist-dsh` to install the latest prebuilt bundle.
+- **Plugins → Discover**. Enable **Custom plugin indexes** under **Experimental plugins**, then choose **Add index source** and paste `https://compforge.github.io/teamwork/index.json`. Select **Teamwork** to install a compatible version pinned to a Git commit. Use this path for updates.
 
 The plugin is `@compforge/dsh-teamwork`. DSH fetches its runtime dependencies
 from the configured registry.
@@ -77,14 +77,26 @@ pnpm smoke
 pnpm smoke:git
 ```
 
+The [CLI](cli/src/index.ts) uses the same [Core](core/src/index.ts) loader as
+the [plugins](plugins/). After building, list project and user Teams or check
+a Team directory without starting a harness.
+
+```sh
+pnpm teamwork list
+pnpm teamwork validate ./examples/patch-review
+```
+
+Listing reads the catalog. Validation also checks member definitions, tools
+and subscriptions. Invalid Teams produce a nonzero exit code.
+
 `pnpm smoke:git` tests the prebuilt package in a temporary Git repository.
 The [distribution workflow](.github/workflows/dsh.yml) runs this check on pull
-requests. For DSH releases, increase `version` in `packages/dsh/package.json`.
+requests. For DSH releases, increase `version` in `plugins/dsh/package.json`.
 On `main`, the workflow publishes the bundle to `dist-dsh` and its index to
 `gh-pages` together, then deploys the index via GitHub Pages (Actions source).
 The [Codex marketplace](.agents/plugins/marketplace.json) on `main` points to
 the prebuilt plugin on `dist-codex`. Bump `version` in
-`packages/codex/plugin/.codex-plugin/plugin.json` to publish a new build.
+`plugins/codex/plugin/.codex-plugin/plugin.json` to publish a new build.
 Each plugin keeps its published commit until its version increases.
 
 For interactive use, pick a **new** profile name. The template command resets
@@ -93,7 +105,7 @@ use, skip the template command and change the name in the remaining commands.
 
 ```sh
 dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
-dsh plugin --profile teamwork add ./packages/dsh
+dsh plugin --profile teamwork add ./plugins/dsh
 mkdir -p .agents/teams
 cp -R examples/patch-review .agents/teams/
 dsh teamwork

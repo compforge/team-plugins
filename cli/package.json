@@ -1,0 +1,12 @@
+{
+  "name": "@compforge/teamwork-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "teamwork": "dist/index.js"
+  },
+  "dependencies": {
+    "@compforge/teamwork": "workspace:*"
+  }
+}

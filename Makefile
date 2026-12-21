@@ -3,7 +3,7 @@ build:
 	pnpm build
 
 lint:
-	pnpm exec prettier --check "packages/*/src/**/*.ts" "packages/*/test/**/*.mjs" "scripts/*.mjs" "packages/codex/build.mjs"
+	pnpm exec prettier --check "{core,plugins/*,cli}/src/**/*.ts" "{core,plugins/*,cli}/test/**/*.mjs" "scripts/*.mjs" "plugins/codex/build.mjs"
 	pnpm check
 
 test:

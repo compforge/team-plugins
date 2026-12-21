@@ -1,17 +1,17 @@
 {
-  "name": "team-plugins",
+  "name": "teamwork",
   "owner": {
     "name": "compforge"
   },
   "interface": {
-    "displayName": "team-plugins"
+    "displayName": "teamwork"
   },
   "plugins": [
     {
       "name": "teamwork",
       "source": {
         "source": "git-subdir",
-        "url": "https://github.com/compforge/team-plugins.git",
+        "url": "https://github.com/compforge/teamwork.git",
         "ref": "dist-codex",
         "path": "plugins/teamwork"
       },

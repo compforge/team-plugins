@@ -12,19 +12,19 @@ share messages or wakeups. Codex uses native subagents by default.
 ## Where changes belong
 
 ```text
-examples/patch-review/     Team policy, roles and a runnable example
-packages/
-  core/src/
-    loader.ts              Discovery, roles, authority and writer schemas
-    guidance.ts            Instructions shared across harnesses
-    runtime.ts             TeamRun, member queues, questions and Leader notices
-    board.ts               Shared history, scoped writes and exact subscriptions
-  dsh/src/                 Cordis plugin, DSH sessions and external role selection
+core/src/
+  loader/                 Discovery, roles, authority and writer schemas
+  runtime/                TeamRun, member queues, Leader notices and guidance
+  board/                  Shared history, scoped writes and exact subscriptions
+plugins/
   codex/
-    plugin/                Leader Skill, plugin manifest and MCP launch config
-    src/server.ts          Thread bindings, activation and Leader tools
-    src/native.ts          Child invitations, role bindings and inbox delivery
-  acp/src/                 Host profiles, persistent external sessions and MCP tools
+    plugin/               Leader Skill, plugin manifest and MCP launch config
+    src/server.ts         Thread bindings, activation and Leader tools
+    src/native.ts         Child invitations, role bindings and inbox delivery
+  dsh/src/                Cordis plugin, DSH sessions and external role selection
+  acp/src/                Shared host profiles, external sessions and MCP tools
+cli/src/                  Local Team discovery and validation
+examples/patch-review/    Team policy, roles and a runnable example
 scripts/distribution.mjs   Git packages and marketplace indexes
 ```
 
@@ -38,9 +38,11 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   `TeamRun` queues assignments, Board notifications and answers by role.
   The host runs each batch to completion in that role's session. Keep ordering,
   permissions and routing in core so both hosts behave consistently.
+- Plugins and the CLI consume the public Core entry point. Keep the CLI
+  independent of host SDKs. Listing and validating Teams leave sessions untouched.
 - Choose the Leader host and member backend separately. For a Codex member
-  under DSH, start in `packages/dsh/src/acp.ts` and `packages/acp/src/`.
-  Changes to how a Codex conversation leads belong in `packages/codex/`.
+  under DSH, start in `plugins/dsh/src/acp.ts` and `plugins/acp/src/`.
+  Changes to how a Codex conversation leads belong in `plugins/codex/`.
 - Derive the acting role from the host session or connection. Scope work to
   the activation so late results cannot reach its successor. Role write tools
   govern collaboration only. Execution permissions stay with the harness.

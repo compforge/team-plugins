@@ -30,7 +30,7 @@ jobs:
       - name: Install the package manager and target DSH CLI
         run: |
           manager=$(node -p 'require("./package.json").packageManager')
-          version=$(node -p 'require("./packages/dsh/package.json").engines.dsh')
+          version=$(node -p 'require("./plugins/dsh/package.json").engines.dsh')
           npm install --prefix "$RUNNER_TEMP/cli" "$manager" "@deepseek-ai/dsh@$version"
           echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
@@ -53,7 +53,7 @@ jobs:
 
   publish:
     needs: verify
-    if: github.repository == 'compforge/team-plugins' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.repository == 'compforge/teamwork' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

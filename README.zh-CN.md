@@ -33,8 +33,8 @@ Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/tea
 找到 Node.js 24。运行以下命令安装已发布的插件。
 
 ```sh
-codex plugin marketplace add compforge/team-plugins
-codex plugin add teamwork@team-plugins
+codex plugin marketplace add compforge/teamwork
+codex plugin add teamwork@teamwork
 ```
 
 普通任务照常交给 Codex。试试「列出可用团队」，再说「用 shipyard 修复 CSV 过滤并验证」。
@@ -51,8 +51,8 @@ Leader 可以让可选任务在后台继续。当前轮结束后，需要新输�
 
 在 DSH `0.3.0-rc.4` 中任选一种方式安装。
 
-- **插件 → 添加插件**。粘贴 `https://github.com/compforge/team-plugins.git#dist-dsh`，安装最新的预构建插件。
-- **插件 → 发现**。先在「实验性插件」中打开「自定义插件索引」，再到「发现」点击「添加索引源」，粘贴 `https://compforge.github.io/team-plugins/index.json`。选择 **Teamwork** 安装兼容版本。索引将每个版本固定到具体的 Git 提交，推荐用这种方式接收更新。
+- **插件 → 添加插件**。粘贴 `https://github.com/compforge/teamwork.git#dist-dsh`，安装最新的预构建插件。
+- **插件 → 发现**。先在「实验性插件」中打开「自定义插件索引」，再到「发现」点击「添加索引源」，粘贴 `https://compforge.github.io/teamwork/index.json`。选择 **Teamwork** 安装兼容版本。索引将每个版本固定到具体的 Git 提交，推荐用这种方式接收更新。
 
 插件名为 `@compforge/dsh-teamwork`，DSH 会从配置的安装源下载运行时依赖。
 
@@ -68,13 +68,23 @@ pnpm smoke
 pnpm smoke:git
 ```
 
+[CLI](cli/src/index.ts) 和[插件](plugins/) 共用 [Core](core/src/index.ts) 的加载逻辑。
+构建后可以直接列出项目和用户目录下的 Team，或校验指定目录，无需启动 Harness。
+
+```sh
+pnpm teamwork list
+pnpm teamwork validate ./examples/patch-review
+```
+
+列举时只读取团队目录信息。校验时还会检查成员定义、工具和订阅，校验失败时返回非零退出码。
+
 `pnpm smoke:git` 在临时 Git 仓库中验证预构建插件。
 [分发工作流](.github/workflows/dsh.yml) 会在 PR 中执行这项检查。
-要发布 DSH 新版，递增 `packages/dsh/package.json` 的 `version`。
+要发布 DSH 新版，递增 `plugins/dsh/package.json` 的 `version`。
 合入 `main` 后，工作流会同时更新 `dist-dsh` 上的插件和 `gh-pages` 上的索引，
 再通过 GitHub Pages（来源选择 GitHub Actions）部署索引。
 `main` 中的 [Codex 市场清单](.agents/plugins/marketplace.json) 指向 `dist-codex` 上的预构建插件。
-递增 `packages/codex/plugin/.codex-plugin/plugin.json` 的 `version` 即可发布新版。
+递增 `plugins/codex/plugin/.codex-plugin/plugin.json` 的 `version` 即可发布新版。
 各插件同一版本重跑时均保留原提交。
 
 首次使用请选择一个**新 profile 名称**。第一条命令会重置同名已有 profile。
@@ -82,7 +92,7 @@ pnpm smoke:git
 
 ```sh
 dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
-dsh plugin --profile teamwork add ./packages/dsh
+dsh plugin --profile teamwork add ./plugins/dsh
 mkdir -p .agents/teams
 cp -R examples/patch-review .agents/teams/
 dsh teamwork

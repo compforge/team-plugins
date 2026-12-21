@@ -2,13 +2,16 @@
   "files": [],
   "references": [
     {
-      "path": "packages/core"
+      "path": "core"
     },
     {
-      "path": "packages/dsh"
+      "path": "cli"
     },
     {
-      "path": "packages/codex"
+      "path": "plugins/dsh"
+    },
+    {
+      "path": "plugins/codex"
     }
   ]
 }

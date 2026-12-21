@@ -1,4 +1,4 @@
-import type { TeamRun } from './runtime.js'
+import type { TeamRun } from './index.js'
 export interface Seat {
   run: TeamRun
   id: string

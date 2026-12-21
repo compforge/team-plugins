@@ -11,7 +11,7 @@ const example = {
   source: 'project',
   name: 'patch-review',
   description: '',
-  directory: fileURLToPath(new URL('../../../examples/patch-review', import.meta.url)),
+  directory: fileURLToPath(new URL('../../examples/patch-review', import.meta.url)),
 }
 async function folder(t) {
   const path = await mkdtemp(join(tmpdir(), 'teamwork-'))

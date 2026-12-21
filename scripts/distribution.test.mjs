@@ -12,7 +12,7 @@ test('Git releases preserve previous versions and bind each install to its built
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const plugin = join(root, 'plugin')
   mkdirSync(join(plugin, 'dist'), { recursive: true })
-  const pkg = JSON.parse(readFileSync('packages/dsh/package.json', 'utf8'))
+  const pkg = JSON.parse(readFileSync('plugins/dsh/package.json', 'utf8'))
   function build(version, history) {
     const dir = mkdtempSync(join(root, 'repo-'))
     writeFileSync(join(plugin, 'package.json'), JSON.stringify({ ...pkg, version }))
@@ -26,7 +26,7 @@ test('Git releases preserve previous versions and bind each install to its built
     const entry = parseMarketIndex(saved, 'https://example.org/index.json').plugins[0]
     assert.equal(
       marketInstallTarget(entry.name, entry.versions[0]).spec,
-      'git+https://github.com/compforge/team-plugins.git#' + sha,
+      'git+https://github.com/compforge/teamwork.git#' + sha,
     )
     assert.equal(entry.versions[0].engines.dsh, pkg.engines.dsh)
     assert.ok(entry.metadata.keywords.includes('board'))
@@ -36,6 +36,8 @@ test('Git releases preserve previous versions and bind each install to its built
       'package.json',
     ])
     const manifest = JSON.parse(git('show', sha + ':package.json'))
+    assert.equal(manifest.repository.directory, 'plugins/dsh')
+    assert.equal(manifest.repository.url, 'https://github.com/compforge/teamwork.git')
     assert.equal(manifest.scripts, undefined)
     assert.equal(manifest.devDependencies, undefined)
     assert.equal(manifest.version, version)
@@ -58,7 +60,7 @@ test('Codex marketplace ships the bundled plugin and preserves the released vers
   t.after(() => rmSync(root, { recursive: true, force: true }))
   function release(history) {
     const dir = mkdtempSync(join(root, 'repo-'))
-    stage(dir, 'packages/dsh', 'b'.repeat(40))
+    stage(dir, 'plugins/dsh', 'b'.repeat(40))
     const sha = stageCodex(dir, 'dist/codex', 'b'.repeat(40), history)
     const read = (path) =>
       execFileSync('git', ['show', sha + ':' + path], {
@@ -69,11 +71,11 @@ test('Codex marketplace ships the bundled plugin and preserves the released vers
     const fileName = '.agents/plugins/marketplace.json'
     const marketplace = JSON.parse(readFileSync(fileName, 'utf8'))
     const entry = marketplace.plugins.find((p) => p.name === 'teamwork')
-    assert.equal(marketplace.name, 'team-plugins')
+    assert.equal(marketplace.name, 'teamwork')
     assert.equal(marketplace.interface.displayName, marketplace.name)
     assert.deepEqual(entry.source, {
       source: 'git-subdir',
-      url: 'https://github.com/compforge/team-plugins.git',
+      url: 'https://github.com/compforge/teamwork.git',
       ref: 'dist-codex',
       path: 'plugins/teamwork',
     })

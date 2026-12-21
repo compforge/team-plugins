@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { TeamBoard } from './board.js'
-import { required, type Team, type Role } from './loader.js'
+import { TeamBoard } from '../board/index.js'
+import { required, type Team, type Role } from '../loader/index.js'
 
 /** One invocation covers a batch through the end of its work, not just admission. */
 export interface Host {
