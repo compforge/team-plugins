@@ -1,20 +1,30 @@
-import { readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
+import { dirname, join, relative, sep } from 'node:path'
 import { parseDocument } from 'yaml'
 
-export interface Access {
-  read: string[]
-  write: string[]
-  subscribe: string[]
+export interface Writer {
+  name: string
+  file: string
+  topic: string
+  description: string
+  input: Record<string, unknown>
+  validate: ValidateFunction
+}
+export interface MemberConfig {
+  profile?: string
+  model?: string
 }
 export interface Role {
+  config: MemberConfig
   id: string
   description: string
   instructions: string
   skills: string[]
   file: string
-  board: Access
+  subscribe: string[]
+  writers: Map<string, Writer>
 }
 export interface Entry {
   source: 'project' | 'user'
@@ -23,18 +33,18 @@ export interface Entry {
   directory: string
 }
 export interface Team extends Entry {
+  authority: string
   leader: Role
   members: Map<string, Role>
   warnings: string[]
 }
 
 const identifier = /^[a-z0-9]+(-[a-z0-9]+)*$/
-const channel = /^[a-z][a-z0-9_-]*$/
-export function topicChannel(topic: string): string {
-  const [name, event, ...rest] = topic.split('.')
-  if (!name || !event || rest.length || !channel.test(name) || !channel.test(event))
-    throw new Error('Expected channel.event')
-  return name
+function checkTopic(value: unknown) {
+  const topic = required(value, 'topic')
+  if (!/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/.test(topic))
+    throw new Error('Expected channel.event: ' + topic)
+  return topic
 }
 export function required(value: unknown, key: string): string {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`Expected nonempty string for ${key}`)
@@ -51,36 +61,33 @@ function list(value: unknown, key: string): string[] {
   if (new Set(items).size !== items.length) throw new Error(`Duplicate entry in ${key}`)
   return items
 }
-/**
- * @spec Board grants belong to this role alone. Omission grants no operations.
- * @case id=omitted-board,desc=`Leader can read changes`,expect=`Member without board has no access`
- * @link docs/architecture.md#board-contract
- */
-function permissions(value: unknown): Access {
-  if (value === undefined) return { read: [], write: [], subscribe: [] }
-  const data = mapping(value)
-  for (const key of Object.keys(data))
-    if (!['read', 'write', 'subscribe'].includes(key)) throw new Error(`Unknown board field ${key}`)
-  const read = list(data.read, 'board.read')
-  const write = list(data.write, 'board.write')
-  for (const key of [...read, ...write])
-    if (!channel.test(key)) throw new Error(`Invalid channel ${key}`)
-  const subscribe = data.subscribe === undefined ? [] : list(data.subscribe, 'board.subscribe')
-  for (const topic of subscribe)
-    if (!read.includes(topicChannel(topic)))
-      throw new Error(`Subscription requires read access to ${topic}`)
-  return { read, write, subscribe }
-}
-
-async function definition(directory: string, filename: string) {
+async function inside(directory: string, filename: string) {
   const path = join(directory, filename)
   const file = await realpath(path)
   const rel = relative(directory, file)
   if (rel === '..' || rel.startsWith('..' + sep)) throw new Error(`${path} escapes Team directory`)
+  return file
+}
+
+async function optionalPath(directory: string, filename: string) {
+  try {
+    await lstat(join(directory, filename))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  return inside(directory, filename)
+}
+
+async function contents(file: string) {
   const info = await stat(file)
   if (!info.isFile() || info.size > 512 * 1024)
-    throw new Error(`Expected definition file up to 512 KiB: ${path}`)
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(file))
+    throw new Error(`Expected definition file up to 512 KiB: ${file}`)
+  return new TextDecoder('utf-8', { fatal: true }).decode(await readFile(file))
+}
+async function definition(directory: string, filename: string) {
+  const file = await inside(directory, filename)
+  const text = await contents(file)
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(text)
   if (!match) throw new Error('Missing YAML front matter or body')
   const doc = parseDocument(match[1]!, { schema: 'core', uniqueKeys: true, stringKeys: true })
@@ -129,35 +136,134 @@ export async function discover(cwd: string, home = homedir()) {
   return { entries, errors }
 }
 
+// A fresh validator keeps identifiers and references local to one tool.
+function compile(input: Record<string, unknown>) {
+  if (input.type !== 'object') throw new Error('Expected object input schema')
+  function check(value: unknown) {
+    if (!value || typeof value !== 'object') return
+    for (const [key, child] of Object.entries(value)) {
+      if (
+        (key === '$ref' || key === '$dynamicRef') &&
+        (typeof child !== 'string' || !child.startsWith('#'))
+      )
+        throw new Error('Only local schema references are supported')
+      if (key === '$async') throw new Error('Async validation is unsupported')
+      check(child)
+    }
+  }
+  check(input)
+  return new Ajv2020({ strict: false, ownProperties: true, validateFormats: false }).compile(input)
+}
+
+/**
+ * @spec One role owns the sole writer for each exact topic. Subscriptions never grant write access.
+ * @link docs/architecture.md#board-contract
+ */
+async function writersFor(directory: string, filename: string, topics: Map<string, string>) {
+  const writers = new Map<string, Writer>()
+  const folder = join(dirname(filename), 'tools')
+  const path = await optionalPath(directory, folder)
+  if (!path) return writers
+  for (const entry of (await readdir(path)).sort()) {
+    if (!entry.endsWith('.md')) continue
+    const relativeFile = join(folder, entry)
+    await at(join(directory, relativeFile), async () => {
+      const { file, data, description, instructions } = await definition(directory, relativeFile)
+      for (const key of Object.keys(data))
+        if (!['name', 'description', 'operation', 'topic', 'input'].includes(key))
+          throw new Error('Unknown tool field ' + key)
+      const name = required(data.name, 'name')
+      if (!identifier.test(name) || entry !== name + '.md') throw new Error('Invalid tool name ' + name)
+      if (data.operation !== 'write') throw new Error('Expected operation write')
+      const topic = checkTopic(data.topic)
+      if (topics.has(topic))
+        throw new Error('Duplicate writer for ' + topic + ' in ' + topics.get(topic))
+      const input = mapping(data.input)
+      const validate = compile(input)
+      writers.set(name, {
+        name,
+        file,
+        topic,
+        description: description + '\n' + instructions,
+        input,
+        validate,
+      })
+      topics.set(topic, file)
+    })
+  }
+  return writers
+}
+
+export function memberConfig(value: unknown): MemberConfig {
+  const data = mapping(value)
+  for (const key of Object.keys(data)) {
+    if (key !== 'model' && key !== 'profile') throw new Error('Unknown member config field ' + key)
+    required(data[key], key)
+  }
+  return data
+}
+
+async function loadConfig(directory: string, filename: string) {
+  const config = join(dirname(filename), 'config.json')
+  return at(join(directory, config), async () => {
+    const path = await optionalPath(directory, config)
+    return path ? memberConfig(JSON.parse(await contents(path))) : {}
+  })
+}
+
+async function loadAuthority(directory: string) {
+  const rules: string[] = []
+  for (const level of ['act', 'inform', 'consult']) {
+    const filename = 'authority/' + level + '.md'
+    await at(join(directory, filename), async () => {
+      const path = await optionalPath(directory, filename)
+      if (!path) return
+      const rule = (await contents(path)).trim()
+      if (rule) rules.push(level + ':\n' + rule)
+    })
+  }
+  return rules.length
+    ? [
+        'Apply these rules before acting. Act independently, inform the specified recipients without waiting, or consult the human through the Leader and wait for explicit approval of this action and target. The highest matching level wins. Keep all notification obligations. Silence and Board posts never authorize action. Continue independent work. Host permissions and checks still apply.',
+        ...rules,
+      ].join('\n\n')
+    : ''
+}
+
 export async function loadTeam(entry: Entry): Promise<Team> {
   const directory = await realpath(entry.directory)
   const warnings: string[] = []
+  const topics = new Map<string, string>()
   async function role(id: string, filename: string) {
     return at(join(directory, filename), async () => {
       const { file, data, description, instructions } = await definition(directory, filename)
       const allowed = [
         'description',
         'skills',
-        'board',
+        'subscribe',
         ...(id === 'leader' ? ['name', 'spec', 'members'] : []),
       ]
       for (const key of Object.keys(data))
         if (!allowed.includes(key)) warnings.push(`${file}: unknown field ${key}`)
+      if ('board' in data)
+        throw new Error('Legacy board grants are unsupported. Use tools/ and subscribe.')
       const role: Role = {
         id,
+        config: id === 'leader' ? {} : await loadConfig(directory, filename),
         description,
         instructions,
         file,
         skills: data.skills === undefined ? [] : list(data.skills, 'skills'),
-        board: permissions(data.board),
+        subscribe: data.subscribe === undefined ? [] : list(data.subscribe, 'subscribe').map(checkTopic),
+        writers: await writersFor(directory, filename, topics),
       }
       return { role, data }
     })
   }
   const { role: leader, data } = await role('leader', 'TEAM.md')
   const ids = await at(leader.file, async () => {
-    if (data.spec !== undefined && data.spec !== '0.1')
-      throw new Error('Unsupported Team spec (expected "0.1")')
+    if (data.spec !== undefined && data.spec !== '0.2')
+      throw new Error('Unsupported Team spec (expected "0.2")')
     if (!identifier.test(entry.name) || data.name !== entry.name) throw new Error('Invalid team name')
     const ids = list(data.members, 'members')
     if (!ids.length || ids.some((id) => id === 'leader' || !identifier.test(id)))
@@ -165,6 +271,17 @@ export async function loadTeam(entry: Entry): Promise<Team> {
     return ids
   })
   const members = new Map<string, Role>()
-  for (const id of ids) members.set(id, (await role(id, `members/${id}.md`)).role)
-  return { ...entry, directory, description: leader.description, leader, members, warnings }
+  for (const id of ids) members.set(id, (await role(id, `members/${id}/MEMBER.md`)).role)
+  for (const role of [leader, ...members.values()])
+    for (const topic of role.subscribe)
+      if (!topics.has(topic)) throw new Error(role.file + ': no writer for ' + topic)
+  return {
+    ...entry,
+    authority: await loadAuthority(directory),
+    directory,
+    description: leader.description,
+    leader,
+    members,
+    warnings,
+  }
 }

@@ -1,11 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+
+function writer(dir, name, topic) {
+  mkdirSync(join(dir, 'tools'), { recursive: true })
+  writeFileSync(
+    join(dir, 'tools', name + '.md'),
+    `---\nname: ${name}\ndescription: test\noperation: write\ntopic: ${topic}\ninput: {type: object, required: [text]}\n---\nTest tool`,
+  )
+}
 
 async function connect(t, id = 'first', acp = false) {
   const cwd = mkdtempSync(join(tmpdir(), 'tw-codex-'))
@@ -51,19 +59,19 @@ test(
     assert.deepEqual(first.native, [])
     const assignment = await call('team_delegate', { member: 'developer', task: 'Fix export' })
     await child.call('team_join', { invitation: assignment.native[0].invitation })
-    await child.call('board_post', { topic: 'changes.ready', text: 'only in the first thread' })
+    await child.call('team_call', { name: 'submit-change', input: { text: 'only in the first thread' } })
     // This subscription fired before the Leader started waiting.
     const pending = await call('team_wait')
     assert.deepEqual(
       pending.native.filter((m) => m.invitation).map((m) => m.role),
       ['reviewer'],
     )
-    assert.equal((await call('board_read', { channel: 'changes' })).messages.length, 1)
-    assert.deepEqual((await call('board_read', { channel: 'changes' }, 'other')).messages, [])
+    assert.equal((await call('board_list', { topic: 'changes.ready' })).messages.length, 1)
+    assert.deepEqual((await call('board_list', { topic: 'changes.ready' }, 'other')).messages, [])
     assert.equal((await call('team_status')).members[1].running, true)
     assert.equal((await call('team_status', {}, 'other')).members[1].running, false)
     await assert.rejects(
-      call('board_post', { topic: 'reviews.approved', text: 'forged' }),
+      call('team_call', { name: 'approve', input: { text: 'forged' } }),
       /cannot write/,
     )
     await assert.rejects(call('team_activate', activate), /Exit the active/)
@@ -92,14 +100,14 @@ test(
       idle.members.map((m) => m.lastResult),
       ['developer 2', 'reviewer 2'],
     )
-    const reviews = await call('board_read', { channel: 'reviews' })
+    const reviews = await call('board_search', { query: 'reviews.' })
     assert.deepEqual(reviews.messages.map((m) => m.topic).sort(), [
       'reviews.approved',
       'reviews.changes_requested',
     ])
     await call('team_exit')
     await call('team_activate', activate)
-    assert.deepEqual((await call('board_read', { channel: 'reviews' })).messages, [])
+    assert.deepEqual((await call('board_search', { query: 'reviews.' })).messages, [])
     await assert.rejects(call('team_answer', { questionId, answer: 'stale' }), /Unknown/)
     await call('team_exit')
   },
@@ -134,10 +142,11 @@ test(
     writeFileSync(
       definition,
       readFileSync(definition, 'utf8').replace(
-        'write: []',
-        'write: [changes]\n  subscribe: [reviews.approved]',
+        'members: [developer, reviewer]',
+        'members: [developer, reviewer]\nsubscribe: [reviews.approved]',
       ),
     )
+    writer(join(activate.cwd, '.agents/teams/patch-review'), 'scope', 'changes.scope')
     await call('team_activate', activate)
     const { native } = await call('team_delegate', { member: 'developer', task: 'Fix export' })
     assert.deepEqual(
@@ -150,9 +159,9 @@ test(
     assert.match(joined.instructions, /You are developer.*Export data/)
     await assert.rejects(call('team_join', developer, 'intruder'), /already claimed/)
     await assert.rejects(dev('team_delegate', { member: 'reviewer', task: 'wrong' }), /No active Team/)
-    await assert.rejects(dev('board_post', { topic: 'reviews.approved', text: 'wrong' }), /cannot write/)
-    await call('board_post', { topic: 'changes.scope', text: 'CSV only' })
-    assert.match((await dev('board_read', { channel: 'changes' })).messages[0].by, /:leader$/)
+    await assert.rejects(dev('team_call', { name: 'approve', input: { text: 'wrong' } }), /cannot write/)
+    await call('team_call', { name: 'scope', input: { text: 'CSV only' } })
+    assert.match((await dev('board_search', { query: 'CSV' })).messages[0].by, /^leader$/)
     const work = await dev('team_next')
     assert.match(work.input, /Fix export/)
     const { questionId } = await dev('team_ask', { question: 'Which delimiter?' })
@@ -162,21 +171,21 @@ test(
     assert.match(answer.input, /comma/)
     await assert.rejects(dev('team_next', { batch: work.batch, result: 'duplicate' }), /current batch/)
     const waiting = call('team_wait')
-    await dev('board_post', { topic: 'changes.ready', text: 'patch A' })
+    await dev('team_call', { name: 'submit-change', input: { text: 'patch A' } })
     const request = await waiting
     const reviewer = { invitation: request.native.find((m) => m.role === 'reviewer').invitation }
     assert.equal((await review('team_join', reviewer)).role, 'reviewer')
     const first = await review('team_next')
     assert.match(first.input, /changes.ready/)
     const revision = dev('team_next', { batch: answer.batch, result: 'A' })
-    await review('board_post', { topic: 'reviews.changes_requested', text: 'test A' })
+    await review('team_call', { name: 'request-changes', input: { text: 'test A' } })
     const fix = await revision
     assert.match(fix.input, /reviews.changes_requested/)
     const recheck = review('team_next', { batch: first.batch, result: 'changes requested' })
-    await dev('board_post', { topic: 'changes.ready', text: 'patch B' })
+    await dev('team_call', { name: 'submit-change', input: { text: 'patch B' } })
     const second = await recheck
     assert.match(second.input, /changes.ready/)
-    await review('board_post', { topic: 'reviews.approved', text: 'B' })
+    await review('team_call', { name: 'approve', input: { text: 'B' } })
     assert.match((await call('team_wait')).notices.join(' '), /reviews.approved/)
     const settled = await Promise.all([
       dev('team_next', { batch: fix.batch, result: 'B' }),
@@ -188,9 +197,9 @@ test(
       ['B', 'approved B'],
     )
     await call('team_exit')
-    await assert.rejects(review('board_read', { channel: 'changes' }))
+    await assert.rejects(review('board_list', { topic: 'changes.ready' }))
     await call('team_activate', activate)
-    assert.deepEqual((await call('board_read', { channel: 'changes' })).messages, [])
+    assert.deepEqual((await call('board_list', { topic: 'changes.ready' })).messages, [])
     await assert.rejects(call('team_join', reviewer, 'late'))
     await call('team_exit')
   },
@@ -219,11 +228,8 @@ test(
   { timeout: 10000 },
   async (t) => {
     const { call, activate } = await connect(t, 'ordinary')
-    const path = join(activate.cwd, '.agents/teams/patch-review/members/developer.md')
-    writeFileSync(
-      path,
-      readFileSync(path, 'utf8').replace('  subscribe: [reviews.changes_requested]', ''),
-    )
+    const path = join(activate.cwd, '.agents/teams/patch-review/members/developer/MEMBER.md')
+    writeFileSync(path, readFileSync(path, 'utf8').replace('subscribe: [reviews.changes_requested]', ''))
     const { native } = await call('team_activate', activate)
     assert.deepEqual(native, [])
     const { native: assigned } = await call('team_delegate', {
@@ -261,20 +267,20 @@ test(
       definition,
       readFileSync(definition, 'utf8')
         .replace('[developer, reviewer]', '[architect, developer, reviewer, verifier, shipper]')
-        .replace(
-          'read: [changes, reviews]',
-          'read: [changes, reviews, operations]\n  subscribe: [operations.mr_created, reviews.reported]',
-        ),
+        .replace('spec: "0.2"', 'spec: "0.2"\nsubscribe: [operations.mr_created, reviews.reported]'),
     )
-    for (const [role, board] of [
-      ['architect', ''],
-      ['verifier', 'board:\n  read: [changes]\n  write: []\n  subscribe: [changes.ready]\n'],
-      ['shipper', 'board:\n  read: [operations]\n  write: [operations]\n'],
-    ])
+    for (const role of ['architect', 'verifier', 'shipper']) {
+      const member = join(dir, 'members', role)
+      mkdirSync(member)
+      const subscription = role === 'verifier' ? 'subscribe: [changes.ready]' : ''
       writeFileSync(
-        join(dir, 'members', role + '.md'),
-        `---\ndescription: Act as ${role}.\n${board}---\n\nComplete the assignment.\n`,
+        join(member, 'MEMBER.md'),
+        `---\ndescription: Act as ${role}.\n${subscription}\n---\nComplete the assignment.`,
       )
+    }
+    writer(join(dir, 'members/shipper'), 'open-mr', 'operations.mr_created')
+    writer(join(dir, 'members/reviewer'), 'report', 'reviews.reported')
+    writeFileSync(join(dir, 'members/shipper/config.json'), '{"model":"fast"}')
     assert.deepEqual((await call('team_activate', activate)).native, [])
     const developer = await connect(t, 'developer')
     const shipper = await connect(t, 'shipper')
@@ -287,10 +293,11 @@ test(
         native.map((m) => m.role),
         [member],
       )
+      assert.equal(native[0].model, member === 'shipper' ? 'fast' : undefined)
       await child.call('team_join', { invitation: native[0].invitation })
       const work = await child.call('team_next')
       if (member === 'shipper') {
-        await child.call('board_post', { topic: 'operations.mr_created', text: 'MR 1' })
+        await child.call('team_call', { name: 'open-mr', input: { text: 'MR 1' } })
         assert.match((await call('team_wait')).notices.join(' '), /operations.mr_created/)
       }
       assert.ok((await child.call('team_next', { batch: work.batch, result: 'done' })).idle)
@@ -317,15 +324,15 @@ test(
     const other = await developer.call('team_next')
     assert.match(other.input, /task B/)
     assert.deepEqual((await call('team_wait', { seconds: 0 })).notices, [])
-    const posted = await review.call('board_post', {
-      topic: 'reviews.reported',
-      text: 'MR 1, revision A: incorrect label',
+    const posted = await review.call('team_call', {
+      name: 'report',
+      input: { text: 'MR 1, revision A: incorrect label' },
     })
     const done = review.call('team_next', { batch: batch.batch, result: 'reported' })
     const update = await call('team_wait', { seconds: 0 })
     assert.match(update.notices.join(' '), /reviews.reported/)
-    const report = await call('board_read', { channel: 'reviews', thread: posted.thread })
-    assert.match(report.root.text, /MR 1, revision A/)
+    const report = await call('board_read', { id: posted.id })
+    assert.match(report.input.text, /MR 1, revision A/)
     assert.deepEqual((await call('team_wait', { seconds: 0 })).notices, [])
     const current = update.members.find((m) => m.id === 'developer')
     assert.equal(current.running, true)
@@ -338,3 +345,60 @@ test(
     await call('team_exit')
   },
 )
+
+test(
+  'mixed native and ACP profiles, model override and rejected profile leave the thread usable',
+  { timeout: 30000 },
+  async (t) => {
+    const { call, activate } = await connect(t)
+    const root = join(activate.cwd, '.agents')
+    const team = join(root, 'teams/patch-review')
+    const config = join(team, 'members/developer/config.json')
+    writeFileSync(config, JSON.stringify({ profile: 'external', model: 'standard' }))
+    await assert.rejects(call('team_activate', activate), /requires an available ACP profile/)
+    writeFileSync(
+      join(root, 'teamwork.json'),
+      JSON.stringify({
+        profiles: {
+          external: [
+            process.execPath,
+            fileURLToPath(new URL('member.mjs', import.meta.url)),
+            '--expect-quick',
+          ],
+        },
+        members: { 'patch-review/developer': { model: 'quick' } },
+      }),
+    )
+    await call('team_activate', activate)
+    const job = await call('team_delegate', { member: 'developer', task: 'Add export' })
+    assert.deepEqual(job.native, [])
+    const blocked = await call('team_wait')
+    const questionId = Object.keys(blocked.questions)[0]
+    assert.ok(questionId, JSON.stringify(blocked))
+    await call('team_answer', { questionId, answer: 'CSV' })
+    const pending = await call('team_wait')
+    assert.deepEqual(
+      pending.native.map((m) => m.role),
+      ['reviewer'],
+    )
+    const reviewer = await connect(t, 'reviewer')
+    await reviewer.call('team_join', { invitation: pending.native[0].invitation })
+    const posts = await reviewer.call('board_search', { query: 'patch 1' })
+    assert.equal(posts.messages[0].by, 'developer')
+    await call('team_exit')
+  },
+)
+
+test('an unavailable ACP model fails the assignment before a prompt', { timeout: 20000 }, async (t) => {
+  const { call, activate } = await connect(t, 'leader', true)
+  writeFileSync(
+    join(activate.cwd, '.agents/teams/patch-review/members/developer/config.json'),
+    '{"model":"unavailable"}',
+  )
+  await call('team_activate', activate)
+  await call('team_delegate', { member: 'developer', task: 'Do not run with another model' })
+  const result = await call('team_wait')
+  assert.match(result.members[0].failure, /could not select ACP model unavailable/)
+  assert.deepEqual(result.questions, {})
+  await call('team_exit')
+})

@@ -28,20 +28,21 @@ async function handle(method, params) {
     const text = JSON.stringify(params.prompt)
     if (!revision) {
       assert.match(text, /You are developer/)
-      const denied = await client.callTool({
-        name: 'board_post',
-        arguments: { topic: 'reviews.approved', text: 'forbidden' },
-      })
-      assert.equal(denied.isError, true)
+      const { tools } = await client.listTools()
+      assert.ok(tools.some((t) => t.name === 'submit-change' && t.inputSchema.required.includes('text')))
+      assert.ok(!tools.some((t) => t.name === 'approve'))
     } else {
       assert.match(text, /reviews.changes_requested/)
-      const answer = await client.callTool({ name: 'board_read', arguments: { channel: 'reviews' } })
+      const answer = await client.callTool({
+        name: 'board_list',
+        arguments: { topic: 'reviews.changes_requested' },
+      })
       assert.match(JSON.stringify(answer), /Missing case/)
     }
     const patch = revision++ === 0 ? 'patch A' : 'patch B'
     const receipt = await client.callTool({
-      name: 'board_post',
-      arguments: { topic: 'changes.ready', text: patch },
+      name: 'submit-change',
+      arguments: { text: patch },
     })
     assert.ok(!receipt.isError)
     send({

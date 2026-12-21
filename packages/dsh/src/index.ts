@@ -4,7 +4,12 @@ import { isModelInvocable } from '@deepseek-ai/dsh-skill'
 import { delegationDepthOf } from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { defineTool, type ParameterSchemaSpec, type InferArgs } from '@deepseek-ai/dsh-tools'
+import {
+  defineTool,
+  type ToolDefinition,
+  type ParameterSchemaSpec,
+  type InferArgs,
+} from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { discover, loadTeam, guidance, type Role } from '@compforge/teamwork'
 
@@ -31,6 +36,15 @@ export const Config: schema<Binding> = schema.object({
 
 export function apply(ctx: Context, binding: Binding = {}) {
   const registry = new AgentToolRegistry()
+  const writers = new WeakMap<object, ToolDefinition[]>()
+  ctx.tools.include({
+    get(name, scope) {
+      return scope ? writers.get(scope)?.find((tool) => tool.name === name) : undefined
+    },
+    getAll(scope) {
+      return scope ? (writers.get(scope) ?? []) : []
+    },
+  })
   const { seat, activate, close } = nativeSessions(ctx, binding, guidance)
   const catalogs = new WeakMap<Agent, Catalog>()
   const prompts = new WeakMap<Agent, string>()
@@ -71,16 +85,26 @@ export function apply(ctx: Context, binding: Binding = {}) {
   function expose(agent: Agent) {
     const s = seat(agent)
     if (!s) {
+      writers.delete(agent)
       registry.set(agent, delegationDepthOf(agent) === 0 ? ['team_list', 'team_activate'] : [])
       return
     }
     const names =
       s.id === 'leader' ? ['team_exit', 'team_status', 'team_delegate', 'team_answer'] : ['team_ask']
-    const access = s.run.role(s.id).board
-    if (access.read.length)
-      names.push('board_list', 'board_read', 'board_subscribe', 'board_unsubscribe')
-    if (access.write.length) names.push('board_post')
-    registry.set(agent, names)
+    const tools = Array.from(s.run.role(s.id).writers.values(), (writer): ToolDefinition => ({
+      name: writer.name,
+      description: writer.description,
+      parameters: writer.input,
+      host: 'independent',
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted()
+        if (exec.agent !== agent || seat(agent)?.run !== s.run) throw new Error('Inactive Team binding')
+        return JSON.stringify(s.run.board.publish(s.id, writer.name, args))
+      },
+    }))
+    writers.set(agent, tools)
+    registry.set(agent, [...names, 'board_list', 'board_read', 'board_search'])
   }
 
   function tool<const S extends ParameterSchemaSpec>(
@@ -129,7 +153,7 @@ export function apply(ctx: Context, binding: Binding = {}) {
       const info = await skills(agent, definition.leader)
       signal.throwIfAborted()
       if (delegationDepthOf(agent) !== 0) throw new Error('Only a root Agent can activate Teams')
-      const run = activate(agent, definition, args.goal)
+      const run = await activate(agent, definition, args.goal, signal)
       prompts.set(agent, guidance({ run, id: 'leader' }, info))
       expose(agent)
       return { team: definition.name, activation: run.id, warnings: definition.warnings, skills: info }
@@ -181,45 +205,27 @@ export function apply(ctx: Context, binding: Binding = {}) {
     },
   )
   tool(
-    'board_post',
-    'Publish shared work to channel.event. Include an immutable artifact reference when relevant. replyTo is an optional message ID in this channel. Authors who can read follow replies.',
-    { topic: str, text: str, replyTo: optional },
-    (agent, args) => {
-      const { run, id } = active(agent)
-      return run.board.post(id, args.topic, args.text, args.replyTo)
-    },
-  )
-  tool(
     'board_list',
-    'List all channels you can read and your current topic subscriptions.',
-    {},
-    (agent) => {
+    'List topics and Board posts by optional exact topic and cursor.',
+    { topic: optional, after: optional },
+    (agent, args) => {
       const { run, id } = active(agent)
-      return run.board.list(id)
+      return run.board.list(id, args.topic, args.after)
     },
   )
   tool(
-    'board_read',
-    'Read a channel or a thread within it. Pass after with the previous cursor for newer messages.',
-    { channel: str, thread: optional, after: optional },
+    'board_search',
+    'Search original Board posts for evidence or a task label.',
+    { query: str, topic: optional, after: optional },
     (agent, args) => {
       const { run, id } = active(agent)
-      return run.board.read(id, args.channel, args.thread, args.after)
+      return run.board.list(id, args.topic, args.after, args.query)
     },
   )
-  for (const enabled of [true, false]) {
-    tool(
-      enabled ? 'board_subscribe' : 'board_unsubscribe',
-      enabled
-        ? 'Wake me on future channel.event posts.'
-        : 'Stop waking me on a channel.event subscription.',
-      { topic: str },
-      (agent, args) => {
-        const { run, id } = active(agent)
-        return run.board.subscribe(id, args.topic, enabled)
-      },
-    )
-  }
+  tool('board_read', 'Read the original Board message by ID.', { id: str }, (agent, args) => {
+    const { run, id } = active(agent)
+    return run.board.read(id, args.id)
+  })
   ctx.tools.include(registry)
   ctx.systemPrompt.section({
     name: 'teamwork',

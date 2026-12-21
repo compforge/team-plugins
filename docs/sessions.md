@@ -28,7 +28,7 @@ independently, even if they use the same plugin process.
 Codex can start a separate stdio plugin process for every child. The
 [native adapter](../packages/codex/src/native.ts) creates a private local
 socket for each activation so every role reaches the same TeamRun. The
-Leader and members each use their own Board grants. A subscription changes
+Leader and members share reads and have separate write tools. A subscription changes
 who receives work, while the child remains under its original Codex parent.
 
 The Leader uses Codex's spawn tool with fresh context. It passes one
@@ -90,6 +90,50 @@ The adapter filters these duplicates only for its own children. If a filtered
 message starts an empty parent turn, the adapter waits for that turn to end
 before steering the Leader. Otherwise the notice can remain parked.
 
+## Member profiles
+
+Both hosts resolve [profiles](../packages/acp/src/profiles.ts) at activation.
+For example, put this in `members/shipper/config.json` to select a named
+adapter and request a model. The names here are illustrative.
+
+```json
+{"profile":"delivery","model":"fast-model"}
+```
+
+Each field in the host's `~/.agents/teamwork.json` member override takes
+precedence over the corresponding Team field. Omitted fields inherit the
+Team choice, then the host default. An absent file or `{}` works.
+Only configure trusted commands. Any trusted Team you activate can request
+a named profile. A member file cannot provide a command or credentials.
+
+```json
+{
+  "profiles": {
+    "delivery": ["/opt/agents/stable/bin/codex-acp"],
+    "preview": ["/opt/agents/preview/bin/codex-acp"]
+  },
+  "members": {
+    "shipyard/architect": {"profile": "preview"},
+    "shipyard/shipper": {"profile": "delivery", "model": "fast-model"},
+    "shipyard/reviewer": {"profile": "native"}
+  }
+}
+```
+
+Each command array holds an executable followed by arguments. Separate
+profiles can pin different versions or different compatible ACP adapters.
+Check support for persistent sessions, MCP and the requested model. Use
+`native` for the host's own subagents. With no profile selection, Codex
+uses its `TEAMWORK_CODEX_ACP` default if set. DSH uses its configured
+`codexRoles` and `codexCommand`. Other roles run natively.
+
+An unknown profile blocks activation. An adapter startup or model selection
+failure is reported to the Leader when that role first runs. ACP selects the
+model before prompting. Native DSH sets child agent options. Native Codex
+returns the model with the invitation for the Leader's spawn call. The MCP
+plugin cannot independently verify the model Codex actually used. Configuration
+changes take effect on the next activation.
+
 ## External members over ACP
 
 Both hosts use the [ACP session manager](../packages/acp/src/index.ts).
@@ -102,10 +146,11 @@ whole Team activation and survives disposal of an individual turn.
 
 ACP carries turns to the external agent. A separate [MCP relay](../packages/acp/src/mcp.ts)
 lets that agent call `team_ask` and its permitted Board tools over a private
-Unix socket. The host binds the connection to one role. The Codex Leader
-endpoint advertises a fixed Board tool catalog, while ACP member endpoints
-filter the tools they advertise. In both cases the Board checks the acting
-role and channel on every operation.
+Unix socket. The host binds the connection to one role. DSH and dedicated ACP connections expose named
+writers directly. Native Codex shares one static MCP catalog across threads.
+Its role instructions list the available tools and input schemas. The
+`team_call` bridge accepts a tool name and input. The bound role determines
+the writer, author and topic on each call.
 
 A failed connection setup leaves no session, so an explicit reassignment
 can try again. Some adapters initialize MCP during the first turn. If a turn

@@ -1,3 +1,4 @@
+import { resolveProfiles } from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -55,10 +56,14 @@ export function nativeSessions(
     ctx.logger.info('teamwork exit %s', run.id)
   }
 
-  function activate(parent: Agent, team: Team, goal: string) {
+  async function activate(parent: Agent, team: Team, goal: string, signal: AbortSignal) {
+    const commands = await resolveProfiles(team, (id) => codex.defaultCommand(team.name, id))
+    signal.throwIfAborted()
     if (seat(parent)) throw new Error('Exit the current Team before activating another')
     for (const role of team.members.values()) {
-      if (codex.matches(team.name, role.id)) continue
+      if (commands.has(role.id)) continue
+      if (role.config.model && !ctx.subagents.getProvider('spawn')?.capabilities.agentOptions)
+        throw new Error(role.id + ' requires native model selection')
       if (!ctx.subagents.getProvider('spawn')?.continuable)
         throw new Error(
           `${team.name}/${role.id} requires a continuable DSH spawn provider for follow-ups and wakeups`,
@@ -68,7 +73,8 @@ export function nativeSessions(
     const run: TeamRun = new TeamRun(team, goal, {
       async run(role, input, signal) {
         signal.throwIfAborted()
-        if (codex.matches(team.name, role.id)) {
+        const command = commands.get(role.id)
+        if (command) {
           const skills = role.skills.length
             ? 'Check your own skill catalog for ' +
               role.skills.join(', ') +
@@ -77,7 +83,7 @@ export function nativeSessions(
           const instructions =
             guidance({ run, id: role.id }, skills) +
             '\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.'
-          return codex.dispatch(parent, run, role, input, instructions, signal)
+          return codex.dispatch(parent, run, role, command, input, instructions, signal)
         }
         let childId = sessions.get(role.id)
         if (!childId) {
@@ -92,6 +98,7 @@ export function nativeSessions(
               childId,
               parent,
               provider: 'spawn',
+              agentOptions: role.config.model ? { model: role.config.model } : undefined,
               label: team.name + ' / ' + role.id,
               signal,
               prompt: [{ type: 'text', text: input }],

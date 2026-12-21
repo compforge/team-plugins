@@ -10,7 +10,7 @@ sessions and publish selected work to a shared Board. A subscription can wake
 another member without asking the Leader to relay the message.
 
 [Teams](https://github.com/compforge/teams) defines the portable format.
-Teamwork implements the 0.1 draft for local sessions, including the
+Teamwork implements the 0.2 draft for local sessions, including the
 [Board contract](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board). [See the example](examples/patch-review/TEAM.md) ·
 [Read the architecture](docs/architecture.md)
 
@@ -20,6 +20,18 @@ Team definitions are separate. Copy the entire
 [shipyard directory](https://github.com/compforge/teams/tree/main/teams/shipyard)
 to `.agents/teams/shipyard` in a trusted project. Open a conversation there and
 ask “Use shipyard to fix the CSV date filter and verify the change.”
+
+## Choose a model or harness per member
+
+Set `{"model":"fast-model"}` in `members/shipper/config.json`, replacing the
+example with an available model ID. An optional `profile` selects a local
+ACP adapter or `native`. Omit the file or use `{}` to inherit defaults.
+
+Override either field for a role such as `shipyard/shipper` in
+`~/.agents/teamwork.json`. See [member profiles](docs/sessions.md#member-profiles)
+for different harnesses and versions. Only the host supplies commands.
+Native Codex relies on the Leader to pass the invitation's model to spawn.
+MCP cannot independently confirm the model used.
 
 ## Codex plugin
 
@@ -39,8 +51,7 @@ conversation in the same project gets its own Board. Use trusted Teams.
 The Leader can leave optional work running. After a finished turn, new input
 is needed to run the Leader and collect buffered notices with `team_wait` (zero seconds). See [how waiting works](docs/architecture.md#codex-leader).
 For external members, set `TEAMWORK_CODEX_ACP` in the MCP server environment
-to a trusted, authenticated `codex-acp` executable. This selects ACP for
-all members of that server.
+to a trusted, authenticated `codex-acp` executable. This sets the default for members without a profile.
 
 For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
 then replace the first command with `codex plugin marketplace add "$PWD/dist/codex"`.
@@ -49,8 +60,8 @@ then replace the first command with `codex plugin marketplace add "$PWD/dist/cod
 
 For DSH `0.3.0-rc.4`, choose one installation method.
 
-- **Plugins → Add plugin**. Paste `https://github.com/compforge/teamwork.git#dist-dsh` to install the latest prebuilt bundle.
-- **Plugins → Discover**. Enable **Custom plugin indexes** under **Experimental plugins**, then choose **Add index source** and paste `https://compforge.github.io/teamwork/index.json`. Select **Teamwork** to install a compatible version pinned to a Git commit. Use this path for updates.
+- **Plugins → Add plugin**. Paste `https://github.com/compforge/team-plugins.git#dist-dsh` to install the latest prebuilt bundle.
+- **Plugins → Discover**. Enable **Custom plugin indexes** under **Experimental plugins**, then choose **Add index source** and paste `https://compforge.github.io/team-plugins/index.json`. Select **Teamwork** to install a compatible version pinned to a Git commit. Use this path for updates.
 
 The plugin is `@compforge/dsh-teamwork`. DSH fetches its runtime dependencies
 from the configured registry.

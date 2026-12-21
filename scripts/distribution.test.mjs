@@ -26,7 +26,7 @@ test('Git releases preserve previous versions and bind each install to its built
     const entry = parseMarketIndex(saved, 'https://example.org/index.json').plugins[0]
     assert.equal(
       marketInstallTarget(entry.name, entry.versions[0]).spec,
-      'git+https://github.com/compforge/teamwork.git#' + sha,
+      'git+https://github.com/compforge/team-plugins.git#' + sha,
     )
     assert.equal(entry.versions[0].engines.dsh, pkg.engines.dsh)
     assert.ok(entry.metadata.keywords.includes('board'))

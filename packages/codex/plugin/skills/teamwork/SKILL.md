@@ -37,6 +37,8 @@ result to its original assignment and revision.
    assignments. Activation registers subscriptions without starting children.
    Check native bindings after delegation, answers, team_status and team_wait.
    Use Codex spawn_agent once per new invitation, even if it appears again.
+   Pass the invitation's model to spawn_agent when specified. Otherwise use
+   the host default. Report unsupported models instead of silently substituting.
    Start each child with fresh context (fork_context false or fork_turns
    none). Pass only that child's invitation and tell it to call
    team_join then team_next. Keep the returned agent handle for each role.

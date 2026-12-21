@@ -66,7 +66,7 @@ async function fixture(t, reply, binding = {}, providerName = 'spawn') {
   return { leader, errors, model, tools, ids, settle, cwd }
 }
 test(
-  'native member without board receives its assignment and team_ask only for collaboration',
+  'a native member with no writers retains shared read tools and its model preference',
   { timeout: 15000 },
   async (t) => {
     const { leader, model, settle, cwd, ids } = await fixture(t, ({ sessionId, turn, call }) => {
@@ -75,8 +75,15 @@ test(
         return call('team_activate', { name: 'patch-review', goal: 'Inspect patch', source: 'project' })
       if (turn === 2) return call('team_delegate', { member: 'developer', task: 'Inspect' })
     })
+    const directory = join(cwd, '.agents/teams/patch-review/members')
+    await rm(join(directory, 'developer/tools'), { recursive: true })
     await writeFile(
-      join(cwd, '.agents/teams/patch-review/members/developer.md'),
+      join(directory, 'reviewer/MEMBER.md'),
+      '---\ndescription: Review\n---\nReview changes',
+    )
+    await writeFile(join(directory, 'developer/config.json'), '{"model":"small"}')
+    await writeFile(
+      join(directory, 'developer/MEMBER.md'),
       '---\ndescription: Inspect a patch\n---\nReport observations to the Leader.',
     )
     prompt(leader, 'Use patch-review')
@@ -84,8 +91,9 @@ test(
     assert.equal(ids.length, 1)
     const member = model.requests.find((r) => r.sessionId === ids[0])
     assert.ok(member.tools.some((tool) => tool.name === 'team_ask'))
-    assert.ok(!member.tools.some((tool) => tool.name.startsWith('board_')))
-    assert.doesNotMatch(JSON.stringify(member.messages), /board_post|board_read/)
+    assert.ok(member.tools.some((tool) => tool.name === 'board_search'))
+    assert.ok(!member.tools.some((tool) => tool.name === 'submit-change'))
+    assert.equal(member.model, 'small')
   },
 )
 
@@ -256,7 +264,7 @@ test('Leader can retry after an ACP handshake failure', { timeout: 20000 }, asyn
   )
   prompt(leader, 'Use patch-review')
   await settle()
-  assert.match(JSON.stringify(model.requests.at(-1).messages), /Codex ACP failed/)
+  assert.match(JSON.stringify(model.requests.at(-1).messages), /ACP member failed/)
   prompt(leader, 'Retry now')
   await settle()
   const review = model.requests.filter((r) => r.sessionId !== 'leader').at(-1)

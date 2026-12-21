@@ -15,16 +15,16 @@ share messages or wakeups. Codex uses native subagents by default.
 examples/patch-review/     Team policy, roles and a runnable example
 packages/
   core/src/
-    loader.ts              Discovery, definition validation and role grants
+    loader.ts              Discovery, roles, authority and writer schemas
     guidance.ts            Instructions shared across harnesses
     runtime.ts             TeamRun, member queues, questions and Leader notices
-    board.ts               Channel access, threads and subscription delivery
+    board.ts               Shared history, scoped writes and exact subscriptions
   dsh/src/                 Cordis plugin, DSH sessions and external role selection
   codex/
     plugin/                Leader Skill, plugin manifest and MCP launch config
     src/server.ts          Thread bindings, activation and Leader tools
     src/native.ts          Child invitations, role bindings and inbox delivery
-  acp/src/                 Persistent Codex member sessions and their MCP tools
+  acp/src/                 Host profiles, persistent external sessions and MCP tools
 scripts/distribution.mjs   Git packages and marketplace indexes
 ```
 
@@ -42,7 +42,7 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   under DSH, start in `packages/dsh/src/codex.ts` and `packages/acp/src/`.
   Changes to how a Codex conversation leads belong in `packages/codex/`.
 - Derive the acting role from the host session or connection. Scope work to
-  the activation so late results cannot reach its successor. Board grants
+  the activation so late results cannot reach its successor. Role write tools
   govern collaboration only. Execution permissions stay with the harness.
 
 ## Verification

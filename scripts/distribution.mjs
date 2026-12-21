@@ -6,8 +6,8 @@ import { pathToFileURL } from 'node:url'
 import { marketInstallTarget, parseMarketIndex } from '@deepseek-ai/dsh-plugin-market-index'
 import semver from 'semver'
 
-const repository = 'https://github.com/compforge/teamwork'
-const indexUrl = 'https://compforge.github.io/teamwork/index.json'
+const repository = 'https://github.com/compforge/team-plugins'
+const indexUrl = 'https://compforge.github.io/team-plugins/index.json'
 const json = (value) => JSON.stringify(value, null, 2) + '\n'
 
 function git(cwd, ...args) {

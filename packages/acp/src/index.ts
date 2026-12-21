@@ -8,9 +8,10 @@ import {
 import type { Role, TeamRun, Seat } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
+export { resolveProfiles } from './profiles.js'
 export { boardTools, output, listenMcp } from './mcp.js'
 
-class MissingMemberTools extends Error {}
+class MemberSetupError extends Error {}
 
 async function connect(seat: Seat, cwd: string, command: string[]) {
   const relay = await serveMember(seat)
@@ -18,7 +19,7 @@ async function connect(seat: Seat, cwd: string, command: string[]) {
   try {
     const acp = createAcpRuntime({
       cwd,
-      agentRegistry: createAgentRegistry({ overrides: { codex: command } }),
+      agentRegistry: createAgentRegistry({ overrides: { teamwork: command } }),
       sessionStore: {
         async load(id) {
           return records.get(id)
@@ -43,9 +44,18 @@ async function connect(seat: Seat, cwd: string, command: string[]) {
     try {
       const handle = await acp.ensureSession({
         sessionKey: seat.run.id + '-' + seat.id,
-        agent: 'codex',
+        agent: 'teamwork',
         mode: 'persistent',
       })
+      const model = seat.run.role(seat.id).config.model
+      if (model) {
+        try {
+          if (!acp.setModel) throw new Error('Unsupported model selection')
+          await acp.setModel({ handle, model })
+        } catch (error) {
+          throw new MemberSetupError(seat.id + ' could not select ACP model ' + model, { cause: error })
+        }
+      }
       return {
         close,
         async invoke(text: string, signal: AbortSignal) {
@@ -73,8 +83,8 @@ async function connect(seat: Seat, cwd: string, command: string[]) {
             throw new Error('Codex stopped: ' + (result.stopReason ?? result.status))
           // Some ACP adapters start MCP servers lazily during the first turn.
           if (!relay.initialized)
-            throw new MissingMemberTools(
-              'Codex finished without initializing the Teamwork MCP tools. Check adapter support before retrying.',
+            throw new MemberSetupError(
+              'ACP member finished without initializing the Teamwork MCP tools. Check adapter support before retrying.',
             )
           return output
         },
@@ -93,13 +103,13 @@ type Client = Awaited<ReturnType<typeof connect>>
 
 export function diagnostic(error: unknown) {
   const code = isAcpRuntimeError(error) ? error.code : error instanceof Error ? error.name : 'UNKNOWN'
-  return error instanceof MissingMemberTools
+  return error instanceof MemberSetupError
     ? error.message
-    : `Codex ACP failed (${code}). Check the adapter command, login and workspace permissions.`
+    : `ACP member failed (${code}). Check the adapter command, login and workspace permissions.`
 }
 
 /** Each activation owns one persistent ACP session per assigned role. */
-export function memberSessions(command: string[], onError: (error: unknown) => void) {
+export function memberSessions(onError: (error: unknown) => void) {
   const clients = new Map<TeamRun, Map<string, { cwd: string; client: Promise<Client> }>>()
 
   async function release(run: TeamRun) {
@@ -123,6 +133,7 @@ export function memberSessions(command: string[], onError: (error: unknown) => v
     async dispatch(
       run: TeamRun,
       role: Role,
+      command: string[],
       cwd: string,
       input: string,
       instructions: string,
