@@ -1,0 +1,152 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { marketInstallTarget, parseMarketIndex } from '@deepseek-ai/dsh-plugin-market-index'
+import semver from 'semver'
+
+const repository = 'https://github.com/compforge/teamwork'
+const indexUrl = 'https://compforge.github.io/teamwork/index.json'
+const json = (value) => JSON.stringify(value, null, 2) + '\n'
+
+function git(cwd, ...args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+}
+
+// Use a disposable Git repository. No release operation changes the source checkout.
+export function stage(directory, plugin, source, history, refs = 'refs/heads') {
+  const pkg = JSON.parse(readFileSync(join(plugin, 'package.json'), 'utf8'))
+  const { name, version, description, type, main, dsh, engines, dependencies, peerDependencies } = pkg
+  const manifest = {
+    name,
+    version,
+    description,
+    type,
+    main,
+    dsh,
+    engines,
+    dependencies,
+    peerDependencies,
+    homepage: repository,
+    repository: { type: 'git', url: repository + '.git', directory: 'packages/dsh' },
+    gitHead: source,
+  }
+  const run = (...args) => git(directory, ...args)
+  run('init', '-q', '-b', 'staging')
+  run('config', 'user.name', 'github-actions[bot]')
+  run('config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com')
+  let previous = []
+  if (history) {
+    run(
+      'fetch',
+      '-q',
+      '--no-tags',
+      history,
+      refs + '/dist-dsh:refs/heads/dist-dsh',
+      refs + '/gh-pages:refs/heads/gh-pages',
+    )
+    const saved = JSON.parse(run('show', 'gh-pages:index.json'))
+    const current = parseMarketIndex(saved, indexUrl).plugins.find((p) => p.name === name)
+    if (!current || current.versions[0].source.commit !== run('rev-parse', 'dist-dsh'))
+      throw new Error('Distribution branch and market index disagree')
+    const latest = current.versions[0].version
+    if (version === latest) {
+      console.log('Already distributed ' + version + '. Keeping existing commits.')
+      return saved
+    }
+    if (!semver.gt(version, latest)) throw new Error('Expected a newer plugin version than ' + latest)
+    previous = saved.plugins.find((p) => p.name === name).versions
+  }
+
+  // The install root contains only built runtime files. Never ship workspace references or build hooks.
+  function commit(branch, files) {
+    run('read-tree', '--empty')
+    for (const [path, content] of Object.entries(files)) {
+      const file = join(directory, path)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, content)
+    }
+    run('add', '--force', '--', ...Object.keys(files))
+    const sha = run(
+      'commit-tree',
+      run('write-tree'),
+      ...(history ? ['-p', branch] : []),
+      '-m',
+      name + '@' + version + ' from ' + source,
+    )
+    run('update-ref', 'refs/heads/' + branch, sha)
+    return sha
+  }
+
+  const commitId = commit('dist-dsh', {
+    'package.json': json(manifest),
+    [main]: readFileSync(join(plugin, main)),
+    [dsh.bundle.patch]: readFileSync(join(plugin, dsh.bundle.patch)),
+  })
+  const entry = {
+    version,
+    publishTimestamp: Number(run('show', '-s', '--format=%ct', commitId)),
+    engines: { dsh: engines.dsh },
+    source: { type: 'git', url: repository, commit: commitId },
+  }
+  const index = {
+    format: 1,
+    title: 'Compforge',
+    plugins: [
+      {
+        name,
+        title: 'Teamwork',
+        description: {
+          en: description,
+          zh: '在一个 DSH 会话中委托团队，通过 Board 协调独立的成员会话。',
+        },
+        author: 'Compforge',
+        homepage: repository,
+        repository: { url: repository, directory: 'packages/dsh' },
+        metadata: { keywords: ['teams', 'agents', 'board', 'codex'] },
+        versions: [entry, ...previous],
+      },
+    ],
+  }
+  const checked = parseMarketIndex(index, indexUrl).plugins[0]
+  console.log('DSH install target', marketInstallTarget(name, checked.versions[0]).spec)
+  commit('gh-pages', { 'index.json': json(index) })
+  return index
+}
+
+if (import.meta.main) {
+  const output = process.argv[2]
+  const dir = mkdtempSync(join(tmpdir(), 'teamwork-git-'))
+  try {
+    const refs = git(
+      '.',
+      'for-each-ref',
+      '--format=%(refname)',
+      'refs/remotes/origin/dist-dsh',
+      'refs/remotes/origin/gh-pages',
+    )
+    const history = output && refs ? resolve('.') : undefined
+    stage(dir, 'packages/dsh', git('.', 'rev-parse', 'HEAD'), history, 'refs/remotes/origin')
+    git(dir, 'symbolic-ref', 'HEAD', 'refs/heads/dist-dsh')
+    const sha = git(dir, 'rev-parse', 'dist-dsh')
+    execFileSync(
+      process.execPath,
+      ['packages/dsh/test/smoke.mjs', 'git+' + pathToFileURL(dir).href + '#' + sha],
+      { stdio: 'inherit' },
+    )
+    if (output) {
+      mkdirSync(output, { recursive: true })
+      git(
+        dir,
+        'bundle',
+        'create',
+        resolve(output, 'release.bundle'),
+        'refs/heads/dist-dsh',
+        'refs/heads/gh-pages',
+      )
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}

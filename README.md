@@ -14,7 +14,20 @@ Teamwork implements the 0.1 draft for local DSH sessions, including the
 [Board contract](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board). [See the example](examples/patch-review/TEAM.md) ·
 [Read the architecture](docs/architecture.md)
 
-## Try it locally
+## Install from GitHub
+
+For DSH `0.3.0-rc.4`, choose one of these paths after the first successful release.
+
+- **Plugins → Add plugin**. Paste `https://github.com/compforge/teamwork.git#dist-dsh` to install the latest prebuilt bundle.
+- **Plugins → Discover**. Enable **Custom plugin indexes** under **Experimental plugins**, then choose **Add index source** and paste `https://compforge.github.io/teamwork/index.json`. Select **Teamwork** to install a compatible version pinned to a Git commit. Use this path for updates.
+
+The plugin is `@compforge/dsh-teamwork`. DSH fetches its runtime dependencies
+from the configured registry. Team definitions are separate. Copy the entire
+[devloop directory](https://github.com/compforge/teams/tree/main/teams/devloop)
+to `.agents/teams/devloop` in a trusted project. Open a conversation there and
+ask “Use devloop to fix the CSV date filter and verify the change.”
+
+## Build from source
 
 Use Node.js `^24.22.3 || >=26.13.1`, pnpm 10 and DSH `0.3.0-rc.4`.
 Run the following from this checkout. The tests and CLI smoke test use
@@ -24,7 +37,15 @@ scripted responses and require no model credentials.
 pnpm install --frozen-lockfile
 pnpm test
 pnpm smoke
+pnpm smoke:git
 ```
+
+`pnpm smoke:git` tests the prebuilt package in a temporary Git repository.
+The [distribution workflow](.github/workflows/dsh.yml) runs this check on pull
+requests. To ship changes, increase `version` in `packages/dsh/package.json`.
+On `main`, the workflow publishes the bundle to `dist-dsh` and its index to
+`gh-pages` together, then deploys the index via GitHub Pages (Actions source).
+Rerunning the same version preserves both commits.
 
 For interactive use, pick a **new** profile name. The template command resets
 an existing profile with that name. To add Teamwork to a profile you already
