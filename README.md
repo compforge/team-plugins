@@ -28,7 +28,7 @@ Put Node.js 24 on the plugin's PATH and install the published plugin.
 
 ```sh
 codex plugin marketplace add compforge/team-plugins
-codex plugin add teamwork@compforge-teamwork
+codex plugin add teamwork@team-plugins
 ```
 
 Keep using Codex normally. Try “List my Teams”, then “Use shipyard to fix

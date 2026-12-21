@@ -24,7 +24,7 @@ Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/tea
 
 ```sh
 codex plugin marketplace add compforge/team-plugins
-codex plugin add teamwork@compforge-teamwork
+codex plugin add teamwork@team-plugins
 ```
 
 普通任务照常交给 Codex。试试「列出可用团队」，再说「用 shipyard 修复 CSV 过滤并验证」。
