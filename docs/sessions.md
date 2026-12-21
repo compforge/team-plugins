@@ -40,10 +40,12 @@ This assumes trusted local processes sharing the same temporary directory.
 
 ### Keeping members available
 
-Only Codex can start and resume its native agents. The Leader starts
-subscribers at activation so each can wait for its first matching post.
-Other members receive invitations on first assignment. The Leader keeps
-the Codex handles for follow-ups.
+Activation registers subscriptions without starting children. Assignments,
+answers and Board notifications queue work by role. Only roles with pending
+work appear in native bindings. When a post reaches a new or idle role,
+`team_wait` wakes the Leader even if the post arrived before the wait.
+Only Codex can start or resume the child. The Leader keeps its handle and
+acts once per invitation. The queued work stays in the member's inbox.
 
 A child calls `team_next` for a batch, then reports its ID and result or
 failure in the next call. One Codex turn can handle multiple batches.
@@ -52,7 +54,7 @@ inbox retains the next batch. A repeated report cannot settle another batch.
 
 On a wait timeout the child checks the returned state. While work continues
 it waits again. On idle it ends its Codex turn. To start another round, the
-Leader uses Codex to resume the same idle children, including subscribers.
+Leader resumes only the idle children listed in native bindings.
 If a member disconnects, pending work fails. Exiting a Team revokes access
 and releases waiters. Closing native children is a separate Codex operation
 the Leader performs on exit.

@@ -48,8 +48,16 @@ test(
     const second = await call('team_activate', activate, 'other')
     assert.notEqual(first.activation, second.activation)
     const child = await connect(t, 'developer')
-    await child.call('team_join', { invitation: first.native[0].invitation })
+    assert.deepEqual(first.native, [])
+    const assignment = await call('team_delegate', { member: 'developer', task: 'Fix export' })
+    await child.call('team_join', { invitation: assignment.native[0].invitation })
     await child.call('board_post', { topic: 'changes.ready', text: 'only in the first thread' })
+    // This subscription fired before the Leader started waiting.
+    const pending = await call('team_wait')
+    assert.deepEqual(
+      pending.native.filter((m) => m.invitation).map((m) => m.role),
+      ['reviewer'],
+    )
     assert.equal((await call('board_read', { channel: 'changes' })).messages.length, 1)
     assert.deepEqual((await call('board_read', { channel: 'changes' }, 'other')).messages, [])
     assert.equal((await call('team_status')).members[1].running, true)
@@ -130,18 +138,21 @@ test(
         'write: [changes]\n  subscribe: [reviews.approved]',
       ),
     )
-    const { native } = await call('team_activate', activate)
-    const [developer, reviewer] = native.map((m) => ({ invitation: m.invitation }))
+    await call('team_activate', activate)
+    const { native } = await call('team_delegate', { member: 'developer', task: 'Fix export' })
+    assert.deepEqual(
+      native.map((m) => m.role),
+      ['developer'],
+    )
+    const developer = { invitation: native[0].invitation }
     await assert.rejects(call('team_join', developer), /already bound/)
     const joined = await dev('team_join', developer)
     assert.match(joined.instructions, /You are developer.*Export data/)
-    assert.equal((await review('team_join', reviewer)).role, 'reviewer')
     await assert.rejects(call('team_join', developer, 'intruder'), /already claimed/)
     await assert.rejects(dev('team_delegate', { member: 'reviewer', task: 'wrong' }), /No active Team/)
     await assert.rejects(dev('board_post', { topic: 'reviews.approved', text: 'wrong' }), /cannot write/)
     await call('board_post', { topic: 'changes.scope', text: 'CSV only' })
     assert.match((await dev('board_read', { channel: 'changes' })).messages[0].by, /:leader$/)
-    await call('team_delegate', { member: 'developer', task: 'Fix export' })
     const work = await dev('team_next')
     assert.match(work.input, /Fix export/)
     const { questionId } = await dev('team_ask', { question: 'Which delimiter?' })
@@ -150,9 +161,12 @@ test(
     const answer = await dev('team_next', { batch: work.batch, result: 'asked' })
     assert.match(answer.input, /comma/)
     await assert.rejects(dev('team_next', { batch: work.batch, result: 'duplicate' }), /current batch/)
-    const ready = review('team_next')
+    const waiting = call('team_wait')
     await dev('board_post', { topic: 'changes.ready', text: 'patch A' })
-    const first = await ready
+    const request = await waiting
+    const reviewer = { invitation: request.native.find((m) => m.role === 'reviewer').invitation }
+    assert.equal((await review('team_join', reviewer)).role, 'reviewer')
+    const first = await review('team_next')
     assert.match(first.input, /changes.ready/)
     const revision = dev('team_next', { batch: answer.batch, result: 'A' })
     await review('board_post', { topic: 'reviews.changes_requested', text: 'test A' })
@@ -188,10 +202,10 @@ test(
   async (t) => {
     const { call, activate } = await connect(t, 'root')
     const child = await connect(t, 'worker')
-    const { native } = await call('team_activate', activate)
+    await call('team_activate', activate)
+    const { native } = await call('team_delegate', { member: 'developer', task: 'Fix' })
     const invitation = native[0].invitation
     await child.call('team_join', { invitation })
-    await call('team_delegate', { member: 'developer', task: 'Fix' })
     await child.call('team_next')
     await child.close()
     assert.match((await call('team_wait')).members[0].failure, /disconnected/)
@@ -211,14 +225,15 @@ test(
       readFileSync(path, 'utf8').replace('  subscribe: [reviews.changes_requested]', ''),
     )
     const { native } = await call('team_activate', activate)
-    assert.deepEqual(
-      native.map((m) => m.role),
-      ['reviewer'],
-    )
+    assert.deepEqual(native, [])
     const { native: assigned } = await call('team_delegate', {
       member: 'developer',
       task: 'Investigate',
     })
+    assert.deepEqual(
+      assigned.map((m) => m.role),
+      ['developer'],
+    )
     const child = await connect(t, 'dev')
     await child.call('team_join', {
       invitation: assigned.find((m) => m.role === 'developer').invitation,
@@ -231,6 +246,95 @@ test(
       { role: 'developer', thread: 'dev', state: 'idle' },
     )
     assert.match((await child.call('team_next')).input, /Implement/)
+    await call('team_exit')
+  },
+)
+
+test(
+  'A local edit and MR start only the assigned roles and advisory review can report during the next task',
+  { timeout: 15000 },
+  async (t) => {
+    const { call, activate } = await connect(t)
+    const dir = join(activate.cwd, '.agents/teams/patch-review')
+    const definition = join(dir, 'TEAM.md')
+    writeFileSync(
+      definition,
+      readFileSync(definition, 'utf8')
+        .replace('[developer, reviewer]', '[architect, developer, reviewer, verifier, shipper]')
+        .replace(
+          'read: [changes, reviews]',
+          'read: [changes, reviews, operations]\n  subscribe: [operations.mr_created, reviews.reported]',
+        ),
+    )
+    for (const [role, board] of [
+      ['architect', ''],
+      ['verifier', 'board:\n  read: [changes]\n  write: []\n  subscribe: [changes.ready]\n'],
+      ['shipper', 'board:\n  read: [operations]\n  write: [operations]\n'],
+    ])
+      writeFileSync(
+        join(dir, 'members', role + '.md'),
+        `---\ndescription: Act as ${role}.\n${board}---\n\nComplete the assignment.\n`,
+      )
+    assert.deepEqual((await call('team_activate', activate)).native, [])
+    const developer = await connect(t, 'developer')
+    const shipper = await connect(t, 'shipper')
+    for (const [member, task, child] of [
+      ['developer', 'Fix a typo', developer],
+      ['shipper', 'Open an MR', shipper],
+    ]) {
+      const { native } = await call('team_delegate', { member, task })
+      assert.deepEqual(
+        native.map((m) => m.role),
+        [member],
+      )
+      await child.call('team_join', { invitation: native[0].invitation })
+      const work = await child.call('team_next')
+      if (member === 'shipper') {
+        await child.call('board_post', { topic: 'operations.mr_created', text: 'MR 1' })
+        assert.match((await call('team_wait')).notices.join(' '), /operations.mr_created/)
+      }
+      assert.ok((await child.call('team_next', { batch: work.batch, result: 'done' })).idle)
+      const status = await call('team_wait')
+      assert.deepEqual(status.native, [])
+      assert.equal(status.members.length, 5)
+    }
+    const review = await connect(t, 'reviewer')
+    const start = await call('team_delegate', {
+      member: 'reviewer',
+      task: 'Background review of MR 1 at revision A',
+    })
+    assert.deepEqual(
+      start.native.map((m) => m.role),
+      ['reviewer'],
+    )
+    await review.call('team_join', { invitation: start.native[0].invitation })
+    const batch = await review.call('team_next')
+    const next = await call('team_delegate', { member: 'developer', task: 'Investigate task B' })
+    assert.deepEqual(
+      next.native.filter((m) => m.state === 'idle').map((m) => m.role),
+      ['developer'],
+    )
+    const other = await developer.call('team_next')
+    assert.match(other.input, /task B/)
+    assert.deepEqual((await call('team_wait', { seconds: 0 })).notices, [])
+    const posted = await review.call('board_post', {
+      topic: 'reviews.reported',
+      text: 'MR 1, revision A: incorrect label',
+    })
+    const done = review.call('team_next', { batch: batch.batch, result: 'reported' })
+    const update = await call('team_wait', { seconds: 0 })
+    assert.match(update.notices.join(' '), /reviews.reported/)
+    const report = await call('board_read', { channel: 'reviews', thread: posted.thread })
+    assert.match(report.root.text, /MR 1, revision A/)
+    assert.deepEqual((await call('team_wait', { seconds: 0 })).notices, [])
+    const current = update.members.find((m) => m.id === 'developer')
+    assert.equal(current.running, true)
+    assert.equal(current.queued, 0)
+    const finished = await Promise.all([
+      done,
+      developer.call('team_next', { batch: other.batch, result: 'B' }),
+    ])
+    assert.ok(finished.every((m) => m.idle))
     await call('team_exit')
   },
 )

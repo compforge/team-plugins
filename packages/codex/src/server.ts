@@ -9,7 +9,7 @@ import { memberSessions, boardTools, diagnostic, output } from '@compforge/teamw
 
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.2.1' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.2.2' })
 const sessions = memberSessions([process.env.TEAMWORK_CODEX_ACP || 'codex-acp'], (error) =>
   console.error('Teamwork adapter shutdown failed', error),
 )
@@ -40,6 +40,7 @@ class Activation {
   readonly run: TeamRun
   native?: Awaited<ReturnType<typeof nativeMembers>>
   private notices: string[] = []
+  private childRequested = false
   private wake?: () => void
 
   constructor(team: Team, goal: string, cwd: string) {
@@ -66,6 +67,11 @@ class Activation {
     this.run = run
   }
 
+  requestChild() {
+    this.childRequested = true
+    this.wake?.()
+  }
+
   status() {
     return { ...this.run.status(), native: this.native?.bindings() }
   }
@@ -75,7 +81,9 @@ class Activation {
     if (this.wake) throw new Error('A team_wait call is already pending for this Team')
     const status = this.status()
     if (
+      seconds > 0 &&
       !this.notices.length &&
+      !(this.childRequested && status.native?.some((m) => 'invitation' in m || m.state === 'idle')) &&
       !status.paused &&
       !Object.keys(status.questions).length &&
       status.members.some((m) => m.running || m.queued)
@@ -96,6 +104,7 @@ class Activation {
     }
     signal.throwIfAborted()
     if (this.run.closed) throw new Error('Team exited')
+    this.childRequested = false
     return { ...this.status(), notices: this.notices.splice(0) }
   }
 
@@ -145,8 +154,11 @@ server.registerTool(
     if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Team before switching')
     const seat = new Activation(team, args.goal, directory)
     if (!process.env.TEAMWORK_CODEX_ACP) {
-      seat.native = await nativeMembers(seat.run, id, (role) =>
-        guidance({ run: seat.run, id: role.id }, skills(role)),
+      seat.native = await nativeMembers(
+        seat.run,
+        id,
+        (role) => guidance({ run: seat.run, id: role.id }, skills(role)),
+        () => seat.requestChild(),
       )
       if (stopping || ctx.mcpReq.signal.aborted || leaders.has(id) || children.has(id)) {
         await seat.close()
@@ -164,9 +176,9 @@ server.registerTool(
         { run: seat.run, id: 'leader' },
         skills(team.leader),
         (seat.native
-          ? 'For each new invitation from activation or delegation, spawn one native Codex subagent with fresh context. Send only that role its invitation to call team_join then team_next. Resume idle children with team_next for follow-up work. '
+          ? 'Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. '
           : '') +
-          'When waiting for work, use team_wait until a question, failure or idle state. If still busy after a timeout, wait again. Ending your turn stops automatic delivery to you.',
+          'Wait for required work with team_wait. Once advisory work is running, report it as pending and continue the conversation. Use team_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
       ),
     })
   },
@@ -209,9 +221,10 @@ server.registerTool(
 server.registerTool(
   'team_wait',
   {
-    description: 'Wait for a question, failure, Board notification or idle Team. Repeat if still busy.',
+    description:
+      'Wait for native child requests, questions, failures, Board notifications or idle. Use seconds 0 to collect pending notices immediately. Handle new invitations and idle bindings.',
     annotations: { readOnlyHint: true },
-    inputSchema: z.object({ seconds: z.number().int().min(1).max(45).optional() }),
+    inputSchema: z.object({ seconds: z.number().int().min(0).max(45).optional() }),
   },
   async ({ seconds }, ctx) => output(await active(ctx).wait(ctx.mcpReq.signal, seconds ?? 45)),
 )

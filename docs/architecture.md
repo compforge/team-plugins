@@ -124,11 +124,15 @@ The [Leader Skill](../packages/codex/plugin/skills/teamwork/SKILL.md) keeps
 the turn open with `team_wait`. The server buffers notices even if they arrive
 before the call. A wait returns current status and drains notices on a
 notification, open question, pause, idle state or timeout (up to 45 seconds).
-Wait again if work continues. After an interrupted wait, inspect `team_status`.
+Wait again for required work. After an interrupted wait, inspect `team_status`.
+For advisory work, start the assigned child and continue the conversation.
+On the next turn or member update, `team_wait` with `seconds: 0` drains
+buffered notices immediately even while unrelated work is still running.
+Use the referenced Board thread to identify the original assignment.
 A finished Codex turn requires new input to run the Leader again. Native
 children waiting in `team_next` can receive Board events independently.
-After the Team goes idle, the Leader uses Codex to resume the same children
-for another round.
+For a new or idle subscriber, the first matching post wakes the Leader to
+start or resume that child. The child receives the queued hint directly.
 
 ### Ending an activation
 

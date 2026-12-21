@@ -100,10 +100,16 @@ class Inbox {
 
 /**
  * @spec Each activation shares one Board. A single-use invitation binds a child connection to one role.
+ * @case id=native-demand,desc=`first post matches a dormant role`,expect=`only that subscriber needs a child`
  * @case id=native-peer,desc=`reviewer requests changes`,expect=`developer receives the hint without a Leader call`
  * @link docs/sessions.md#codex-conversation-and-subagents
  */
-export async function nativeMembers(run: TeamRun, leader: string, instructions: (role: Role) => string) {
+export async function nativeMembers(
+  run: TeamRun,
+  leader: string,
+  instructions: (role: Role) => string,
+  requestChild: () => void,
+) {
   const members = new Map(Array.from(run.team.members, ([id, role]) => [id, new Inbox(role)]))
   function settled() {
     const status = run.status()
@@ -111,7 +117,7 @@ export async function nativeMembers(run: TeamRun, leader: string, instructions: 
       for (const inbox of members.values()) inbox.drain()
   }
   const endpoint = await listenMcp((socket) => {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.2.1' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.2.2' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -155,9 +161,13 @@ export async function nativeMembers(run: TeamRun, leader: string, instructions: 
     return basename(dirname(endpoint.path)) + '.' + m.key
   }
   return {
-    dispatch: (role: Role, input: string) => members.get(role.id)!.dispatch(input),
+    dispatch(role: Role, input: string) {
+      const inbox = members.get(role.id)!
+      if (!inbox.lost && (!inbox.thread || inbox.parked)) requestChild()
+      return inbox.dispatch(input)
+    },
     bindings() {
-      // Subscribers need a waiting Codex child before the first post. Other roles join on demand.
+      // Subscriptions live on the Board. Only actual work needs a Codex turn.
       const pending = new Set(
         run
           .status()
@@ -165,7 +175,7 @@ export async function nativeMembers(run: TeamRun, leader: string, instructions: 
           .map((m) => m.id),
       )
       return [...members]
-        .filter(([role, m]) => m.thread || m.role.board.subscribe.length || pending.has(role))
+        .filter(([role]) => pending.has(role))
         .map(([role, m]) => ({
           role,
           ...(!m.thread
@@ -208,7 +218,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.2.1' })
+      const client = new Client({ name: 'teamwork-child', version: '0.2.2' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)
