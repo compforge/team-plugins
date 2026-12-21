@@ -45,7 +45,7 @@ importers:
         specifier: 0.87.1
         version: 0.87.1
       acpx:
-        specifier: 0.27.1
+        specifier: ~0.27.0
         version: 0.27.1(@modelcontextprotocol/server@2.6.0)(bare-buffer@3.7.4)
       yaml:
         specifier: ^2.8.3
