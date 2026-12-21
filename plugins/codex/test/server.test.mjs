@@ -29,9 +29,10 @@ async function connect(t, id = 'first', acp = false, mode = 'full') {
     TEAMWORK_OBSERVATION: mode,
     PATH: process.env.PATH,
   }
-  if (acp)
+  if (acp) {
+    mkdirSync(join(cwd, '.teamwork'))
     writeFileSync(
-      join(cwd, '.agents/teamwork.json'),
+      join(cwd, '.teamwork/config.json'),
       JSON.stringify({
         profiles: { script: [process.execPath, fileURLToPath(new URL('member.mjs', import.meta.url))] },
         members: {
@@ -40,6 +41,7 @@ async function connect(t, id = 'first', acp = false, mode = 'full') {
         },
       }),
     )
+  }
   await client.connect(new StdioClientTransport({ ...config, cwd: plugin, env }))
   t.after(() => client.close())
   async function call(name, args = {}, threadId = id) {
@@ -385,13 +387,13 @@ test(
   { timeout: 30000 },
   async (t) => {
     const { call, activate } = await connect(t)
-    const root = join(activate.cwd, '.agents')
-    const team = join(root, 'teams/patch-review')
+    const team = join(activate.cwd, '.agents/teams/patch-review')
     const config = join(team, 'members/developer/config.json')
     writeFileSync(config, JSON.stringify({ profile: 'external', model: 'standard' }))
     await assert.rejects(call('team_activate', activate), /requires an available ACP profile/)
+    mkdirSync(join(activate.cwd, '.teamwork'), { recursive: true })
     writeFileSync(
-      join(root, 'teamwork.json'),
+      join(activate.cwd, '.teamwork/config.json'),
       JSON.stringify({
         profiles: {
           external: [

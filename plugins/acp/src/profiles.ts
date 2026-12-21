@@ -13,7 +13,7 @@ const config = z.strictObject({
  * @spec Team packages can reference a host profile. Only the host supplies executables.
  * @link docs/sessions.md#member-profiles
  */
-export async function resolveProfiles(team: Team, file = join(homedir(), '.agents', 'teamwork.json')) {
+export async function resolveProfiles(team: Team, file = join(homedir(), '.teamwork', 'config.json')) {
   let source = '{}'
   try {
     source = await readFile(file, 'utf8')

@@ -23,7 +23,7 @@ Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/tea
 也可以使用 `profile` 引用宿主配置的 ACP 适配器，或用 `native` 选择原生子 Agent。
 不同成员可以使用不同 Harness 或版本。省略文件或填写 `{}` 时使用默认值。
 
-宿主可在 `~/.agents/teamwork.json` 按 `shipyard/shipper` 等角色逐字段覆盖。
+宿主可在 `~/.teamwork/config.json` 按 `shipyard/shipper` 等角色逐字段覆盖。
 [配置示例](docs/sessions.md#member-profiles) 展示了如何指定不同版本。启动命令只写在宿主配置中。
 原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
@@ -143,7 +143,7 @@ dsh teamwork
 ## 通过 ACP 启动开发成员
 
 安装并登录支持 ACP 的适配器，例如 `@agentclientprotocol/codex-acp`。
-在 `~/.agents/teamwork.json` 中填写以下内容，将路径替换成本机可执行文件的实际路径。
+在 `~/.teamwork/config.json` 中填写以下内容，将路径替换成本机可执行文件的实际路径。
 
 ```json
 {
