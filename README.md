@@ -58,8 +58,10 @@ then replace the first command with `codex plugin marketplace add "$PWD/dist/cod
 
 With the Codex plugin running, activate a Team. From a source checkout
 [build the CLI](#build-from-source), run `pnpm teamwork inspect` and open the
-printed local URL. Select a conversation and an activation to see who handed
-work to whom, how long batches took and which Board posts triggered them.
+printed local URL. Filter the activation list by Team, session, status or
+last activity. Open Board to read posts across the selection, or choose a
+single activation to explore its handoffs, subscriptions and timeline.
+Use `pnpm --silent teamwork board <thread-id>` to export a session as Markdown.
 
 To include native Leader coordination, review the two optional Teamwork
 hooks in `/hooks`. They record interaction metadata only.

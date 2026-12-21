@@ -7,6 +7,7 @@
     "teamwork": "dist/index.js"
   },
   "dependencies": {
-    "@compforge/teamwork": "workspace:*"
+    "@compforge/teamwork": "workspace:*",
+    "marked": "^17.0.6"
   }
 }

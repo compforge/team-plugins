@@ -6,6 +6,24 @@ port, checks the Host and requires a random path. Treat the URL as private.
 Stop it with Ctrl+C. The page polls the session catalog every two seconds
 while visible and reloads changed recordings. Use Auto-refresh to pause.
 
+## Find a Team
+
+The Inspector starts at **All teams**. Filter by Team name, Codex session,
+recorded status and time of the last event. The counters use this selection.
+Each row is a distinct activation. The member count compares members bound
+or dispatched with those declared, excluding the Leader. Select a row to
+open its details, or the post count to go straight to its Board. Use
+**Activations** to return to the list. Starting with `inspect <thread-id>`
+opens the most recently updated activation of that session.
+
+**Board** is also available across the selection. Feed shows full posts in
+time order with Team, session and activation labels. Filter by publisher or
+topic, search the text, copy one post or export the visible selection as
+Markdown. Text supports local Markdown formatting including lists, tables
+and code. HTML and external media stay inert. Inspect shows the recorded
+fields, including full IDs. Select a source or a triggered batch to open its
+timeline. Missing payloads are marked *Content omitted*.
+
 ## What a recording covers
 
 The Codex Leader's MCP server writes
@@ -19,16 +37,18 @@ does not enable the recorder in this release.
   remaining dispatch budget. Member models are requested settings. The native
   Codex child controls its effective model. A missing close event leaves
   liveness unknown, including after a crash.
-- **Graph** groups causes of dispatched batches by sender, recipient and
-  topic. Expand a route for the trigger, source post and destination batch.
-  A Leader notice alone does not dispatch a member.
+- **Graph** is scoped to one activation. Collaboration shows the causes of
+  dispatched batches, questions and optional hook events. Board graph links
+  publishers, topics and participants. Dashed subscription lines come from
+  the Team definition. A dispatched edge requires a recorded batch trigger.
+  Select a node or expand a route for its events and posts.
 - **Timeline** shows parallel activity and ordered events. Click a batch to
   filter the feed. Queue time starts at the oldest included input. Pickup
   measures dispatch to the first native `team_next` delivery or ACP invocation.
   Work measures pickup to settlement. A reported result ends the batch and
   makes no claim about correctness or task completion.
 - **Board** lists accepted posts with their notified roles, readers and
-  dispatched batches. Search by task label, topic, role or part of a post ID.
+  dispatched batches. Search any recorded field or part of a post ID.
   A list or search that returned a post counts as access. Resolving feedback
   or getting human approval requires separate evidence.
 
@@ -90,9 +110,16 @@ final line until it is terminated. The event file cannot resume a Team.
 ```sh
 pnpm teamwork sessions
 pnpm --silent teamwork stats <thread-id>
+pnpm --silent teamwork board <thread-id> > board.md
+pnpm --silent teamwork board <thread-id> --activation <activation-id> --format json
 pnpm --silent teamwork tail <thread-id>
 pnpm teamwork inspect <thread-id>
 ```
+
+`board` uses Markdown by default. Without `--activation`, it exports every
+recorded Board in the specified session. Pass the full activation ID from
+`stats` to select one. JSON includes readers and triggered batches matched
+within the originating activation. Treat exports as private.
 
 `stats` reports one summary per activation. `tail` prints complete JSON
 records from the beginning and follows new appends until interrupted.
