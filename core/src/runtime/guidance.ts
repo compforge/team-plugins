@@ -28,7 +28,7 @@ export function guidance(
     'Role definition (resolve relative references from here): ' + role.file,
     run.team.authority,
     'Use board_list and board_search to find original evidence from any role. Use board_read with the message ID. Reading does not wake anyone.',
-    role.subscribe.length && 'Board wakeups: ' + role.subscribe.join(', '),
+    role.id === id && role.subscribe.length && 'Board wakeups: ' + role.subscribe.join(', '),
     ...Array.from(role.writers.values(), ({ name, topic, description, input }) =>
       JSON.stringify({ name, topic, description, input }),
     ),

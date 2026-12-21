@@ -77,6 +77,22 @@ cannot substitute for human approval.
 
 ## From an inbox to a turn
 
+A role declares instructions, permissions and configuration. A member holds
+the session and queue for an assignment. Each role has a default member with
+the same name. In native Codex the Leader can also call
+`team_delegate({member: "developer", instance: "api", task: "Build the API"})`
+and use `instance: "ui"` for an independent assignment. These members share
+the developer definition and the Team's Board and budget. Each has its own
+session, queue, questions and [recovery](sessions.md#recovering-one-member).
+Reuse the label for follow-ups. Labels are up to 32 lowercase letters or digits
+with optional single hyphens between groups. Choose distinct work scopes
+because the sessions may share a filesystem.
+
+Board authors and member status use addresses such as `developer@api`.
+Subscriptions still target the default member once per matching post.
+To direct feedback to a named member, delegate to that label with the post ID.
+Omit the label to continue the default member. ACP and DSH use default members.
+
 Assignments, hints and answers all enter the same per-member queue.
 `team_delegate` acknowledges queueing. An idle member takes the pending batch.
 Work that arrives during that turn waits for the next batch. Different roles

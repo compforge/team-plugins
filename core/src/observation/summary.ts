@@ -1,4 +1,4 @@
-import type { TeamEvent, Trigger } from './events.js'
+import type { FaultReason, TeamEvent, Trigger } from './events.js'
 
 type Queued = Extract<TeamEvent, { type: 'member.queued' }>
 interface Batch {
@@ -6,6 +6,8 @@ interface Batch {
   batchId: string
   started: string
   received?: string
+  progressAt?: string
+  fault?: FaultReason
   finished?: string
   waitMs?: number
   pickupMs?: number
@@ -29,9 +31,11 @@ export function summarize(events: TeamEvent[]) {
   }
   return [...groups.values()].map((group) => {
     const activation = group.find((e) => e.type === 'team.activated')
+    const participants = new Map(activation?.roles.map((p) => [p.id, p]))
     const pending = new Map<string, Queued>()
     const byId = new Map<string, Batch>()
     const questions = new Set<string>()
+    const faults = new Map<string, FaultReason>()
     const bindings = new Map<string, { backend: string; session?: string }>()
     const coordination = { inputs: 0, messages: 0, followups: 0, interrupts: 0 }
     let remaining = activation?.budget,
@@ -48,9 +52,32 @@ export function summarize(events: TeamEvent[]) {
           if (e.action === 'followup') coordination.followups++
           if (e.action === 'interrupt') coordination.interrupts++
           break
+        case 'member.created':
+          participants.set(e.role, {
+            ...participants.get(e.definition),
+            id: e.role,
+            role: e.definition,
+            subscribe: [],
+          })
+          break
         case 'member.bound':
           bindings.set(e.role, { backend: e.backend, session: e.session })
           break
+        case 'member.faulted': {
+          faults.set(e.role, e.reason)
+          const b = e.batchId && byId.get(e.batchId)
+          if (b) b.fault = e.reason
+          break
+        }
+        case 'member.recovered':
+          faults.delete(e.role)
+          bindings.delete(e.role)
+          break
+        case 'member.progress': {
+          const b = byId.get(e.batchId)
+          if (b) b.progressAt = e.time
+          break
+        }
         case 'member.queued':
           pending.set(e.queueId, e)
           break
@@ -112,11 +139,12 @@ export function summarize(events: TeamEvent[]) {
       }
     }
     const batches = [...byId.values()]
-    const roles = (activation?.roles ?? []).map((role) => {
+    const roles = [...participants.values()].map((role) => {
       const jobs = batches.filter((b) => b.role === role.id)
       return {
         ...role,
         ...bindings.get(role.id),
+        fault: faults.get(role.id),
         queued: [...pending.values()].filter((e) => e.role === role.id).length,
         dispatched: jobs.length,
         failed: jobs.filter((b) => b.outcome === 'failed').length,

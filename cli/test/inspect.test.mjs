@@ -7,6 +7,20 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { journal } from '@compforge/teamwork'
+import { timing } from '../web/views.js'
+
+test('Timeline separates time waiting for pickup from observed work', () => {
+  const started = '2026-01-01T00:00:00Z'
+  const updated = '2026-01-01T02:00:00Z'
+  const batch = { started, waitMs: 2500, finished: '2026-01-01T00:01:30Z' }
+  const lost = timing(batch, updated)
+  assert.equal(lost.start, Date.parse(started) - 2500)
+  assert.equal(lost.pickup, 90000)
+  assert.equal(lost.work, undefined)
+  const received = '2026-01-01T00:01:29.600Z'
+  assert.equal(timing({ ...batch, received }, updated).work, 400)
+  assert.equal(timing({ started, received }, updated).end, Date.parse(updated))
+})
 
 test('CLI and the loopback inspector share the same live history', { timeout: 10000 }, async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'teamwork-inspector-'))
@@ -124,6 +138,16 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   }
   const summaries = (await catalog()).flatMap((s) => s.runs)
   assert.deepEqual(summaries.map((r) => r.team).sort(), ['example', 'gallery', 'gallery'])
+  const parallel = journal('codex', 'parallel', 'metadata')
+  parallel.record({ ...launch, roles: [{ id: 'editor', subscribe: [] }] })
+  for (const role of ['editor@api', 'editor@ui']) {
+    parallel.record({ ...second, id: role, type: 'member.created', role, definition: 'editor' })
+    parallel.record({ ...second, id: 'bind-' + role, type: 'member.bound', role, backend: 'codex' })
+  }
+  await parallel.flush()
+  const [row] = (await catalog()).find((entry) => entry.session === 'parallel').runs
+  assert.equal(row.members, 2)
+  assert.equal(row.declared, 1)
   const posts = await (await get('posts/thread')).json()
   assert.deepEqual(
     posts.map((p) => p.readers),

@@ -41,8 +41,8 @@ This assumes trusted local processes sharing the same temporary directory.
 ### Keeping members available
 
 Activation registers subscriptions without starting children. Assignments,
-answers and Board notifications queue work by role. Only roles with pending
-work appear in native bindings. When a post reaches a new or idle role,
+answers and Board notifications queue work by role. Native bindings list members with pending
+work and members whose connections have failed. When a post reaches a new or idle role,
 `team_wait` wakes the Leader even if the post arrived before the wait.
 Only Codex can start or resume the child. The Leader keeps its handle and
 acts once per invitation. The queued work stays in the member's inbox.
@@ -55,14 +55,39 @@ inbox retains the next batch. A repeated report cannot settle another batch.
 On a wait timeout the child checks the returned state. While work continues
 it waits again. On idle it ends its Codex turn. To start another round, the
 Leader resumes only the idle children listed in native bindings.
-If a member disconnects, pending work fails. Exiting a Team revokes access
-and releases waiters. Closing native children is a separate Codex operation
-the Leader performs on exit.
+Exiting a Team revokes access and releases waiters. Closing native children
+is a separate Codex operation the Leader performs on exit.
+
+### Recovering one member
+
+A native Codex member has 90 seconds after dispatch to receive the batch
+through `team_next`. Joining alone leaves that deadline in place. After
+receipt, 30 minutes without explicit progress stalls the member. During long
+work, call `team_progress({batch})` with the current batch ID. It renews that
+deadline without sending text or completing the batch. Repeated polls and
+Board calls leave the deadline unchanged.
+
+A missed pickup, stall or disconnect (even while idle) revokes the binding
+and alerts the Leader. An active batch fails once. Later inputs remain
+queued for that member while others continue. A reported task failure
+alone leaves the connection usable.
+
+1. Inspect `members[].fault` and the affected address in `team_status`.
+   Stop the old Codex child if one started. Check files, Board posts and
+   external side effects. The plugin cannot stop other tools or verify these
+   checks. If uncertain, keep the member blocked.
+2. The Leader calls `team_recover` with the full member address in `member`,
+   the current fault's `id` in `faultId`, and both `childStopped` and
+   `effectsChecked` set to true. Only this member's queue resumes. A fresh
+   invitation appears when work is pending and budget remains.
+3. Spawn a fresh child for that invitation. The old private context is lost.
+   The Board and open questions survive. Supply any missing context and
+   delegate only the remaining work. Failed batches are never replayed.
 
 ## The host contract
 
 [TeamRun](../core/src/runtime/index.ts) sees a logical member and an inbox.
-The host maps the pair of activation and role to a session. This binding
+The host maps the pair of activation and member address to a session. This binding
 lets a revision request or an answer continue work with private context
 intact. A role name alone would mix unrelated conversations.
 

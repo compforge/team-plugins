@@ -1,6 +1,10 @@
 import test from 'node:test'
 import { execSync } from 'node:child_process'
-import { summarize } from '@compforge/teamwork'
+import { nativeMembers } from '../dist/native.js'
+import { connect as socketConnect } from 'node:net'
+import { setImmediate as tick } from 'node:timers/promises'
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
+import { TeamRun, loadTeam, summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -242,6 +246,215 @@ test(
 )
 
 test(
+  'Pickup requires receipt and only explicit progress extends a received batch',
+  { timeout: 10000 },
+  async (t) => {
+    const team = await loadTeam({
+      source: 'project',
+      name: 'patch-review',
+      directory: 'examples/patch-review',
+    })
+    const events = []
+    const run = new TeamRun(team, 'Goal', {
+      run: (role, input, signal, batch, id) => native.dispatch(id, input, batch),
+      notify() {},
+      log() {},
+      observe(e) {
+        events.push(e)
+      },
+    })
+    const native = await nativeMembers(
+      run,
+      'root',
+      () => '',
+      () => {},
+      new Map(),
+    )
+    t.after(async () => {
+      run.close()
+      await native.close()
+    })
+    const joinMember = async (threadId, invitation) => {
+      const socket = socketConnect(join(tmpdir(), invitation.split('.')[0], 'mcp'))
+      const client = new Client({ name: 'test', version: '1' })
+      await client.connect(new StdioServerTransport(socket, socket))
+      const call = (name, args = {}) => client.callTool({ name, arguments: args, _meta: { threadId } })
+      const result = await call('team_join', { invitation })
+      assert.ok(!result.isError)
+      return call
+    }
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const advance = async (ms) => {
+      t.mock.timers.tick(ms)
+      await tick()
+    }
+    const state = () => run.status().members[0]
+    run.delegate('developer', 'a')
+    await tick()
+    const old = await joinMember('one', native.bindings()[0].invitation)
+    await advance(89_999)
+    assert.ok((await old('team_progress', { batch: state().batchId })).isError)
+    await advance(1)
+    assert.equal(state().fault.reason, 'pickup-timeout')
+    assert.equal(state().running, false)
+    native.recover('developer', state().fault.id)
+    run.delegate('developer', 'b')
+    await tick()
+    const active = await joinMember('two', native.bindings()[0].invitation)
+    await advance(89_999)
+    const { batch } = JSON.parse((await active('team_next')).content[0].text)
+    await advance(1_799_999)
+    assert.ok(!(await active('team_progress', { batch })).isError)
+    await advance(1_799_999)
+    assert.ok(state().running)
+    assert.ok(!(await active('team_next')).isError)
+    await advance(1)
+    assert.equal(state().fault.reason, 'stalled')
+    native.recover('developer', state().fault.id)
+    for (const call of [old, active]) {
+      assert.ok((await call('team_call', { name: 'submit-change', input: { text: 'stale' } })).isError)
+      assert.ok((await call('team_ask', { question: 'late' })).isError)
+      assert.ok((await call('team_next', { batch, result: 'late' })).isError)
+      assert.ok((await call('team_progress', { batch })).isError)
+    }
+    assert.equal(run.board.list('leader').messages.length, 0)
+    assert.deepEqual(
+      events.filter((e) => e.type === 'member.faulted').map((e) => e.reason),
+      ['pickup-timeout', 'stalled'],
+    )
+    assert.equal(events.filter((e) => e.type === 'member.received').length, 1)
+    assert.equal(events.filter((e) => e.type === 'member.progress').length, 1)
+  },
+)
+
+test(
+  'Parallel native members retain their own questions, bindings, faults and progress',
+  { timeout: 10000 },
+  async (t) => {
+    const { call, activate } = await connect(t, 'root', false, 'metadata')
+    const api = await connect(t, 'api')
+    const ui = await connect(t, 'ui')
+    await call('team_activate', activate)
+    const delegate = (instance, task) => call('team_delegate', { member: 'developer', instance, task })
+    const a = await delegate('api', 'Build API')
+    const b = await delegate('ui', 'Build UI')
+    assert.equal(a.queued, 'developer@api')
+    assert.equal(b.queued, 'developer@ui')
+    const invitation = a.native[0].invitation
+    await api.call('team_join', { invitation })
+    await ui.call('team_join', { invitation: b.native.find((m) => m.role === b.queued).invitation })
+    const first = await api.call('team_next')
+    const second = await ui.call('team_next')
+    assert.match(first.input, /Build API/)
+    assert.match(second.input, /Build UI/)
+    await assert.rejects(ui.call('team_progress', { batch: first.batch }), /current received/)
+    await ui.call('team_progress', { batch: second.batch })
+    const { questionId } = await api.call('team_ask', { question: 'Which version?' })
+    await call('team_answer', { questionId, answer: 'v3' })
+    const post = await ui.call('team_call', { name: 'submit-change', input: { text: 'UI patch' } })
+    assert.equal(post.by, 'developer@ui')
+    const review = await connect(t, 'review')
+    const bindings = (await call('team_wait')).native
+    await review.call('team_join', {
+      invitation: bindings.find((m) => m.role === 'reviewer').invitation,
+    })
+    const check = await review.call('team_next')
+    assert.match(check.input, /developer@ui/)
+    const reply = await review.call('team_call', {
+      name: 'request-changes',
+      input: { text: 'new test' },
+    })
+    await delegate('api', 'Continue')
+    await api.close()
+    const snapshot = await call('team_status')
+    const lost = snapshot.members.find((m) => m.id === a.queued)
+    assert.equal(lost.fault.reason, 'disconnected')
+    assert.equal(lost.fault.batchId, first.batch)
+    assert.equal(lost.queued, 2)
+    const other = snapshot.members.find((m) => m.id === b.queued)
+    assert.equal(other.queued, 0)
+    assert.ok(other.progressAt)
+    const original = snapshot.native.find((m) => m.role === 'developer')
+    assert.ok(original.invitation)
+    const restore = {
+      member: a.queued,
+      faultId: lost.fault.id,
+      childStopped: true,
+      effectsChecked: true,
+    }
+    await assert.rejects(ui.call('team_recover', restore), /No active Team/)
+    await assert.rejects(call('team_recover', { ...restore, effectsChecked: false }))
+    await assert.rejects(call('team_recover', { ...restore, faultId: 'stale' }), /current settled/)
+    const recovered = await call('team_recover', restore)
+    await assert.rejects(call('team_recover', restore), /faulted native/)
+    const replacement = recovered.native.find((m) => m.role === a.queued)
+    assert.notEqual(replacement.invitation, invitation)
+    await assert.rejects(
+      call('team_join', { invitation: replacement.invitation }, 'api'),
+      /already claimed/,
+    )
+    await call('team_join', { invitation: replacement.invitation }, 'new-child')
+    const next = await call('team_next', {}, 'new-child')
+    assert.match(next.input, /v3/)
+    assert.match(next.input, /Continue/)
+    assert.doesNotMatch(next.input, /Build API/)
+    assert.equal((await call('board_read', { id: reply.id }, 'new-child')).by, 'reviewer')
+    await assert.rejects(
+      call('team_next', { batch: first.batch, result: 'late' }, 'new-child'),
+      /current batch/,
+    )
+    await call('team_exit')
+    const raw = readFileSync(join(activate.cwd, '.teamwork/sessions/codex/root/events.jsonl'), 'utf8')
+    assert.doesNotMatch(raw, /Build API|UI patch|Which version|tw-[a-zA-Z0-9]{6}\./)
+    const [summary] = summarize(
+      raw
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line)),
+    )
+    const member = summary.roles.find((m) => m.id === a.queued)
+    assert.equal(member.role, 'developer')
+    assert.equal(member.session, 'new-child')
+    assert.equal(member.failed, 1)
+    assert.equal(member.fault, undefined)
+    assert.deepEqual(member.subscribe, [])
+    assert.equal(summary.batches.find((m) => m.batchId === first.batch).fault, 'disconnected')
+    assert.ok(summary.batches.find((m) => m.batchId === second.batch).progressAt)
+    assert.deepEqual(
+      summary.batches.filter((m) => m.triggers.some((t) => t.postId === reply.id)).map((m) => m.role),
+      ['developer'],
+    )
+  },
+)
+
+test('An idle disconnect alerts the Leader and recovery is lazy', { timeout: 10000 }, async (t) => {
+  const { call, activate } = await connect(t)
+  const child = await connect(t, 'idle')
+  await call('team_activate', activate)
+  const { native } = await call('team_delegate', { member: 'developer', task: 'Inspect' })
+  await child.call('team_join', { invitation: native[0].invitation })
+  const { batch } = await child.call('team_next')
+  assert.ok((await child.call('team_next', { batch, result: 'Done' })).idle)
+  await call('team_wait')
+  await child.close()
+  const lost = await call('team_wait')
+  assert.match(lost.notices.join(' '), /developer disconnected/)
+  assert.equal(lost.members[0].lastResult, 'Done')
+  assert.equal(lost.native[0].state, 'faulted')
+  assert.equal(lost.native[0].invitation, undefined)
+  const fixed = await call('team_recover', {
+    member: 'developer',
+    faultId: lost.members[0].fault.id,
+    childStopped: true,
+    effectsChecked: true,
+  })
+  assert.deepEqual(fixed.native, [])
+  const follow = await call('team_delegate', { member: 'developer', task: 'Continue' })
+  assert.ok(follow.native[0].invitation)
+  await call('team_exit')
+})
+
+test(
   'A lost native member fails its assignment and cannot be silently replaced',
   { timeout: 10000 },
   async (t) => {
@@ -406,6 +619,11 @@ test(
       }),
     )
     await call('team_activate', activate)
+    await assert.rejects(
+      call('team_delegate', { member: 'developer', instance: 'api', task: 'Export' }),
+      /uses ACP/,
+    )
+    assert.equal((await call('team_status')).members.length, 2)
     const job = await call('team_delegate', { member: 'developer', task: 'Add export' })
     assert.deepEqual(job.native, [])
     const blocked = await call('team_wait')

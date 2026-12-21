@@ -7,12 +7,13 @@ import { Client } from '@modelcontextprotocol/client'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
-import type { TeamRun, Role } from '@compforge/teamwork'
+import type { TeamRun, Role, FaultReason } from '@compforge/teamwork'
 import { boardTools, listenMcp, output } from '@compforge/teamwork-acp'
 
 const text = z.string().trim().min(1)
 const invite = z.object({ invitation: z.string().regex(/^tw-[a-zA-Z0-9]{6}\.[a-f0-9-]{36}$/) })
 const ask = z.object({ question: text })
+const progress = z.strictObject({ batch: text })
 const next = z.object({
   batch: text.optional(),
   result: text.optional(),
@@ -29,45 +30,53 @@ class Inbox {
   parked = false
   private batch?: { id: string; received?: boolean; input: string; done: PromiseWithResolvers<string> }
   private wake?: () => void
+  private timer?: NodeJS.Timeout
 
-  constructor(readonly role: Role) {
-    this.taskName = role.id.slice(0, 20).replaceAll('-', '_') + '_' + randomUUID().slice(0, 8)
+  constructor(
+    readonly id: string,
+    readonly role: Role,
+    private run: TeamRun,
+  ) {
+    this.taskName = id.slice(0, 20).replace(/[-@]/g, '_') + '_' + randomUUID().slice(0, 8)
   }
 
   async dispatch(input: string, batchId: string) {
-    if (this.lost)
-      throw new Error('Native subagent disconnected. Check its work before restarting the Team.')
     const done = Promise.withResolvers<string>()
     this.batch = { id: batchId, input, done }
-    const timer = setTimeout(
-      () => done.reject(new Error('Native subagent did not report its result in time')),
-      1_800_000,
-    )
-    const admission = setTimeout(() => {
-      if (!this.thread || this.parked)
-        done.reject(new Error('Native subagent did not join or resume. Check the child in Codex.'))
-    }, 90_000)
+    this.timer = setTimeout(() => this.revoke('pickup-timeout'), 90_000)
     this.wake?.()
     try {
       return await done.promise
     } finally {
-      clearTimeout(timer)
-      clearTimeout(admission)
+      clearTimeout(this.timer)
       this.batch = undefined
     }
+  }
+
+  private watchWork() {
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.revoke('stalled'), 1_800_000)
+  }
+
+  progress(batch: string) {
+    this.run.progress(this.id, batch)
+    this.watchWork()
   }
 
   drain() {
     this.wake?.()
   }
 
-  disconnect() {
+  revoke(reason: FaultReason) {
+    if (this.lost) return
     this.lost = true
-    this.batch?.done.reject(new Error('Native subagent disconnected'))
+    clearTimeout(this.timer)
+    if (!this.run.closed) this.run.fault(this.id, reason)
+    this.batch?.done.reject(new Error('Native subagent ' + reason))
     this.wake?.()
   }
 
-  async receive(run: TeamRun, report: Report, signal: AbortSignal, settled: () => void) {
+  async receive(report: Report, signal: AbortSignal) {
     if (this.wake) throw new Error('Already waiting for this member')
     const ready = Promise.withResolvers<void>()
     this.wake = () => ready.resolve()
@@ -77,25 +86,26 @@ class Inbox {
       signal.throwIfAborted()
       if (report.batch || report.result || report.failure) {
         const current = this.batch
-        if (!current || report.batch !== current.id || !!report.result === !!report.failure)
+        if (!current?.received || report.batch !== current.id || !!report.result === !!report.failure)
           throw new Error('Report the current batch with exactly one result or failure')
         if (report.failure) current.done.reject(new Error(report.failure))
         else current.done.resolve(report.result!)
         // Let TeamRun drain the next queued batch before deciding whether to wait.
         await setImmediate()
-        settled()
       }
       this.parked = false
       if (!this.batch) await ready.promise
       signal.throwIfAborted()
-      if (run.closed || this.lost) throw new Error('Team exited or member disconnected')
+      if (this.run.closed || this.lost) throw new Error('Team exited or member disconnected')
       if (this.batch) {
-        if (!this.batch.received) run.received(this.role.id)
-        this.batch.received = true
+        if (!this.batch.received) {
+          this.run.received(this.id)
+          this.batch.received = true
+          this.watchWork()
+        }
         return { batch: this.batch.id, input: this.batch.input }
       }
-      const status = run.status()
-      this.parked = status.paused || !status.members.some((m) => m.running || m.queued)
+      this.parked = !this.run.busy
       return this.parked ? { idle: true } : { wait: true }
     } finally {
       clearTimeout(timer)
@@ -106,7 +116,7 @@ class Inbox {
 }
 
 /**
- * @spec Each activation shares one Board. A single-use invitation binds a child connection to one role.
+ * @spec Each activation shares one Board. A single-use invitation binds a child connection to one member.
  * @case id=native-demand,desc=`first post matches a dormant role`,expect=`only that subscriber needs a child`
  * @case id=native-peer,desc=`reviewer requests changes`,expect=`developer receives the hint without a Leader call`
  * @link docs/sessions.md#codex-conversation-and-subagents
@@ -114,23 +124,28 @@ class Inbox {
 export async function nativeMembers(
   run: TeamRun,
   leader: string,
-  instructions: (role: Role) => string,
+  instructions: (id: string, role: Role) => string,
   requestChild: () => void,
   external: ReadonlyMap<string, string[]>,
 ) {
-  const members = new Map(
-    Array.from(
-      [...run.team.members].filter(([id]) => !external.has(id)),
-      ([id, role]) => [id, new Inbox(role)],
-    ),
-  )
+  const members = new Map<string, Inbox>()
+  function inboxFor(id: string) {
+    let inbox = members.get(id)
+    if (!inbox) {
+      const role = run.role(id)
+      if (external.has(role.id)) throw new Error('Expected native member')
+      inbox = new Inbox(id, role, run)
+      members.set(id, inbox)
+    }
+    return inbox
+  }
+  // A fresh invitation must never restore a retired child's authority.
+  const claimed = new Set<string>()
   function settled() {
-    const status = run.status()
-    if (!status.members.some((m) => m.running || m.queued) && !Object.keys(status.questions).length)
-      for (const inbox of members.values()) inbox.drain()
+    if (!run.busy) for (const inbox of members.values()) inbox.drain()
   }
   const endpoint = await listenMcp((socket) => {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.6.0' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.7.0' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -143,32 +158,39 @@ export async function nativeMembers(
         !inbox ||
         bound ||
         inbox.thread ||
+        inbox.lost ||
         run.closed ||
         typeof id !== 'string' ||
         !id ||
         id === leader ||
-        [...members.values()].some((m) => m.thread === id)
+        claimed.has(id)
       )
         throw new Error('Invalid or already claimed invitation')
+      claimed.add(id)
       bound = inbox
       inbox.thread = id
-      run.bound(inbox.role.id, 'codex', id)
-      socket.once('close', () => inbox.disconnect())
-      console.error('Teamwork joined', run.id, inbox.role.id)
+      run.bound(inbox.id, 'codex', id)
+      socket.once('close', () => inbox.revoke('disconnected'))
+      console.error('Teamwork joined', run.id, inbox.id)
       return output({
-        role: inbox.role.id,
+        role: inbox.id,
         instructions:
-          instructions(inbox.role) +
+          instructions(inbox.id, inbox.role) +
           '\nInvoke your declared write tools via team_call({name, input}).' +
+          '\nDuring long work call team_progress with the received batch ID before 30 minutes without progress. Stop if rejected.' +
           '\nCall team_next now. Treat ending a role turn as reporting this batch via team_next with batch and result or failure. After team_ask report the blocker as a result. Repeat on wait. End the Codex turn on idle or disconnection.',
       })
     })
-    boardTools(mcp, () => ({ run, id: member().role.id }))
+    boardTools(mcp, () => ({ run, id: member().id }))
     mcp.registerTool('team_ask', { inputSchema: ask }, ({ question }) =>
-      output({ questionId: run.ask(member().role.id, question) }),
+      output({ questionId: run.ask(member().id, question) }),
     )
+    mcp.registerTool('team_progress', { inputSchema: progress }, ({ batch }) => {
+      member().progress(batch)
+      return output({ batch })
+    })
     mcp.registerTool('team_next', { inputSchema: next }, async (args, ctx) =>
-      output(await member().receive(run, args, ctx.mcpReq.signal, settled)),
+      output(await member().receive(args, ctx.mcpReq.signal)),
     )
     return mcp
   })
@@ -176,35 +198,40 @@ export async function nativeMembers(
     return basename(dirname(endpoint.path)) + '.' + m.key
   }
   return {
-    dispatch(role: Role, input: string, batchId: string) {
-      const inbox = members.get(role.id)!
-      if (!inbox.lost && (!inbox.thread || inbox.parked)) requestChild()
-      return inbox.dispatch(input, batchId)
+    dispatch(id: string, input: string, batchId: string) {
+      const inbox = inboxFor(id)
+      if (!inbox.thread || inbox.parked) requestChild()
+      return inbox.dispatch(input, batchId).finally(() => {
+        // Wake waiting siblings after TeamRun settles either a report or a failed connection.
+        void setImmediate().then(settled)
+      })
+    },
+    recover(role: string, faultId: string) {
+      const inbox = members.get(role)
+      if (!inbox?.lost) throw new Error('Recovery requires a faulted native member')
+      run.recover(role, faultId)
+      members.delete(role)
     },
     // Codex can address a child by thread ID or the task name supplied at spawn.
     boundRole(target: string) {
       for (const [role, m] of members)
-        if (m.thread && (target === m.thread || target === m.taskName)) return role
+        if (!m.lost && m.thread && (target === m.thread || target === m.taskName)) return role
     },
     bindings() {
       // Subscriptions live on the Board. Only actual work needs a Codex turn.
-      const pending = new Set(
-        run
-          .status()
-          .members.filter((m) => m.running || m.queued)
-          .map((m) => m.id),
-      )
-      return [...members]
-        .filter(([role]) => pending.has(role))
-        .map(([role, m]) => ({
-          role,
-          ...(!m.thread
-            ? { invitation: ticket(m), taskName: m.taskName, model: m.role.config.model }
-            : { thread: m.thread, state: m.lost ? 'disconnected' : m.parked ? 'idle' : 'joined' }),
-        }))
+      const status = run.status()
+      return status.members
+        .filter((m) => !external.has(m.role) && (m.fault || m.running || (status.remaining && m.queued)))
+        .map(({ id: role }) => {
+          const m = inboxFor(role)
+          if (m.lost) return { role, thread: m.thread, taskName: m.taskName, state: 'faulted' }
+          if (!m.thread)
+            return { role, invitation: ticket(m), taskName: m.taskName, model: m.role.config.model }
+          return { role, thread: m.thread, state: m.parked ? 'idle' : 'joined' }
+        })
     },
     async close() {
-      for (const inbox of members.values()) inbox.disconnect()
+      for (const inbox of members.values()) inbox.revoke('disconnected')
       await endpoint.close()
     },
   }
@@ -238,7 +265,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.6.0' })
+      const client = new Client({ name: 'teamwork-child', version: '0.7.0' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)
@@ -260,6 +287,15 @@ export function childTools(
         throw error
       }
     },
+  )
+  server.registerTool(
+    'team_progress',
+    {
+      description:
+        'Signal progress on the current received batch before 30 minutes of silence. Does not report a result.',
+      inputSchema: progress,
+    },
+    (args, ctx) => active(ctx)('team_progress', args),
   )
   server.registerTool(
     'team_next',

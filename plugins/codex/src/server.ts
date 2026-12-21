@@ -18,7 +18,7 @@ import { resolveProfiles, memberSessions, boardTools, diagnostic, output } from 
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.6.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.7.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -52,13 +52,19 @@ class Activation {
   private wake?: () => void
 
   private readonly history: ReturnType<typeof journal>
-  constructor(threadId: string, team: Team, goal: string, cwd: string, commands: Map<string, string[]>) {
+  constructor(
+    threadId: string,
+    team: Team,
+    goal: string,
+    cwd: string,
+    readonly commands: Map<string, string[]>,
+  ) {
     this.history = journal('codex', threadId)
     const run: TeamRun = new TeamRun(team, goal, {
       observe: this.history.record,
-      run: async (role, input, signal, batchId) => {
+      run: async (role, input, signal, batchId, memberId) => {
         const command = commands.get(role.id)
-        if (!command) return this.native!.dispatch(role, input, batchId)
+        if (!command) return this.native!.dispatch(memberId, input, batchId)
         const instructions =
           guidance({ run, id: role.id }, skills(role)) +
           '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Team. Report denied permissions or missing tools.'
@@ -98,7 +104,7 @@ class Activation {
       !(this.childRequested && status.native?.some((m) => 'invitation' in m || m.state === 'idle')) &&
       !status.paused &&
       !Object.keys(status.questions).length &&
-      status.members.some((m) => m.running || m.queued)
+      this.run.busy
     ) {
       const ready = Promise.withResolvers<void>()
       const wake = () => ready.resolve()
@@ -173,7 +179,7 @@ server.registerTool(
         seat.native = await nativeMembers(
           seat.run,
           id,
-          (role) => guidance({ run: seat.run, id: role.id }, skills(role)),
+          (id, role) => guidance({ run: seat.run, id }, skills(role)),
           () => seat.requestChild(),
           commands,
         )
@@ -211,7 +217,7 @@ server.registerTool(
         { run: seat.run, id: 'leader' },
         skills(team.leader),
         (seat.native
-          ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. '
+          ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. For a faulted member stop its old child and check side effects before team_recover. Never replay failed work automatically. '
           : '') +
           'Invoke your declared write tools via team_call({name, input}). Wait for required work with team_wait. Once advisory work is running, report it as pending and continue the conversation. Use team_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
       ),
@@ -222,13 +228,16 @@ server.registerTool(
 server.registerTool(
   'team_delegate',
   {
-    description: 'Queue an assignment for a named member. Subscriptions handle follow-ups.',
-    inputSchema: z.object({ member: str, task: str }),
+    description:
+      'Queue work for a declared role. Optional instance selects a parallel native member, e.g. api for developer@api. Reuse the label for follow-ups. Only default members subscribe.',
+    inputSchema: z.object({ member: str, task: str, instance: z.string().optional() }),
   },
-  ({ member, task }, ctx) => {
+  ({ member, task, instance }, ctx) => {
     const seat = active(ctx)
-    seat.run.delegate(member, task)
-    return output({ queued: member, native: seat.native?.bindings() })
+    if (instance !== undefined && seat.commands.has(member))
+      throw new Error('Named members require native Codex. This role uses ACP.')
+    const queued = seat.run.delegate(member, task, instance)
+    return output({ queued, native: seat.native?.bindings() })
   },
 )
 server.registerTool(
@@ -241,6 +250,25 @@ server.registerTool(
     const seat = active(ctx)
     seat.run.answer(questionId, answer)
     return output({ answered: questionId, native: seat.native?.bindings() })
+  },
+)
+server.registerTool(
+  'team_recover',
+  {
+    description:
+      'Leader only. After stopping the old child and checking side effects, release one faulted native member by full ID (role or role@instance). Only queued work continues. Use the current members[].fault.id from team_status.',
+    inputSchema: z.strictObject({
+      member: str,
+      faultId: str,
+      childStopped: z.literal(true),
+      effectsChecked: z.literal(true),
+    }),
+  },
+  ({ member, faultId }, ctx) => {
+    const seat = active(ctx)
+    if (!seat.native) throw new Error('No native members')
+    seat.native.recover(member, faultId)
+    return output(seat.status())
   },
 )
 server.registerTool(
