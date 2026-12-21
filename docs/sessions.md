@@ -16,9 +16,9 @@ the DSH Leader.
 
 ## Codex conversation and subagents
 
-The [Skill](../packages/codex/plugin/skills/teamwork/SKILL.md) guides the
+The [Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) guides the
 current agent through discovery, activation and [waiting](architecture.md#codex-leader).
-The [MCP server](../packages/codex/src/server.ts) binds each activation to
+The [MCP server](../plugins/codex/src/server.ts) binds each activation to
 Codex's `_meta.threadId`. The project path selects the catalog. The thread
 selects the live Team. Two threads in one checkout can lead the same Team
 independently, even if they use the same plugin process.
@@ -26,7 +26,7 @@ independently, even if they use the same plugin process.
 ### Joining the shared Board
 
 Codex can start a separate stdio plugin process for every child. The
-[native adapter](../packages/codex/src/native.ts) creates a private local
+[native adapter](../plugins/codex/src/native.ts) creates a private local
 socket for each activation so every role reaches the same TeamRun. The
 Leader and members share reads and have separate write tools. A subscription changes
 who receives work, while the child remains under its original Codex parent.
@@ -61,7 +61,7 @@ the Leader performs on exit.
 
 ## The host contract
 
-[TeamRun](../packages/core/src/runtime.ts) sees a logical member and an inbox.
+[TeamRun](../core/src/runtime/index.ts) sees a logical member and an inbox.
 The host maps the pair of activation and role to a session. This binding
 lets a revision request or an answer continue work with private context
 intact. A role name alone would mix unrelated conversations.
@@ -75,12 +75,12 @@ surface to the Leader because replacing the session would lose its context.
 
 ## Native DSH children
 
-The [Cordis plugin](../packages/dsh/src/index.ts) derives the project from
+The [Cordis plugin](../plugins/dsh/src/index.ts) derives the project from
 the root session and installs role-specific guidance and tools. The shared
 host configuration selects external members by Team and role. For every remaining
 member, activation requires a continuable spawn provider.
 
-The [session adapter](../packages/dsh/src/sessions.ts) reserves and binds a
+The [session adapter](../plugins/dsh/src/sessions.ts) reserves and binds a
 child ID before spawning because DSH can assemble the first tool set during
 spawn. It awaits the initial activation result. Follow-ups address the same
 ID and wait for `subagent/end`.
@@ -92,7 +92,7 @@ before steering the Leader. Otherwise the notice can remain parked.
 
 ## Member profiles
 
-Both hosts resolve [profiles](../packages/acp/src/profiles.ts) at activation.
+Both hosts resolve [profiles](../plugins/acp/src/profiles.ts) at activation.
 For example, put this in `members/shipper/config.json` to select a named
 adapter and request a model. The names here are illustrative.
 
@@ -134,15 +134,15 @@ changes take effect on the next activation.
 
 ## External members over ACP
 
-Both hosts use the [ACP session manager](../packages/acp/src/index.ts).
+Both hosts use the [ACP session manager](../plugins/acp/src/index.ts).
 The host chooses the trusted adapter command. The first batch establishes a
 persistent session in the project directory and supplies role instructions.
 Subsequent batches reuse that handle and require the same directory. Under
-DSH, the [external provider](../packages/dsh/src/acp.ts) registers each
+DSH, the [external provider](../plugins/dsh/src/acp.ts) registers each
 turn with DSH so the parent can wait for it. The ACP session belongs to the
 whole Team activation and survives disposal of an individual turn.
 
-ACP carries turns to the external agent. A separate [MCP relay](../packages/acp/src/mcp.ts)
+ACP carries turns to the external agent. A separate [MCP relay](../plugins/acp/src/mcp.ts)
 lets that agent call `team_ask` and its permitted Board tools over a private
 Unix socket. The host binds the connection to one role. DSH and dedicated ACP connections expose named
 writers directly. Native Codex shares one static MCP catalog across threads.
@@ -163,10 +163,10 @@ execution. Use trusted Teams, workspaces and commands.
 
 ## Verification
 
-- [Codex server tests](../packages/codex/test/server.test.mjs) check thread
+- [Codex server tests](../plugins/codex/test/server.test.mjs) check thread
   isolation, invitations, questions, review rounds and disconnects across
   separate instances of the bundled MCP server.
-- [DSH plugin tests](../packages/dsh/test/plugin.test.mjs) exercise native
+- [DSH plugin tests](../plugins/dsh/test/plugin.test.mjs) exercise native
   continuation, answers, external sessions and setup failures with a scripted
   Agent Loop.
 

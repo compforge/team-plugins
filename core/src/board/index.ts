@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { required, type Team } from './loader.js'
+import { required, type Team } from '../loader/index.js'
 
 interface Post {
   id: string

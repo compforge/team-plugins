@@ -5,9 +5,10 @@
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "build": "tsc -b && pnpm --filter @compforge/dsh-teamwork bundle && pnpm --filter @compforge/teamwork-codex bundle",
-    "test": "pnpm build && node --test packages/*/test/*.test.mjs scripts/*.test.mjs",
+    "test": "pnpm build && node --test core/test/*.test.mjs cli/test/*.test.mjs plugins/*/test/*.test.mjs scripts/*.test.mjs",
+    "teamwork": "node cli/dist/index.js",
     "check": "tsc -b",
-    "smoke": "pnpm build && node packages/dsh/test/smoke.mjs",
+    "smoke": "pnpm build && node plugins/dsh/test/smoke.mjs",
     "smoke:git": "pnpm build && node scripts/distribution.mjs"
   },
   "devDependencies": {

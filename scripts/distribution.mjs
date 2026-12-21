@@ -6,8 +6,8 @@ import { pathToFileURL } from 'node:url'
 import { marketInstallTarget, parseMarketIndex } from '@deepseek-ai/dsh-plugin-market-index'
 import semver from 'semver'
 
-const repository = 'https://github.com/compforge/team-plugins'
-const indexUrl = 'https://compforge.github.io/team-plugins/index.json'
+const repository = 'https://github.com/compforge/teamwork'
+const indexUrl = 'https://compforge.github.io/teamwork/index.json'
 const json = (value) => JSON.stringify(value, null, 2) + '\n'
 
 function git(cwd, ...args) {
@@ -71,7 +71,7 @@ export function stage(directory, plugin, source, history, refs = 'refs/heads') {
     dependencies,
     peerDependencies,
     homepage: repository,
-    repository: { type: 'git', url: repository + '.git', directory: 'packages/dsh' },
+    repository: { type: 'git', url: repository + '.git', directory: 'plugins/dsh' },
     gitHead: source,
   }
   const run = (...args) => git(directory, ...args)
@@ -127,7 +127,7 @@ export function stage(directory, plugin, source, history, refs = 'refs/heads') {
         },
         author: 'Compforge',
         homepage: repository,
-        repository: { url: repository, directory: 'packages/dsh' },
+        repository: { url: repository, directory: 'plugins/dsh' },
         metadata: { keywords: ['teams', 'agents', 'board', 'codex'] },
         versions: [entry, ...previous],
       },
@@ -152,7 +152,7 @@ if (import.meta.main) {
     )
     const history = output && refs ? resolve('.') : undefined
     const source = git('.', 'rev-parse', 'HEAD')
-    stage(dir, 'packages/dsh', source, history, 'refs/remotes/origin')
+    stage(dir, 'plugins/dsh', source, history, 'refs/remotes/origin')
     const ref = 'refs/remotes/origin/dist-codex'
     const codexHistory =
       output && git('.', 'for-each-ref', '--format=%(refname)', ref) ? resolve('.') : undefined
@@ -161,7 +161,7 @@ if (import.meta.main) {
     const sha = git(dir, 'rev-parse', 'dist-dsh')
     execFileSync(
       process.execPath,
-      ['packages/dsh/test/smoke.mjs', 'git+' + pathToFileURL(dir).href + '#' + sha],
+      ['plugins/dsh/test/smoke.mjs', 'git+' + pathToFileURL(dir).href + '#' + sha],
       { stdio: 'inherit' },
     )
     if (output) {

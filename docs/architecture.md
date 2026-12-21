@@ -25,18 +25,18 @@ with different roles, topics and completion criteria.
 
 Ordinary requests stay with the current agent. For a goal that needs several
 roles, the agent can match the request against Team descriptions.
-[Discovery](../packages/core/src/loader.ts) looks for
+[Discovery](../core/src/loader/index.ts) looks for
 `.agents/teams/<name>/TEAM.md` under the project and the user's home.
 Listing Teams creates neither a TeamRun nor a Board. Equal names require an
 explicit source. Activation loads the selected Team and all listed members,
-validates their tools and subscriptions and binds a new [TeamRun](../packages/core/src/runtime.ts)
+validates their tools and subscriptions and binds a new [TeamRun](../core/src/runtime/index.ts)
 to the conversation. A definition can serve many conversations. Each activation
 owns its goal, Board, questions, queues and dispatch budget. Two conversations
 using the same Team in the same checkout have independent Boards. A post in
 one conversation cannot wake a subscriber in the other.
 
 The original request stays with the Leader. The Leader chooses a goal safe to
-share. Each member receives [role guidance](../packages/core/src/guidance.ts),
+share. Each member receives [role guidance](../core/src/runtime/guidance.ts),
 the goal and its own incoming work. Its harness resolves referenced skills.
 Teamwork shares published messages and results while each session keeps its own
 history. [Session bindings](sessions.md) determine where each role runs.
@@ -62,7 +62,7 @@ The loader rejects legacy grants, duplicate writers and unknown subscriptions.
 
 1. Activation binds the exact topics in each role's `subscribe` list before
    any child starts. An omitted list means no Board wakeups.
-2. [TeamBoard](../packages/core/src/board.ts) saves each post in the activation's
+2. [TeamBoard](../core/src/board/index.ts) saves each post in the activation's
    in-memory history, then sends its ID, author and topic once to each
    matching subscriber except the author. An unsubscribed role can still
    look up the post later.
@@ -111,7 +111,7 @@ end its turn while waiting. Subscribed members continue running independently.
 
 ### Codex Leader
 
-The [Leader Skill](../packages/codex/plugin/skills/teamwork/SKILL.md) keeps
+The [Leader Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) keeps
 the turn open with `team_wait`. The server buffers notices even if they arrive
 before the call. A wait returns current status and drains notices on a
 notification, open question, pause, idle state or timeout (up to 45 seconds).
@@ -134,6 +134,6 @@ requires exiting first. A fresh activation has a fresh identity. Losing the
 host process also loses the activation, even when the harness retains a
 transcript.
 
-[Core tests](../packages/core/test/teamwork.test.mjs) cover routing, access,
+[Core tests](../core/test/teamwork.test.mjs) cover routing, access,
 batching, questions, budget and cancellation. The [host tests](sessions.md#verification)
 exercise how those decisions reach real plugin interfaces.
