@@ -1,6 +1,6 @@
+import { inspectorAssets } from './assets.js'
 import { boardPosts } from './board.js'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { readEvents, sessions, summarize } from '@compforge/teamwork'
 
@@ -50,12 +50,7 @@ export async function inspect(session?: string) {
   if (session) await readEvents('codex', session)
   const list = catalog()
   const prefix = '/' + randomUUID() + '/'
-  const assets = new Map<string, string>()
-  for (const name of ['index.html', 'app.js', 'views.js', 'feed.js', 'ui.js', 'style.css']) {
-    assets.set(name, await readFile(new URL('../web/' + name, import.meta.url), 'utf8'))
-  }
-  assets.set('board.js', await readFile(new URL('./board.js', import.meta.url), 'utf8'))
-  assets.set('marked.js', await readFile(new URL(import.meta.resolve('marked')), 'utf8'))
+  const assets = await inspectorAssets()
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')

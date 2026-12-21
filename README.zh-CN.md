@@ -47,12 +47,26 @@ Leader 可以让可选任务在后台继续。当前轮结束后，需要新输�
 本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
 再将上面的第一条命令换成 `codex plugin marketplace add "$PWD/dist/codex"`。
 
+## 安装 CLI
+
+准备好 Node.js 24 和 pnpm 10，在仓库根目录执行 `make install`。
+CLI 和 Inspector 会打包成单个可执行文件，默认安装到 `~/.local/bin/teamwork`。
+确保 `~/.local/bin` 在 PATH 中，也可用 `make install PREFIX=/your/prefix`
+指定安装前缀。更新时重新执行安装命令即可。日常使用只需 Node.js。
+
+```sh
+teamwork --help
+teamwork list
+teamwork sessions
+teamwork inspect
+```
+
 ## 观察 Codex 中的团队协作
 
-用新版插件激活 Team 后，在仓库根目录[构建 CLI](#从源码构建)，执行
-`pnpm teamwork inspect` 并打开终端给出的本地网址。按 Team、会话、状态或
+用 Codex 插件激活 Team 后，在任意目录执行 `teamwork inspect`
+并打开终端给出的本地网址。按 Team、会话、状态或
 最近活动时间筛选激活记录。打开 Board 可跨实例阅读帖子全文，选择单次激活
-可查看协作关系、订阅和时间线。用 `pnpm --silent teamwork board <thread-id>`
+可查看协作关系、订阅和时间线。用 `teamwork board <thread-id>`
 可将该会话的 Board 导出为 Markdown。
 
 要查看 Leader 通过 Codex 原生工具进行的协调，可在 `/hooks` 中审阅并信任
