@@ -1,31 +1,18 @@
 import { build } from 'esbuild'
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const root = '../../dist/codex'
-const plugin = join(root, 'plugins/teamwork')
-const catalog = join(root, '.agents/plugins')
-await mkdir(catalog, { recursive: true })
+const catalogPath = '.agents/plugins/marketplace.json'
+const marketplace = JSON.parse(await readFile(join('../..', catalogPath), 'utf8'))
+const entry = marketplace.plugins.find((plugin) => plugin.name === 'teamwork')
+const plugin = join(root, entry.source.path)
 await cp('plugin', plugin, { recursive: true })
-await writeFile(
-  join(catalog, 'marketplace.json'),
-  JSON.stringify(
-    {
-      name: 'compforge-teamwork',
-      interface: { displayName: 'Compforge Teamwork' },
-      plugins: [
-        {
-          name: 'teamwork',
-          source: { source: 'local', path: './plugins/teamwork' },
-          policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' },
-          category: 'Productivity',
-        },
-      ],
-    },
-    null,
-    2,
-  ) + '\n',
-)
+
+// Local installs must exercise this build, even when the remote release is older.
+marketplace.plugins = [{ ...entry, source: { source: 'local', path: './' + entry.source.path } }]
+await mkdir(join(root, dirname(catalogPath)), { recursive: true })
+await writeFile(join(root, catalogPath), JSON.stringify(marketplace, null, 2) + '\n')
 const { metafile } = await build({
   metafile: true,
   entryPoints: ['src/server.ts'],

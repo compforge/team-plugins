@@ -23,7 +23,7 @@ Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/tea
 找到 Node.js 24。运行以下命令安装已发布的插件。
 
 ```sh
-codex plugin marketplace add compforge/teamwork --ref dist-codex
+codex plugin marketplace add compforge/team-plugins
 codex plugin add teamwork@compforge-teamwork
 ```
 
@@ -64,7 +64,9 @@ pnpm smoke:git
 要发布 DSH 新版，递增 `packages/dsh/package.json` 的 `version`。
 合入 `main` 后，工作流会同时更新 `dist-dsh` 上的插件和 `gh-pages` 上的索引，
 再通过 GitHub Pages（来源选择 GitHub Actions）部署索引。
-Codex 插件通过递增 `packages/codex/plugin/.codex-plugin/plugin.json` 的版本更新 `dist-codex`。各插件同一版本重跑时均保留原提交。
+`main` 中的 [Codex 市场清单](.agents/plugins/marketplace.json) 指向 `dist-codex` 上的预构建插件。
+递增 `packages/codex/plugin/.codex-plugin/plugin.json` 的 `version` 即可发布新版。
+各插件同一版本重跑时均保留原提交。
 
 首次使用请选择一个**新 profile 名称**。第一条命令会重置同名已有 profile。
 如果要装到已有 profile，跳过第一条命令，后面换成已有名称。

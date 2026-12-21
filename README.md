@@ -27,7 +27,7 @@ Use Codex CLI with plugins and native subagents (tested with 0.179.0).
 Put Node.js 24 on the plugin's PATH and install the published plugin.
 
 ```sh
-codex plugin marketplace add compforge/teamwork --ref dist-codex
+codex plugin marketplace add compforge/team-plugins
 codex plugin add teamwork@compforge-teamwork
 ```
 
@@ -73,8 +73,10 @@ The [distribution workflow](.github/workflows/dsh.yml) runs this check on pull
 requests. For DSH releases, increase `version` in `packages/dsh/package.json`.
 On `main`, the workflow publishes the bundle to `dist-dsh` and its index to
 `gh-pages` together, then deploys the index via GitHub Pages (Actions source).
-For Codex, bump `packages/codex/plugin/.codex-plugin/plugin.json` to update
-`dist-codex`. Each plugin keeps its published commit until its version increases.
+The [Codex marketplace](.agents/plugins/marketplace.json) on `main` points to
+the prebuilt plugin on `dist-codex`. Bump `version` in
+`packages/codex/plugin/.codex-plugin/plugin.json` to publish a new build.
+Each plugin keeps its published commit until its version increases.
 
 For interactive use, pick a **new** profile name. The template command resets
 an existing profile with that name. To add Teamwork to a profile you already
