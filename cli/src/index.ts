@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFile } from 'node:child_process'
 import { basename, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
@@ -15,7 +16,21 @@ const usage = `Usage: teamwork <command>
                         Export Board posts with their origins (default markdown)
   stats <session>       Print per-activation statistics as JSON
   tail <session>        Follow recorded events as JSON lines
-  inspect [session]     Serve the local, read-only web inspector`
+  view [session]        Open the local, read-only Inspector in your browser
+  inspect [session]     Serve the same Inspector without opening a browser`
+
+/**
+ * @spec Browser launch is optional. Keep the live Inspector available at the printed URL on failure.
+ * @link docs/observation.md
+ */
+function openBrowser(url: string) {
+  const command =
+    process.platform === 'win32' ? 'rundll32.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+  const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url]
+  execFile(command, args, (error) => {
+    if (error) console.error(`Could not open the browser with ${command}. Open the URL above manually.`)
+  })
+}
 
 async function main(args: string[]) {
   const [command, path] = args
@@ -26,8 +41,11 @@ async function main(args: string[]) {
     for (const entry of entries) console.log(`${entry.source}\t${entry.name}\t${entry.directory}`)
     for (const error of errors) console.error(error)
     if (errors.length) process.exitCode = 1
-  } else if (command === 'inspect' && args.length <= 2) {
-    await inspect(path)
+  } else if ((command === 'view' || command === 'inspect') && args.length <= 2) {
+    if (path === '--help' || path === '-h') return console.log(usage)
+    const url = await inspect(path)
+    console.log(`Teamwork Inspector  ${url}\nPress Ctrl+C to stop.`)
+    if (command === 'view') openBrowser(url)
   } else if (command === 'sessions' && args.length === 1) {
     for (const row of await sessions('codex')) console.log(row.updated + '\t' + row.session)
   } else if (command === 'board' && path) {

@@ -1,7 +1,10 @@
 # Inspecting a Team
 
-[Install the CLI](../README.md#install-the-cli) and run `teamwork inspect`. Open the
-printed URL on the same machine. The server binds to IPv4 loopback on a random
+[Install the CLI](../README.md#install-the-cli) and run `teamwork view` to open
+the Inspector in your default browser. If the browser fails to launch, open
+the printed URL on the same machine. Use `teamwork inspect` to skip browser launch.
+
+The server binds to IPv4 loopback on a random
 port, checks the Host and requires a random path. Treat the URL as private.
 Stop it with Ctrl+C. The page polls the session catalog every two seconds
 while visible and reloads changed recordings. Use Auto-refresh to pause.
@@ -13,7 +16,7 @@ recorded status and time of the last event. The counters use this selection.
 Each row is a distinct activation. The member count compares members bound
 or dispatched with those declared, excluding the Leader. Select a row to
 open its details, or the post count to go straight to its Board. Use
-**Activations** to return to the list. Starting with `inspect <thread-id>`
+**Activations** to return to the list. Starting with `view <thread-id>`
 opens the most recently updated activation of that session.
 
 **Board** is also available across the selection. Feed shows full posts in
@@ -113,7 +116,7 @@ teamwork stats <thread-id>
 teamwork board <thread-id> > board.md
 teamwork board <thread-id> --activation <activation-id> --format json
 teamwork tail <thread-id>
-teamwork inspect <thread-id>
+teamwork view <thread-id>
 ```
 
 `board` uses Markdown by default. Without `--activation`, it exports every

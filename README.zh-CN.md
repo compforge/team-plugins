@@ -58,13 +58,15 @@ CLI 和 Inspector 会打包成单个可执行文件，默认安装到 `~/.local/
 teamwork --help
 teamwork list
 teamwork sessions
-teamwork inspect
+teamwork view
 ```
 
 ## 观察 Codex 中的团队协作
 
-用 Codex 插件激活 Team 后，在任意目录执行 `teamwork inspect`
-并打开终端给出的本地网址。按 Team、会话、状态或
+用 Codex 插件激活 Team 后，在任意目录执行 `teamwork view`，默认浏览器会自动打开
+Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可用 `teamwork inspect`。
+
+按 Team、会话、状态或
 最近活动时间筛选激活记录。打开 Board 可跨实例阅读帖子全文，选择单次激活
 可查看协作关系、订阅和时间线。用 `teamwork board <thread-id>`
 可将该会话的 Board 导出为 Markdown。

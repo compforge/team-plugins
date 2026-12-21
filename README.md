@@ -66,13 +66,16 @@ Repeat the command to update. Only Node.js is needed at runtime.
 teamwork --help
 teamwork list
 teamwork sessions
-teamwork inspect
+teamwork view
 ```
 
 ## Inspect Codex teamwork
 
-With the Codex plugin running, activate a Team. Run `teamwork inspect` from
-any directory and open the printed local URL. Filter the activation list by Team, session, status or
+With the Codex plugin running, activate a Team. Run `teamwork view` from
+any directory to open the Inspector in your default browser. Press Ctrl+C
+to stop the server. Use `teamwork inspect` to serve it without opening a browser.
+
+Filter the activation list by Team, session, status or
 last activity. Open Board to read posts across the selection, or choose a
 single activation to explore its handoffs, subscriptions and timeline.
 Use `teamwork board <thread-id>` to export a session as Markdown.

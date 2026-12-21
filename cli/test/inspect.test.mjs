@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -58,6 +58,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   await log.flush()
   assert.equal((await current()).runs[0].posts, 1)
   const catalog = async () => (await (await get('sessions')).json()).sessions
+  assert.equal((await (await get('sessions')).json()).selected, 'thread')
   const before = await catalog()
   assert.equal(before[0].runs[0].posts, 1)
   assert.ok(!JSON.stringify(before).includes('abc'))
@@ -147,3 +148,29 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.match(md, /"id": 1/)
   assert.match(md, /Session reading · Activation second · Post p/)
 })
+
+test(
+  'view opens the printed URL and keeps serving if the browser fails',
+  {
+    timeout: 10000,
+    skip: process.platform === 'win32',
+  },
+  async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'teamwork-view-'))
+    t.after(() => rm(cwd, { recursive: true, force: true }))
+    const opener = process.platform === 'darwin' ? 'open' : 'xdg-open'
+    await writeFile(join(cwd, opener), '#!/bin/sh\necho "$@" > opened\nexit 1\n', { mode: 0o755 })
+    const cli = fileURLToPath(new URL('../dist/teamwork', import.meta.url))
+    const child = spawn(cli, ['view'], {
+      cwd,
+      env: { ...process.env, HOME: cwd, PATH: cwd + ':' + process.env.PATH },
+    })
+    t.after(() => child.kill())
+    const [[out], [err]] = await Promise.all([once(child.stdout, 'data'), once(child.stderr, 'data')])
+    const url = (await readFile(join(cwd, 'opened'), 'utf8')).trim()
+    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/[^/]+\/$/)
+    assert.ok(String(out).includes(url))
+    assert.match(String(err), /Open the URL above manually/)
+    assert.match(await (await fetch(url)).text(), /Teamwork Inspector/)
+  },
+)
