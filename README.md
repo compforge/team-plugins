@@ -33,11 +33,11 @@ codex plugin add teamwork@team-plugins
 
 Keep using Codex normally. Try “List my Teams”, then “Use shipyard to fix
 the CSV filter and verify it.” The current conversation becomes the Leader.
-It starts native Codex subagents and shares a Board with them. A second
+It starts native Codex subagents on demand and shares a Board with them. A second
 conversation in the same project gets its own Board. Use trusted Teams.
 
-The Leader waits for updates during an active turn. After a finished turn,
-new input is needed to run the Leader again. See [how waiting works](docs/architecture.md#codex-leader).
+The Leader can leave optional work running. After a finished turn, new input
+is needed to run the Leader and collect buffered notices with `team_wait` (zero seconds). See [how waiting works](docs/architecture.md#codex-leader).
 For external members, set `TEAMWORK_CODEX_ACP` in the MCP server environment
 to a trusted, authenticated `codex-acp` executable. This selects ACP for
 all members of that server.

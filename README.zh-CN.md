@@ -28,10 +28,11 @@ codex plugin add teamwork@team-plugins
 ```
 
 普通任务照常交给 Codex。试试「列出可用团队」，再说「用 shipyard 修复 CSV 过滤并验证」。
-激活 Team 后，当前 Agent 担任 Leader，启动原生子 Agent，与成员共享这次对话的 Board。
+激活 Team 后，当前 Agent 担任 Leader，按需启动原生子 Agent，与成员共享这次对话的 Board。
 同一项目中的另一段对话有自己独立的 Board。请只使用可信团队。
 
-Leader 在当前轮通过 `team_wait` 接收通知。轮次结束后需要新输入才能继续，详见[等待机制](docs/architecture.md#codex-leader)。
+Leader 可以让可选任务在后台继续。当前轮结束后，需要新输入才能再次运行 Leader，
+通过 `team_wait`（等待 0 秒）读取积压通知。详见[等待机制](docs/architecture.md#codex-leader)。
 如果需要外部成员，在 MCP 服务的环境中将 `TEAMWORK_CODEX_ACP` 设为已配置登录的可信
 `codex-acp` 可执行文件路径。该服务下的所有成员都会改用 ACP。
 
