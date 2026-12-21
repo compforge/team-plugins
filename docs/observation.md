@@ -32,6 +32,28 @@ does not enable the recorder in this release.
   A list or search that returned a post counts as access. Resolving feedback
   or getting human approval requires separate evidence.
 
+## Leader coordination
+
+To enable the optional Codex hooks, review the two Teamwork commands in
+`/hooks` and trust them if appropriate. The Team can run without them.
+Overview and `stats` show coordination counts when at least one signal was
+recorded. Timeline shows the individual events.
+
+- `leader.action` counts native message, follow-up and interrupt calls to a
+  joined member. The Leader must use the child thread ID or the invitation's
+  suggested task name. The event identifies the target role and its current
+  batch, if any. It does not establish delivery or completion.
+- `user.input` marks a prompt submission in the Leader thread while a batch
+  is running, work is queued or a question is open. A prompt can be unrelated.
+  These counts cannot establish human approval or the cause of an intervention.
+
+Codex supplies hook input on stdin. The command sends only an action and
+temporary target or an input marker over a local Unix socket. Only the live
+Leader writes events to its existing journal. Hook events omit prompt text,
+messages, raw targets, tool arguments, results and paths. The plugin never
+reads the Codex transcript. Missing trust, unsupported tool names, unknown
+targets or unavailable sockets can leave gaps. There is no backfill.
+
 ## Local data
 
 The default recording includes shared Board payloads, member results, failures

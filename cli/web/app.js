@@ -80,6 +80,16 @@ function overview() {
       [['assignment', 'subscription', 'answer', 'mixed', 'unknown'].map((k) => run.bySource[k] ?? 0)],
     ),
   )
+  if (run.coordination) {
+    const { inputs, messages, followups, interrupts } = run.coordination
+    panel(
+      'Leader coordination',
+      table(
+        ['Inputs during work', 'Messages', 'Follow-ups', 'Interrupts'],
+        [[inputs, messages, followups, interrupts]],
+      ),
+    )
+  }
   const jobs = run.batches
     .slice()
     .reverse()
@@ -239,11 +249,17 @@ function timeline() {
   )
   if (!selected.length) box.append(small('No matching events.'))
   for (const e of selected) {
-    const label = e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? short(e.batchId) ?? e.reason ?? ''
+    const label =
+      e.action ?? e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? short(e.batchId) ?? e.reason ?? ''
     box.append(
       detail(
         e.id,
-        [el('time', '', clock(e.time)), role(e.role ?? 'team'), e.type, small(label)],
+        [
+          el('time', '', clock(e.time)),
+          role(e.type === 'user.input' ? 'user' : (e.role ?? 'team')),
+          e.type,
+          small(label),
+        ],
         json(e),
       ),
     )

@@ -13,6 +13,14 @@ await cp('plugin', plugin, { recursive: true })
 marketplace.plugins = [{ ...entry, source: { source: 'local', path: './' + entry.source.path } }]
 await mkdir(join(root, dirname(catalogPath)), { recursive: true })
 await writeFile(join(root, catalogPath), JSON.stringify(marketplace, null, 2) + '\n')
+await build({
+  entryPoints: ['src/hook.ts'],
+  outfile: join(plugin, 'hooks/observe.mjs'),
+  platform: 'node',
+  target: 'node24',
+  format: 'esm',
+  bundle: true,
+})
 const { metafile } = await build({
   metafile: true,
   entryPoints: ['src/server.ts'],
