@@ -1,46 +1,47 @@
-# From a goal to a reviewed change
+# How a Team pursues a goal
 
-In [patch-review](../examples/patch-review/TEAM.md), the Leader assigns one
-developer. The developer posts a revision. A reviewer wakes, asks for a change,
-and checks the next revision. Neither agent needs the other's private history.
-The Leader receives an idle notification and checks the actual evidence.
+In [patch-review](../examples/patch-review/TEAM.md), a user asks for a fix
+and evidence that the fix works. The Leader gives the developer one assignment.
+The Team defines the review criteria and each role's subscriptions.
+Teamwork delivers each revision to the
+reviewer and routes requests for changes back to the same developer.
 
 ```text
-User  <-->  DSH root session (Leader)
-                   |
-              Team activation
-              /             \
-        Developer         Reviewer
-            |                 ^
-            +-- changes.ready-+
-            ^                 |
-            +-- reviews.changes_requested
+User       -> Leader       Request a fix and verification
+Leader     -> Developer    Assign the fix
+Developer  -> Board        changes.ready (revision A) wakes Reviewer
+Reviewer   -> Board        reviews.changes_requested (A) wakes Developer
+Developer  -> Board        changes.ready (revision B) wakes Reviewer
+Reviewer   -> Board        reviews.approved (B)
+Leader     -> User         Report the result after checking B and its tests
 ```
 
-## Discovery and role selection
+The reviewer can start before the developer finishes its turn. Both work
+from the revision named in the post. The Leader checks that the approval
+and tests refer to the latest revision. Another Team can use the same runtime
+with different roles, topics and completion criteria.
 
-[The loader](../packages/core/src/loader.ts) discovers project
-`.agents/teams/<name>/TEAM.md` and user `~/.agents/teams/<name>/TEAM.md`.
-The prompt receives only the source, name and description. The model can
-refresh the catalog with `team_list`. A name collision requires an explicit
-source. `team_activate` validates the selected definition, including every
-listed member, before changing the root's tools or instructions. Local
-members require a continuable DSH spawn provider. An unavailable provider
-blocks activation and identifies the affected member.
+## From a definition to a live Team
 
-The current root becomes the Leader. Its original request stays in the
-conversation. The shared goal is the Leader's description for members.
-A member receives its own instructions, the goal and an assignment or event
-reference. Each local role gets its own skill lookup. The external role asks
-its own harness to check skill references. A missing skill installs nothing.
+[Discovery](../packages/core/src/loader.ts) looks for
+`.agents/teams/<name>/TEAM.md` under the project and the user's home.
+Listing Teams leaves the conversation unchanged. Equal names require an
+explicit source. Activation loads the selected Team and all listed members,
+validates their grants and binds a new [TeamRun](../packages/core/src/runtime.ts)
+to the conversation. A definition can serve many conversations. Each activation
+owns its goal, Board, questions, queues and dispatch budget.
+
+The original request stays with the Leader. The Leader chooses a goal safe to
+share. Each member receives [role guidance](../packages/core/src/guidance.ts),
+the goal and its own incoming work. Its harness resolves referenced skills.
+Teamwork shares published messages and results while each session keeps its own
+history. [Session bindings](sessions.md) determine where each role runs.
 
 ## Board contract
 
-The [Team Spec](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board)
-defines `board` for both the Leader and members. The loader validates each
-role before activation. Teamwork supplies the Board and routes subscriptions
-for both native and external members. A Team without Board declarations can
-work through explicit assignments, questions and results.
+A role declares what it can see, what it can publish and what should wake it.
+The [reviewer](../examples/patch-review/members/reviewer.md) can inspect both
+channels and publish only to `reviews`.
 
 ```yaml
 board:
@@ -49,111 +50,87 @@ board:
   subscribe: [changes.ready]
 ```
 
-When present, both read and write lists are required. An empty list grants no
-channels in that direction. A role that omits the mapping gets no Board
-tools. A subscription requires read access. Native DSH and MCP expose
-`board_list`, `board_read` and subscription tools to readers, and
-`board_post` to writers. Teamwork checks channel permissions on every
-operation using the role bound to the session or MCP connection. These controls do not isolate
-files, shell tools or other capabilities the host grants to a role.
+The [Team Spec](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board)
+applies to the Leader and each member independently. Omitting `board` grants
+no access. A declaration requires both lists, either of which may be empty.
+Assignments, questions and results also work without a Board declaration.
 
-[TeamBoard](../packages/core/src/board.ts) uses a separate in-memory
-`@vercel/board` local backend per activation. A topic is exactly
-`channel.event`. Each component starts with a lowercase ASCII letter and
-can contain lowercase letters, digits, hyphens and underscores. The event is
-stored as a label. Use `board_post` with optional `replyTo` for a reply in
-the same channel. Publish stable commit IDs or patch references alongside
-conclusions. `board_list` shows all declared readable channels, including empty
-ones, and current topic subscriptions.
-`board_read` returns up to 30 messages with a cursor. Use `after` for
-subsequent updates.
+[TeamBoard](../packages/core/src/board.ts) checks each operation against the
+acting role. A reader can list readable channels, read a channel or thread
+and change subscriptions. A writer can post to a channel. A reply requires
+both grants and stays in the original channel. The reviewer therefore opens
+a new post in `reviews` and includes the revision it inspected.
 
-A post wakes matching topic subscribers and previous authors of its thread
-who can read the channel. A recipient matching both gets one notification.
-The author never wakes itself. `board_subscribe` and `board_unsubscribe`
-change future topic matching, independent of thread participation.
-Teamwork routes its own committed writes directly. It does not watch external
-boards or broadcast each agent's private session log.
+### Who wakes on a post
 
-## Execution and delivery
+1. Activation registers initial subscriptions before any member runs. A
+   subscription matches an exact `channel.event` and requires channel read
+   access. The first `changes.ready` can start a reviewer with no session yet.
+2. After storing a post, TeamBoard combines topic subscribers with prior
+   authors in that thread who have read access. It removes the sender and
+   sends one hint per recipient. Identical text in two posts creates two
+   events. Unsubscribing changes future topic matches and preserves thread
+   participation.
+3. A member's hint goes to its inbox. A Leader's hint becomes a host notice.
+   The hint identifies the thread so the recipient can fetch the relevant
+   content with `board_read` and page forward with `after`. Reading alone
+   does not subscribe the reader.
 
-[TeamRun](../packages/core/src/runtime.ts) holds a queue per member. Idle
-members start on demand. A busy member processes pending messages together
-after the current assignment settles. Different roles can run concurrently
-within DSH's capacity. The first version admits 32 member dispatches per
-activation. Exhaustion pauses further dispatch and notifies the Leader.
-Failed dispatches are reported through `team_status` and a Leader notification.
-Retry explicitly after inspecting side effects. Two separate posts with
-identical text are two events.
+Routing follows writes through this activation's in-memory Board. A change
+on disk, a private model response or a post to another Board causes no wake.
 
-`team_ask` creates a question with a unique ID. The Leader can resolve it
-from evidence or ask the user. `team_answer` queues the answer for the
-original role once. The Leader decides when and how to relay a user decision.
-An outstanding question suppresses generic idle reminders. Idle means the
-Leader should reassess progress. The runtime has no built-in review gate.
+## From an inbox to a turn
 
-[The DSH adapter](../packages/dsh/src/sessions.ts) reserves the child session
-ID before spawn so even the first model call gets the correct tools. It uses
-caller delivery for the initial activation. DSH 0.3.0-rc.4 restores a cold
-child with parent delivery. The plugin filters those duplicate settlement
-messages only for its own children and waits for the empty turn boundary
-before waking the Leader. A failed resume is reported, never silently
-replaced with a new session.
+Assignments, hints and answers all enter the same per-member queue.
+`team_delegate` acknowledges queueing. An idle member takes the pending batch.
+Work that arrives during that turn waits for the next batch. Different roles
+can run concurrently within host capacity. This lets a fast reviewer request
+changes while the developer is still finishing, without starting a competing
+developer turn.
 
-[The optional Codex provider](../packages/dsh/src/codex.ts) registers each
-turn as a DSH external activation so the host can wait for it. An acpx
-persistent session is shared across that role's turns. Its process receives
-a [stdio MCP relay](../packages/acp/src/mcp.ts) for one role, connected to a
-private Unix socket in a temporary directory. The external adapter runs on
-the local machine with the privileges of the invoking OS account. Use trusted
-Team definitions and commands. DSH shell sandbox settings do not carry over.
-The adapter gets 60 seconds for setup and a 30-minute turn timeout.
-MCP initialization can happen during the first ACP turn. If the adapter
-completes that turn without initializing Teamwork tools, the Leader receives
-a failure. Inspect any side effects before retrying. No interactive ACP
-permission bridge is implemented.
+A member blocked on a decision calls `team_ask` and can yield. The Leader
+uses project evidence or asks the user in the original conversation.
+`team_answer` consumes the question ID once and queues the reply for the
+asking role. Other roles can keep working. An open question suppresses the
+generic idle reminder.
 
-`team_exit` aborts pending work, interrupts owned sessions and closes the
-Board. A new activation gets a new identity. Runtime state does not survive
-host disposal, although DSH and Codex can retain their normal session logs.
+Each dispatch spends one unit from a finite budget so a cycle of subscriptions
+cannot run indefinitely. If another batch needs a unit and none remain,
+TeamRun pauses dispatch, reports the blocker and lets running turns settle.
+A failed turn records a failure and alerts the Leader. Inspect `team_status`
+and any side effects before retrying. The failed batch is never replayed
+automatically.
 
-## Codex Leader
+## When the Leader acts
 
-The [Codex plugin](../packages/codex/plugin) starts a local stdio MCP server.
-Its Skill tells the current thread to discover and activate a Team. The MCP
-server starts in the installed plugin directory, so discovery and activation
-take the absolute project directory. Teamwork binds each activation to the
-Codex-supplied `_meta.threadId` and rejects missing identity on stateful calls.
-A thread cannot select another thread's activation through tool arguments.
+Once all queues drain and turns settle, the Leader can inspect member results,
+questions and Board evidence. Idle describes the scheduler. Only the Leader
+can judge the goal and decide to delegate more work, request input, report a
+blocker or deliver. The host determines how that decision gets a model turn.
 
-The [Leader server](../packages/codex/src/server.ts) shares TeamRun and the
-[ACP session manager](../packages/acp/src/index.ts) with DSH. Each member gets
-a separate role-bound MCP connection. The Leader endpoint advertises a fixed
-Board tool catalog and checks grants on every operation. Member commands come
-from the host (`codex-acp` on PATH or the `TEAMWORK_CODEX_ACP` executable in the
-server environment). Team files supply instructions only. Additional ACP
-permission requests are denied. Board grants cover Teamwork tools only.
+### DSH Leader
 
-### Waiting for members
+The DSH plugin steers the root agent when a notice arrives. The Leader can
+end its turn while waiting. Subscribed members continue running independently.
 
-`team_delegate` returns after enqueueing. Members publish to the Board and
-resume one another even while the Leader waits. `team_wait` returns on a
-question, notification, failure, idle state or timeout (up to 45 seconds).
-It drains queued notices and includes current status. If still busy the
-Leader waits again. After a cancelled wait, use `team_status` to inspect work
-and answer outstanding questions by ID. A wait occupies a tool call in the
-current turn. Once that turn ends, Codex needs new input to run the Leader
-again. There is no background daemon. Exiting the Team or losing the server
-ends the activation. Reopening a conversation cannot recover in-memory state
-from a previous process.
+### Codex Leader
 
-## Tests
+The [Leader Skill](../packages/codex/plugin/skills/teamwork/SKILL.md) keeps
+the turn open with `team_wait`. The server buffers notices even if they arrive
+before the call. A wait returns current status and drains notices on a
+notification, open question, pause, idle state or timeout (up to 45 seconds).
+Wait again if work continues. After an interrupted wait, inspect `team_status`.
+A finished Codex turn requires new input to run the Leader again. Member routing can continue
+while the server and activation remain live.
 
-`pnpm test` covers loader failures, role permissions, subscription delivery,
-batching, cancellation, the dispatch limit and question routing. The DSH
-integration mounts the production Agent Loop with JSONL persistence and
-scripted responses. The external-member test launches a deterministic ACP
-peer with a real MCP client and checks that a developer cannot publish a
-review. `pnpm smoke` installs the bundle in a temporary headless profile
-and runs the example against a scripted model. Neither exercises a live
-account or evaluates the quality of a model's code.
+### Ending an activation
+
+Delivering a result leaves the Team available for follow-ups. `team_exit`
+cancels work, releases member sessions and closes the Board. Switching Teams
+requires exiting first. A fresh activation has a fresh identity. Losing the
+host process also loses the activation, even when the harness retains a
+transcript.
+
+[Core tests](../packages/core/test/teamwork.test.mjs) cover routing, access,
+batching, questions, budget and cancellation. The [host tests](sessions.md#verification)
+exercise how those decisions reach real plugin interfaces.
