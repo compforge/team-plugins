@@ -51,4 +51,93 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   })
   await log.flush()
   assert.equal((await current()).runs[0].posts, 1)
+  const catalog = async () => (await (await get('sessions')).json()).sessions
+  const before = await catalog()
+  assert.equal(before[0].runs[0].posts, 1)
+  assert.ok(!JSON.stringify(before).includes('abc'))
+  assert.equal((await get('posts/..%2Fthread')).status, 404)
+  for (const file of ['board.js', 'feed.js', 'views.js', 'ui.js', 'marked.js']) {
+    assert.match((await get(file)).headers.get('content-type'), /javascript/)
+  }
+  const reading = journal('codex', 'reading', 'full')
+  const metadata = journal('codex', 'thread', 'metadata')
+  const second = { ...base, activationId: 'second' }
+  const launch = {
+    ...second,
+    id: 'launch',
+    type: 'team.activated',
+    team: 'gallery',
+    roles: [],
+    budget: 5,
+  }
+  const post = {
+    ...second,
+    id: 'posted',
+    type: 'board.published',
+    topic: 'exhibit.ready',
+    role: 'curator',
+    postId: 'p',
+    subscribers: ['editor'],
+    input: {
+      headline: 'Summer **exhibit**',
+      notes: 'first\n~~~\nsecond',
+      items: [{ id: 1 }],
+      details: { stage: 'draft' },
+    },
+  }
+  for (const writer of [reading, metadata]) {
+    writer.record(launch)
+    writer.record(post)
+    writer.record({
+      ...second,
+      id: 'seen',
+      type: 'board.read',
+      via: 'list',
+      role: 'editor',
+      postIds: ['p'],
+    })
+    writer.record({
+      ...second,
+      id: 'queued',
+      type: 'member.queued',
+      role: 'editor',
+      queueId: 'q',
+      trigger: { kind: 'subscription', postId: 'p', topic: post.topic, by: 'curator' },
+    })
+    writer.record({
+      ...second,
+      id: 'sent',
+      type: 'member.dispatched',
+      role: 'editor',
+      batchId: 'b',
+      queueIds: ['q'],
+      remaining: 4,
+    })
+    await writer.flush()
+  }
+  const summaries = (await catalog()).flatMap((s) => s.runs)
+  assert.deepEqual(summaries.map((r) => r.team).sort(), ['example', 'gallery', 'gallery'])
+  const posts = await (await get('posts/thread')).json()
+  assert.deepEqual(
+    posts.map((p) => p.readers),
+    [[], ['editor']],
+  )
+  assert.deepEqual(
+    posts.map((p) => p.batches),
+    [[], [{ role: 'editor', batchId: 'b' }]],
+  )
+  assert.equal(posts[1].input, undefined)
+  assert.equal(posts[1].session, 'thread')
+  assert.equal(posts[1].team, 'gallery')
+  assert.deepEqual(JSON.parse(run('board', 'thread', '--format', 'json').stdout), posts)
+  assert.match(run('board', 'thread', '--activation', 'second').stdout, /Content omitted/)
+  assert.doesNotMatch(run('board', 'thread', '--activation', 'second').stdout, /abc|exhibit\*\*/)
+  assert.equal(run('board', 'thread', '--activation', 'unknown').status, 1)
+  assert.equal(run('board', 'thread', '--format', 'bad').status, 1)
+  const md = run('board', 'reading').stdout
+  assert.match(md, /Summer \*\*exhibit\*\*/)
+  assert.match(md, /~~~~text\nfirst\n~~~\nsecond\n~~~~/)
+  assert.match(md, /"stage": "draft"/)
+  assert.match(md, /"id": 1/)
+  assert.match(md, /Session reading · Activation second · Post p/)
 })

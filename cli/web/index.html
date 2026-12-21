@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Teamwork Inspector</title>
+    <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="app.js"></script>
   </head>
@@ -20,30 +21,44 @@
           />
         </svg>
         <strong>Teamwork</strong><span>Inspector</span>
-        <button id="live" aria-pressed="true" title="Toggle automatic refresh">Auto-refresh</button>
+        <button id="live" aria-pressed="true">Auto-refresh</button>
       </div>
     </header>
     <main class="wrap">
       <div class="pick">
+        <label>Team<select id="team"></select></label>
         <label>Codex session<select id="session"></select></label>
-        <label>Activation<select id="run"></select></label>
+        <label
+          >Status<select id="status">
+            <option value="">Any status</option>
+            <option>No close recorded</option>
+            <option>Paused</option>
+            <option>Closed</option>
+          </select></label
+        >
+        <label
+          >Last event<select id="range">
+            <option value="0">All time</option>
+            <option value="1">Past 24 hours</option>
+            <option value="7">Past 7 days</option>
+            <option value="30">Past 30 days</option>
+          </select></label
+        >
       </div>
       <div id="notice" role="status"></div>
-      <section id="view" hidden>
-        <div id="title"></div>
-        <div id="metrics"></div>
-        <nav aria-label="Views">
-          <button>Overview</button><button>Graph</button><button>Timeline</button><button>Board</button>
-        </nav>
-        <div id="tools">
-          <input
-            type="search"
-            placeholder="Filter by role, topic, task or ID…"
-            aria-label="Filter records"
-          />
-        </div>
-        <div id="content"></div>
-      </section>
+      <div id="title"></div>
+      <div id="metrics"></div>
+      <nav aria-label="Views">
+        <button>Overview</button><button>Graph</button><button>Timeline</button><button>Board</button>
+      </nav>
+      <div id="tools" class="row">
+        <div id="modes" class="switch"></div>
+        <input type="search" placeholder="Search…" aria-label="Filter records" />
+        <select id="participant" aria-label="Participant"></select>
+        <select id="category" aria-label="Topic or relationship"></select>
+        <button id="download" class="secondary">Export Markdown ↓</button>
+      </div>
+      <div id="content"></div>
     </main>
   </body>
 </html>

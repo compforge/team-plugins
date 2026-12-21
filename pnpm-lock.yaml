@@ -29,6 +29,9 @@ importers:
       '@compforge/teamwork':
         specifier: workspace:*
         version: link:../core
+      marked:
+        specifier: ^17.0.6
+        version: 17.0.6
 
   core:
     dependencies:
@@ -1311,6 +1314,11 @@ packages:
   lie@3.3.0:
     resolution: {integrity: sha512-UaiMJzeWRlEujzAuw5LokY1L5ecNQYZKfmyZ9L7wDHb/p5etKaxXhohBcrw0EYby+G/NA52vRSN4N39dxHAIwQ==}
 
+  marked@17.0.6:
+    resolution: {integrity: sha512-gB0gkNafnonOw0obSTEGZTT86IuhILt2Wfx0mWH/1Au83kybTayroZ/V6nS25mN7u8ASy+5fMhgB3XPNrOZdmA==}
+    engines: {node: '>= 20'}
+    hasBin: true
+
   p-limit@7.3.3:
     resolution: {integrity: sha512-SKgVvDU5TNIxQ4r30U75BNLC6a+6GOEjngrk/ysM5+Zu3oJuk1SC5ApzIzY/7PjCEjoVPMWJ0zho/4QUiEB7TQ==}
     engines: {node: '>=20'}
@@ -2493,6 +2501,8 @@ snapshots:
     dependencies:
       immediate: 3.0.6
     optional: true
+
+  marked@17.0.6: {}
 
   p-limit@7.3.3:
     dependencies:

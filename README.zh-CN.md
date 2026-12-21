@@ -50,8 +50,10 @@ Leader 可以让可选任务在后台继续。当前轮结束后，需要新输�
 ## 观察 Codex 中的团队协作
 
 用新版插件激活 Team 后，在仓库根目录[构建 CLI](#从源码构建)，执行
-`pnpm teamwork inspect` 并打开终端给出的本地网址。选择会话和激活记录，
-查看成员分工、交接关系、批次耗时和触发调度的 Board 消息。
+`pnpm teamwork inspect` 并打开终端给出的本地网址。按 Team、会话、状态或
+最近活动时间筛选激活记录。打开 Board 可跨实例阅读帖子全文，选择单次激活
+可查看协作关系、订阅和时间线。用 `pnpm --silent teamwork board <thread-id>`
+可将该会话的 Board 导出为 Markdown。
 
 要查看 Leader 通过 Codex 原生工具进行的协调，可在 `/hooks` 中审阅并信任
 Teamwork 的两条可选 Hook。Hook 只记录协作元数据。

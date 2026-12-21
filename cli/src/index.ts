@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { basename, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { parseArgs } from 'node:util'
+import { boardPosts, markdown } from './board.js'
 import { inspect } from './inspect.js'
 import { discover, loadTeam, readEvents, sessions, summarize } from '@compforge/teamwork'
 
@@ -9,6 +11,8 @@ const usage = `Usage: teamwork <command>
   list                  List project and user Teams
   validate <directory>  Check a Team definition and its members
   sessions              List recorded Codex sessions
+  board <session> [--activation <id>] [--format markdown|json]
+                        Export Board posts with their origins (default markdown)
   stats <session>       Print per-activation statistics as JSON
   tail <session>        Follow recorded events as JSON lines
   inspect [session]     Serve the local, read-only web inspector`
@@ -26,6 +30,21 @@ async function main(args: string[]) {
     await inspect(path)
   } else if (command === 'sessions' && args.length === 1) {
     for (const row of await sessions('codex')) console.log(row.updated + '\t' + row.session)
+  } else if (command === 'board' && path) {
+    const { values } = parseArgs({
+      args: args.slice(2),
+      options: { activation: { type: 'string' }, format: { type: 'string', default: 'markdown' } },
+    })
+    if (values.format !== 'markdown' && values.format !== 'json')
+      throw new Error('Expected markdown or json')
+    const { events, skipped } = await readEvents('codex', path)
+    if (skipped) console.error('Skipped invalid events:', skipped)
+    const runs = summarize(events).filter(
+      (r) => values.activation === undefined || r.activationId === values.activation,
+    )
+    if (!runs.length && values.activation !== undefined) throw new Error('Unknown activation')
+    const posts = boardPosts(path, events, runs)
+    console.log(values.format === 'json' ? JSON.stringify(posts, null, 2) : markdown(posts))
   } else if (command === 'stats' && path && args.length === 2) {
     const { events, skipped } = await readEvents('codex', path)
     console.log(JSON.stringify({ skipped, runs: summarize(events) }, null, 2))
