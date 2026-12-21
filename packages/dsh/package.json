@@ -1,6 +1,6 @@
 {
   "name": "@compforge/dsh-teamwork",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Delegate work to a team in one DSH conversation and coordinate member sessions through a shared Board.",
   "type": "module",
   "main": "dist/plugin.js",
@@ -54,7 +54,7 @@
     "@deepseek-ai/schemastery": "~3.20.1",
     "@modelcontextprotocol/server": "2.6.0",
     "@vercel/board": "0.87.1",
-    "acpx": "0.27.1",
+    "acpx": "~0.27.0",
     "yaml": "^2.8.3",
     "zod": "^4.6.7"
   }
