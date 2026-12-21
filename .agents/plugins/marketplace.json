@@ -1,0 +1,20 @@
+{
+  "name": "compforge-teamwork",
+  "interface": {
+    "displayName": "Compforge Teamwork"
+  },
+  "plugins": [
+    {
+      "name": "teamwork",
+      "source": {
+        "source": "local",
+        "path": "./plugins/teamwork"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

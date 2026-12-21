@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "teamwork_leader": {
+      "command": "node",
+      "args": [
+        "./mcp/server.mjs"
+      ],
+      "cwd": "."
+    }
+  }
+}
