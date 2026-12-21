@@ -260,6 +260,34 @@ async function loadTeam(entry) {
   };
 }
 
+// ../../core/dist/observation/events.js
+import { createHash } from "node:crypto";
+function activationEvent(team, limit) {
+  const roles = [team.leader, ...team.members.values()];
+  const definition2 = roles.map(({ id, description, instructions, skills, subscribe, config: config2, writers }) => ({
+    id,
+    description,
+    instructions,
+    skills,
+    subscribe,
+    config: config2,
+    tools: [...writers.values()].map(({ name: name2, topic, description: description2, input }) => ({
+      name: name2,
+      topic,
+      description: description2,
+      input
+    }))
+  }));
+  const specHash = createHash("sha256").update(JSON.stringify([team.authority, definition2])).digest("hex");
+  return {
+    type: "team.activated",
+    team: team.name,
+    specHash,
+    budget: limit,
+    roles: roles.map(({ id, subscribe, config: config2 }) => ({ id, subscribe, ...config2 }))
+  };
+}
+
 // ../../core/dist/runtime/index.js
 import { randomUUID as randomUUID2 } from "node:crypto";
 
@@ -269,12 +297,14 @@ var TeamBoard = class {
   team;
   signal;
   deliver;
+  record;
   posts = /* @__PURE__ */ new Map();
   topics = /* @__PURE__ */ new Map();
-  constructor(team, signal, deliver) {
+  constructor(team, signal, deliver, record) {
     this.team = team;
     this.signal = signal;
     this.deliver = deliver;
+    this.record = record;
     const roles = [team.leader, ...team.members.values()];
     for (const role of roles)
       for (const writer of role.writers.values())
@@ -301,9 +331,17 @@ var TeamBoard = class {
     }
     const post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) };
     this.posts.set(post.id, post);
-    for (const role of this.topics.get(post.topic))
-      if (role !== id)
-        this.deliver(role, `${id} published ${post.topic}. Read it via board_read(id="${post.id}").`);
+    const subscribers = [...this.topics.get(post.topic)].filter((role) => role !== id);
+    this.record({
+      type: "board.published",
+      role: id,
+      postId: post.id,
+      topic: post.topic,
+      input: post.input,
+      subscribers
+    });
+    for (const role of subscribers)
+      this.deliver(role, post);
     return structuredClone(post);
   }
   read(id, message) {
@@ -311,6 +349,7 @@ var TeamBoard = class {
     const post = this.posts.get(message);
     if (!post)
       throw new Error("Unknown Board message");
+    this.record({ type: "board.read", role: id, via: "read", postIds: [message] });
     return structuredClone(post);
   }
   list(id, topic, after, query) {
@@ -339,6 +378,12 @@ var TeamBoard = class {
       }
       messages.push(post);
     }
+    this.record({
+      type: "board.read",
+      role: id,
+      via: needle === void 0 ? "list" : "search",
+      postIds: messages.map((m) => m.id)
+    });
     return {
       topics: [...this.topics.keys()],
       subscriptions: [...role.subscribe],
@@ -373,12 +418,50 @@ var TeamRun = class {
     this.budget = limit;
     for (const role of team.members.values())
       this.members.set(role.id, { role, queue: [], running: false });
-    this.board = new TeamBoard(team, this.controller.signal, (id, hint) => {
+    this.board = new TeamBoard(team, this.controller.signal, (id, post) => {
+      const hint = `${post.by} published ${post.topic}. Read it via board_read(id="${post.id}").`;
       if (id === "leader")
         this.notice(hint);
       else
-        this.enqueue(id, hint);
-    });
+        this.enqueue(id, hint, {
+          kind: "subscription",
+          postId: post.id,
+          by: post.by,
+          topic: post.topic
+        });
+    }, (event) => this.record({ ...event, batchId: this.members.get(event.role)?.batchId }));
+    if (host.observe)
+      this.record(activationEvent(team, limit));
+  }
+  record(event) {
+    try {
+      this.host.observe?.({
+        ...event,
+        id: randomUUID2(),
+        activationId: this.id,
+        time: (/* @__PURE__ */ new Date()).toISOString()
+      });
+    } catch (error) {
+      this.host.log("observation failed", String(error));
+    }
+  }
+  bound(role, backend, session) {
+    if (!this.closed)
+      this.record({ type: "member.bound", role, backend, session });
+  }
+  userInput() {
+    if (!this.closed && (this.questions.size || [...this.members.values()].some((m) => m.running || m.queue.length)))
+      this.record({ type: "user.input" });
+  }
+  leaderAction(role, action) {
+    const member = this.members.get(role);
+    if (!this.closed && member)
+      this.record({ type: "leader.action", action, role, batchId: member.batchId });
+  }
+  received(role) {
+    const batchId = this.members.get(role)?.batchId;
+    if (!this.closed && batchId)
+      this.record({ type: "member.received", role, batchId });
   }
   get closed() {
     return this.controller.signal.aborted;
@@ -399,12 +482,13 @@ var TeamRun = class {
   delegate(id, task) {
     if (this.paused)
       throw new Error("Dispatch budget exhausted");
-    this.enqueue(id, "Leader assignment: " + required(task, "task"));
+    this.enqueue(id, "Leader assignment: " + required(task, "task"), { kind: "assignment" });
   }
   ask(id, question) {
     this.member(id);
     const key = randomUUID2();
     this.questions.set(key, { member: id, question: required(question, "question") });
+    this.record({ type: "question.raised", questionId: key, role: id, detail: question });
     this.notice(`${id} asks [${key}]: ${question}
 Resolve it or ask the user, then call team_answer with this ID.`);
     return key;
@@ -416,7 +500,12 @@ Resolve it or ask the user, then call team_answer with this ID.`);
     const pending = this.questions.get(key);
     if (!pending)
       throw new Error("Unknown or already answered question");
-    this.enqueue(pending.member, `Leader answer to "${pending.question}": ${required(text, "answer")}`);
+    required(text, "answer");
+    this.record({ type: "question.answered", questionId: key, role: pending.member, detail: text });
+    this.enqueue(pending.member, `Leader answer to "${pending.question}": ${text}`, {
+      kind: "answer",
+      questionId: key
+    });
     this.questions.delete(key);
   }
   status() {
@@ -441,9 +530,11 @@ Resolve it or ask the user, then call team_answer with this ID.`);
     this.pendingNotices.push(text);
     this.schedule();
   }
-  enqueue(id, input) {
+  enqueue(id, input, trigger) {
     const m = this.member(id);
-    m.queue.push(input);
+    const queueId = randomUUID2();
+    m.queue.push({ id: queueId, text: input });
+    this.record({ type: "member.queued", role: id, queueId, trigger });
     this.dirty = true;
     this.schedule();
   }
@@ -460,12 +551,16 @@ Resolve it or ask the user, then call team_answer with this ID.`);
           continue;
         if (this.budget === 0) {
           this.paused = true;
+          this.record({
+            type: "budget.exhausted",
+            pending: [...this.members.values()].filter((x) => x.queue.length).map((x) => ({ role: x.role.id, queued: x.queue.length }))
+          });
           this.pendingNotices.push("Dispatch budget exhausted. Queued work is paused. Inspect team_status and report the blocker.");
           break;
         }
         this.budget--;
         m.running = true;
-        void this.dispatch(m, m.queue.splice(0).join("\n"));
+        void this.dispatch(m, m.queue.splice(0));
       }
       const idle = Array.from(this.members.values()).every((m) => !m.running && !m.queue.length);
       if (this.dirty && idle) {
@@ -483,22 +578,36 @@ Resolve it or ask the user, then call team_answer with this ID.`);
       }
     });
   }
-  async dispatch(m, input) {
+  async dispatch(m, batch) {
     const id = m.role.id;
+    const input = batch.map((item) => item.text).join("\n");
+    const batchId = randomUUID2();
+    m.batchId = batchId;
+    this.record({
+      type: "member.dispatched",
+      role: id,
+      batchId,
+      queueIds: batch.map((item) => item.id),
+      remaining: this.budget
+    });
     this.host.log("dispatch", `${id}, remaining=${this.budget}`);
     m.failure = void 0;
     m.lastResult = void 0;
     try {
-      const text = await this.host.run(m.role, input, this.controller.signal);
-      if (!this.closed)
+      const text = await this.host.run(m.role, input, this.controller.signal, batchId);
+      if (!this.closed) {
         m.lastResult = text;
+        this.record({ type: "member.completed", role: id, batchId, detail: text });
+      }
     } catch (error) {
       if (this.closed)
         return;
       m.failure = String(error);
+      this.record({ type: "member.failed", role: id, batchId, detail: m.failure });
       this.host.log("failed", id + " " + m.failure);
       this.notice(`${id} failed: ${m.failure}. Inspect team_status before continuing.`);
     } finally {
+      m.batchId = void 0;
       m.running = false;
       if (!this.closed) {
         this.host.log("settled", id);
@@ -506,9 +615,10 @@ Resolve it or ask the user, then call team_answer with this ID.`);
       }
     }
   }
-  close() {
+  close(reason = "exit") {
     if (this.closed)
       return;
+    this.record({ type: "team.closed", reason });
     this.controller.abort();
   }
 };
@@ -666,7 +776,7 @@ var config = z2.strictObject({
   profiles: z2.record(z2.string().min(1), z2.array(z2.string().min(1)).min(1)).default({}),
   members: z2.record(z2.string(), z2.unknown()).default({})
 });
-async function resolveProfiles(team, file = join3(homedir2(), ".agents", "teamwork.json")) {
+async function resolveProfiles(team, file = join3(homedir2(), ".teamwork", "config.json")) {
   let source = "{}";
   try {
     source = await readFile2(file, "utf8");
@@ -745,10 +855,12 @@ async function connect(seat, cwd, command) {
           throw new MemberSetupError(seat.id + " could not select ACP model " + model, { cause: error });
         }
       }
+      seat.run.bound(seat.id, "acp", handle.agentSessionId ?? handle.backendSessionId ?? handle.sessionKey);
       return {
         close,
         async invoke(text, signal) {
           signal.throwIfAborted();
+          seat.run.received(seat.id);
           const turn = acp.startTurn({
             handle,
             text,
@@ -839,7 +951,7 @@ import { delegationDepthOf } from "@deepseek-ai/dsh-subagent";
 function acpProvider(ctx) {
   const jobs = /* @__PURE__ */ new Map();
   const provider = "teamwork-acp";
-  const sessions = memberSessions((error) => ctx.logger.warn("teamwork ACP shutdown: %o", error));
+  const sessions2 = memberSessions((error) => ctx.logger.warn("teamwork ACP shutdown: %o", error));
   const closing = /* @__PURE__ */ new Set();
   ctx.subagents.registerProvider({
     name: provider,
@@ -874,12 +986,12 @@ function acpProvider(ctx) {
     }
   });
   function close(run) {
-    const task = sessions.release(run);
+    const task = sessions2.release(run);
     closing.add(task);
     void task.finally(() => closing.delete(task));
   }
   ctx.effect(() => async () => {
-    for (const run of sessions.runs()) close(run);
+    for (const run of sessions2.runs()) close(run);
     await Promise.all(closing);
   });
   return {
@@ -889,7 +1001,7 @@ function acpProvider(ctx) {
       jobs.set(label, {
         parent,
         async execute(cwd, active) {
-          return sessions.dispatch(run, role, command, cwd, input, instructions, active);
+          return sessions2.dispatch(run, role, command, cwd, input, instructions, active);
         }
       });
       try {
@@ -955,7 +1067,7 @@ function nativeSessions(ctx, guidance2) {
           `${team.name}/${role.id} requires a continuable DSH spawn provider for follow-ups and wakeups`
         );
     }
-    const sessions = /* @__PURE__ */ new Map();
+    const sessions2 = /* @__PURE__ */ new Map();
     const run = new TeamRun(team, goal, {
       async run(role, input, signal2) {
         signal2.throwIfAborted();
@@ -965,7 +1077,7 @@ function nativeSessions(ctx, guidance2) {
           const instructions = guidance2({ run, id: role.id }, skills) + "\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.";
           return acp.dispatch(parent, run, role, command, input, instructions, signal2);
         }
-        let childId = sessions.get(role.id);
+        let childId = sessions2.get(role.id);
         if (!childId) {
           childId = SessionId2(randomUUID5());
           children.set(childId, { run, id: role.id });
@@ -984,13 +1096,13 @@ function nativeSessions(ctx, guidance2) {
               delivery: "caller",
               maxDepth: ctx.subagents.resolveMaxDepth()
             });
-            sessions.set(role.id, childId);
+            sessions2.set(role.id, childId);
             const result = await activation.result;
             if (result.stopReason !== "completed")
               throw new Error(`${role.id} stopped: ${result.stopReason}`);
             return result.output.filter((b) => b.type === "text").map((b) => b.text).join("\n");
           } finally {
-            if (!sessions.has(role.id)) children.delete(childId);
+            if (!sessions2.has(role.id)) children.delete(childId);
           }
         }
         const child = children.get(childId);
@@ -1041,9 +1153,9 @@ function nativeSessions(ctx, guidance2) {
   ctx.on("agent/pre-step", async ({ agent }, next) => {
     const decision = await next();
     if (decision.kind === "reject") return decision;
-    const sessions = owned.get(agent);
+    const sessions2 = owned.get(agent);
     const messages = decision.messages.filter(({ source }) => {
-      if (source.kind === "subagent-settled") return !sessions?.has(source.senderSessionId);
+      if (source.kind === "subagent-settled") return !sessions2?.has(source.senderSessionId);
       if (source.kind === "teamwork") return source.activation === leaders.get(agent)?.id;
       return true;
     });
