@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.devloop/
+.repokit/
+.board/
+*.tsbuildinfo
+*.tgz
+.DS_Store
+.env*
+.agents/teams/patch-review/

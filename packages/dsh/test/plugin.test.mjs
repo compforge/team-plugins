@@ -1,0 +1,264 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, cp, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import SkillRegistry from '@deepseek-ai/dsh-skill'
+import Subagents from '@deepseek-ai/dsh-subagent'
+import * as Spawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
+import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionQuery from '@deepseek-ai/dsh-session-query'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import * as plugin from '../dist/plugin.js'
+
+import { Script, reviewScript } from './script.mjs'
+function prompt(agent, text) {
+  agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+}
+async function fixture(t, reply, binding = {}, providerName = 'spawn') {
+  const ctx = new Context()
+  const cwd = await mkdtemp(join(tmpdir(), 'teamwork-test-'))
+  t.after(async () => {
+    await ctx.fiber.dispose()
+    await rm(cwd, { recursive: true, force: true })
+  })
+  await cp(
+    new URL('../../../examples/patch-review/', import.meta.url),
+    join(cwd, '.agents/teams/patch-review'),
+    { recursive: true },
+  )
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  await ctx.plugin(Jsonl, { root: join(cwd, 'sessions') })
+  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(SessionQuery)
+  await ctx.plugin(SkillRegistry)
+  await ctx.plugin(Subagents)
+  await ctx.plugin(Spawn, { providerName })
+  await ctx.plugin(plugin, binding)
+  const model = new Script(reply)
+  ctx.llm.registerAdapter(['script'], model)
+  const errors = []
+  ctx.on('agent/error', ({ error }) => errors.push(String(error)))
+  const leader = await ctx.agentLoop.create('leader', { provider: 'script', model: 'script' }, { cwd })
+  const ids = []
+  ctx.on('subagent/start', ({ id }) => ids.push(id))
+  const tools = () => ctx.tools.getAll(leader).map((x) => x.name)
+  assert.ok(tools().includes('team_activate'), tools().join(','))
+
+  async function settle() {
+    while (true) {
+      await leader.whenIdle()
+      const seq = leader.session.seq
+      if (
+        !(await ctx.subagents.waitForTreeWork(leader)) &&
+        leader.status === 'idle' &&
+        leader.session.seq === seq
+      )
+        break
+    }
+    assert.deepEqual(errors, [])
+    assert.deepEqual(leader.inbox.nextStep, [])
+  }
+  return { leader, errors, model, tools, ids, settle, cwd }
+}
+test(
+  'native member without board receives its assignment and team_ask only for collaboration',
+  { timeout: 15000 },
+  async (t) => {
+    const { leader, model, settle, cwd, ids } = await fixture(t, ({ sessionId, turn, call }) => {
+      if (sessionId !== 'leader') return
+      if (turn === 1)
+        return call('team_activate', { name: 'patch-review', goal: 'Inspect patch', source: 'project' })
+      if (turn === 2) return call('team_delegate', { member: 'developer', task: 'Inspect' })
+    })
+    await writeFile(
+      join(cwd, '.agents/teams/patch-review/members/developer.md'),
+      '---\ndescription: Inspect a patch\n---\nReport observations to the Leader.',
+    )
+    prompt(leader, 'Use patch-review')
+    await settle()
+    assert.equal(ids.length, 1)
+    const member = model.requests.find((r) => r.sessionId === ids[0])
+    assert.ok(member.tools.some((tool) => tool.name === 'team_ask'))
+    assert.ok(!member.tools.some((tool) => tool.name.startsWith('board_')))
+    assert.doesNotMatch(JSON.stringify(member.messages), /board_post|board_read/)
+  },
+)
+
+test(
+  'a missing wakeup provider rejects activation before changing the root session',
+  { timeout: 15000 },
+  async (t) => {
+    const { leader, model, settle, ids, tools } = await fixture(
+      t,
+      (req) => (req.turn === 1 ? reviewScript(req) : undefined),
+      {},
+      'unused',
+    )
+    prompt(leader, 'Use patch-review')
+    await settle()
+    assert.deepEqual(ids, [])
+    assert.ok(tools().includes('team_activate'))
+    assert.ok(!tools().includes('team_delegate'))
+    assert.match(
+      JSON.stringify(model.requests.at(-1).messages),
+      /developer requires a continuable DSH spawn provider/,
+    )
+  },
+)
+
+test('Leader sees a failure when an external adapter skips MCP setup', { timeout: 20000 }, async (t) => {
+  const { leader, model, settle, ids } = await fixture(
+    t,
+    (req) => (req.turn <= 2 ? reviewScript(req) : undefined),
+    {
+      codexRoles: ['patch-review/developer'],
+      codexCommand: [
+        process.execPath,
+        fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+        '--no-mcp',
+      ],
+    },
+  )
+  prompt(leader, 'Use patch-review')
+  await settle()
+  assert.equal(ids.length, 1)
+  assert.match(
+    JSON.stringify(model.requests.at(-1).messages),
+    /developer failed.*without initializing the Teamwork MCP tools/,
+  )
+})
+
+test('DSH runs two independent review rounds with no Leader relay', { timeout: 15000 }, async (t) => {
+  const { leader, model, ids, tools, settle, errors } = await fixture(t, reviewScript)
+  prompt(leader, 'Use patch-review to add dates')
+  await settle()
+  const calls = model.requests.filter((r) => r.sessionId === 'leader')
+  assert.deepEqual(errors, [])
+  assert.equal(
+    ids.length,
+    4,
+    JSON.stringify(
+      model.requests.map((o) => [o.sessionId, JSON.stringify(o.messages.at(-1)).slice(-500)]),
+    ),
+  )
+  assert.notEqual(ids[0], ids[1])
+  assert.deepEqual(ids.slice(0, 2), ids.slice(2))
+  assert.equal(calls.length, 5, JSON.stringify(calls.map((o) => o.messages.at(-1))))
+  assert.match(JSON.stringify(calls[0].messages), /Implement a small patch/)
+  assert.doesNotMatch(JSON.stringify(calls[0].messages), /Own the edits/)
+  assert.match(JSON.stringify(calls[3].messages), /All members are idle/)
+  assert.match(
+    JSON.stringify(model.requests.filter((r) => r.sessionId === ids[1]).at(-1).messages),
+    /patch B/,
+  )
+  assert.ok(tools().includes('team_delegate'))
+  assert.ok(tools().includes('board_read'))
+  assert.ok(!tools().includes('board_post'))
+  prompt(leader, 'Exit team')
+  await leader.whenIdle()
+  assert.ok(tools().includes('team_activate'))
+  assert.ok(!tools().includes('team_delegate'))
+  assert.ok(!tools().includes('board_read'))
+})
+test(
+  'a user decision returns to the original developer session without a continue prompt',
+  { timeout: 15000 },
+  async (t) => {
+    const { leader, model, ids, settle } = await fixture(
+      t,
+      ({ sessionId, turn, text, call, messages }) => {
+        if (sessionId === 'leader') {
+          if (turn === 1)
+            return call('team_activate', {
+              name: 'patch-review',
+              goal: 'Filter by date',
+              source: 'project',
+            })
+          if (turn === 2) return call('team_delegate', { member: 'developer', task: 'Implement' })
+          const last = messages.at(-1)
+          if (last.source?.kind === 'user' && text.includes('UTC')) {
+            const questionId = text.match(/asks \[([a-f0-9-]+)\]/)?.[1]
+            return call('team_answer', { questionId, answer: 'Use UTC' })
+          }
+        } else if (turn === 1) return call('team_ask', { question: 'Which time zone?' })
+      },
+    )
+    prompt(leader, 'Use patch-review')
+    await settle()
+    assert.equal(ids.length, 1)
+    assert.match(
+      JSON.stringify(model.requests.filter((r) => r.sessionId === 'leader').at(-1).messages),
+      /Which time zone/,
+    )
+    prompt(leader, 'UTC')
+    await settle()
+    assert.deepEqual(ids, [ids[0], ids[0]])
+    const last = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
+    assert.match(JSON.stringify(last.messages), /Leader answer.*Use UTC/)
+    assert.ok(!last.tools.some((x) => x.name === 'team_delegate'))
+    assert.ok(last.tools.some((x) => x.name === 'team_ask'))
+  },
+)
+
+test(
+  'external developer uses one ACP session across two MCP review rounds',
+  { timeout: 20000 },
+  async (t) => {
+    const { leader, model, ids, settle } = await fixture(t, reviewScript, {
+      codexRoles: ['patch-review/developer'],
+      codexCommand: [process.execPath, fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url))],
+    })
+    prompt(leader, 'Use patch-review')
+    await settle()
+    const requests = model.requests
+    assert.equal(ids.length, 4, JSON.stringify(requests.at(-1).messages.slice(-3)))
+    assert.equal(ids[1], ids[3])
+    assert.equal(requests.filter((r) => r.sessionId === ids[0] || r.sessionId === ids[2]).length, 0)
+    assert.match(
+      JSON.stringify(requests.filter((r) => r.sessionId === ids[1]).at(-1).messages),
+      /patch B/,
+    )
+    assert.match(
+      JSON.stringify(requests.filter((r) => r.sessionId === 'leader').at(-1).messages),
+      /Published patch B/,
+    )
+    prompt(leader, 'Exit team')
+    await settle()
+  },
+)
+
+test('Leader can retry after an ACP handshake failure', { timeout: 20000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'teamwork-retry-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const { leader, model, settle } = await fixture(
+    t,
+    (request) => {
+      if (request.sessionId === 'leader' && request.turn > 2) {
+        if (request.messages.at(-1).source?.kind === 'user' && request.text.includes('Retry now'))
+          return request.call('team_delegate', { member: 'developer', task: 'Retry implementation' })
+        return
+      }
+      return reviewScript(request)
+    },
+    {
+      codexRoles: ['patch-review/developer'],
+      codexCommand: [
+        process.execPath,
+        fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+        join(dir, 'attempt'),
+      ],
+    },
+  )
+  prompt(leader, 'Use patch-review')
+  await settle()
+  assert.match(JSON.stringify(model.requests.at(-1).messages), /Codex ACP failed/)
+  prompt(leader, 'Retry now')
+  await settle()
+  const review = model.requests.filter((r) => r.sessionId !== 'leader').at(-1)
+  assert.match(JSON.stringify(review?.messages ?? []), /patch B/)
+})

@@ -1,0 +1,70 @@
+// Deterministic ACP peer. Each revision goes through the real stdio MCP bridge.
+import { existsSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import assert from 'node:assert/strict'
+
+const client = new Client({ name: 'test-coder', version: '0.1.0' })
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
+const noMcp = process.argv[2] === '--no-mcp'
+let revision = 0
+async function handle(method, params) {
+  if (method === 'initialize' && !noMcp && process.argv[2] && !existsSync(process.argv[2])) {
+    writeFileSync(process.argv[2], '')
+    throw new Error('First handshake failed')
+  }
+  if (method === 'initialize')
+    return { protocolVersion: params.protocolVersion, agentCapabilities: { loadSession: true } }
+  if (method === 'session/new') {
+    if (noMcp) return { sessionId: 'without-tools' }
+    const server = params.mcpServers.find((s) => s.name === 'teamwork')
+    await client.connect(new StdioClientTransport({ command: server.command, args: server.args }))
+    return { sessionId: 'persistent-coder' }
+  }
+  if (method === 'session/prompt') {
+    if (noMcp) return { stopReason: 'end_turn' }
+    assert.equal(params.sessionId, 'persistent-coder')
+    const text = JSON.stringify(params.prompt)
+    if (!revision) {
+      assert.match(text, /You are developer/)
+      const denied = await client.callTool({
+        name: 'board_post',
+        arguments: { topic: 'reviews.approved', text: 'forbidden' },
+      })
+      assert.equal(denied.isError, true)
+    } else {
+      assert.match(text, /reviews.changes_requested/)
+      const answer = await client.callTool({ name: 'board_read', arguments: { channel: 'reviews' } })
+      assert.match(JSON.stringify(answer), /Missing case/)
+    }
+    const patch = revision++ === 0 ? 'patch A' : 'patch B'
+    const receipt = await client.callTool({
+      name: 'board_post',
+      arguments: { topic: 'changes.ready', text: patch },
+    })
+    assert.ok(!receipt.isError)
+    send({
+      method: 'session/update',
+      params: {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'Published ' + patch },
+        },
+      },
+    })
+    return { stopReason: 'end_turn' }
+  }
+  throw new Error('Unsupported method ' + method)
+}
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line)
+  if (id === undefined) continue
+  try {
+    send({ id, result: await handle(method, params) })
+  } catch (error) {
+    send({ id, error: { code: -32603, message: String(error) } })
+  }
+}
+await client.close()

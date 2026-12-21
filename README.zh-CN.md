@@ -1,0 +1,74 @@
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+# Teamwork
+
+> Teams define collaboration. Teamwork makes it happen.
+
+你在一个 DeepSeek Harness（DSH）会话里把目标交给 Leader。成员各自维护 Session，
+把需要协作的结果发布到 Board。订阅匹配时，Teamwork 直接唤醒下一个成员。
+Leader 处理分歧、向你提问并判断目标是否达成。
+
+[Teams](https://github.com/compforge/teams) 定义协作规范。
+Teamwork 在 DSH 中实现了 0.1 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
+[查看示例](examples/patch-review/TEAM.md) · [阅读运行机制](docs/architecture.md)
+
+## 本地体验
+
+使用 Node.js `^24.22.3 || >=26.13.1`、pnpm 10 和 DSH `0.3.0-rc.4`。
+在本仓库根目录执行以下命令。测试使用脚本化模型，无需模型账号。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm test
+pnpm smoke
+```
+
+首次使用请选择一个**新 profile 名称**。第一条命令会重置同名已有 profile。
+如果要装到已有 profile，跳过第一条命令，后面换成已有名称。
+
+```sh
+dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
+dsh plugin --profile teamwork add ./packages/dsh
+mkdir -p .agents/teams
+cp -R examples/patch-review .agents/teams/
+dsh teamwork
+```
+
+使用可信项目，按 DSH 的方式配置模型账号。在含有 `.agents/teams` 的目录开启对话。
+如果要在其他项目里使用，把示例复制到该项目，在那里启动 DSH。
+本地安装会链接当前仓库，源码变更后执行 `pnpm build` 并重启 DSH。
+
+> 用 patch-review 团队修复 CSV 的日期过滤问题，兼容原有日期格式。
+> 时区约定不明确时问我，交付时给我最终 diff 和对应版本的验证证据。
+
+开发成员发布 `changes.ready`，评审成员被唤醒并检查改动。
+如果发现问题，评审发布 `reviews.changes_requested`，原开发会话自动继续。
+通过时发布 `reviews.approved`。团队空闲后，Leader 对照目标检查结果。
+在聊天中要求退出团队即可结束本次协作。
+
+## 可选的 Codex 开发成员
+
+默认所有成员均由 DSH 执行。要试用 Codex，单独安装
+`@agentclientprotocol/codex-acp`，配置好它使用的账号。
+在 `$DSH_HOME/profiles/teamwork/cordis.patch.yml` 的补丁数组里加入以下配置。
+默认目录是 `~/.dsh`，如果文件内容是空数组 `[]`，直接用下面的内容替换。
+
+```yaml
+- id: teamwork
+  config:
+    codexRoles: [patch-review/developer]
+    codexCommand: [codex-acp]
+```
+
+命令按参数数组填写，建议指定可信适配器的绝对路径。重启 DSH 后，只有该团队的
+developer 使用 Codex。外部 Agent 会收到团队目标、分工和它主动读取的 Board 内容。
+适配器沿用本机 HOME 和 CODEX_HOME 等环境，Teamwork 不读取登录文件。
+外部进程使用自己的沙箱和凭据。当前版本拒绝 ACP 额外权限申请，遇到需要授权的操作
+可能停下。建议先在临时工作副本中试用。
+
+## 当前范围
+
+- 每个根会话同时激活一个 Team，每个角色按需创建一个独立 Session。
+- Board、角色绑定、问题和调度预算保存在内存中，退出 Team、销毁根 Agent 或重启 DSH 后结束。
+- 研发流程由示例 Team 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
+- [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。

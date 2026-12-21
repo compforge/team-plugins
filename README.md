@@ -1,0 +1,87 @@
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+# Teamwork
+
+> Teams define collaboration. Teamwork makes it happen.
+
+Give a goal to one Leader in a DeepSeek Harness (DSH) conversation. The Leader
+can start members, answer questions and check delivery. Members keep their own
+sessions and publish selected work to a shared Board. A subscription can wake
+another member without asking the Leader to relay the message.
+
+[Teams](https://github.com/compforge/teams) defines the portable format.
+Teamwork implements the 0.1 draft for local DSH sessions, including the
+[Board contract](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board). [See the example](examples/patch-review/TEAM.md) ·
+[Read the architecture](docs/architecture.md)
+
+## Try it locally
+
+Use Node.js `^24.22.3 || >=26.13.1`, pnpm 10 and DSH `0.3.0-rc.4`.
+Run the following from this checkout. The tests and CLI smoke test use
+scripted responses and require no model credentials.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm test
+pnpm smoke
+```
+
+For interactive use, pick a **new** profile name. The template command resets
+an existing profile with that name. To add Teamwork to a profile you already
+use, skip the template command and change the name in the remaining commands.
+
+```sh
+dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
+dsh plugin --profile teamwork add ./packages/dsh
+mkdir -p .agents/teams
+cp -R examples/patch-review .agents/teams/
+dsh teamwork
+```
+
+Open a conversation in the directory with `.agents/teams`. Use a trusted
+project and configure the usual DSH model credentials for live work. To run
+the Team in another project, copy the example there and start DSH there.
+The plugin links to this checkout. Run `pnpm build` and restart DSH after edits.
+
+> Use patch-review to fix the CSV date filter. Keep existing date formats
+> working. Ask me if the time zone is ambiguous. Show me the final diff
+> and the evidence for the latest revision.
+
+The developer publishes `changes.ready`. The reviewer reads the patch and
+publishes `reviews.changes_requested` or `reviews.approved`. A revision request
+resumes the developer's session. When work settles the Leader checks the
+result. Ask to exit the Team to stop routing subsequent messages to it.
+
+## Choose an external developer
+
+Members use DSH by default. For an experimental Codex developer, install
+`@agentclientprotocol/codex-acp` separately and configure its login. Add this
+entry to the patch array in `$DSH_HOME/profiles/teamwork/cordis.patch.yml`
+(default home `~/.dsh`). Replace an empty `[]` with the example.
+
+```yaml
+- id: teamwork
+  config:
+    codexRoles: [patch-review/developer]
+    codexCommand: [codex-acp]
+```
+
+The command is an argv array. Prefer an absolute path to a trusted adapter.
+Restart DSH. Only that team/role pair uses Codex. Enabling it sends the
+assignment, shared goal and requested Board content to that external agent.
+It uses the local account environment, including HOME and CODEX_HOME.
+Teamwork never reads the login files. The external adapter runs with its own
+sandbox and credentials. ACP permission requests are denied in this version.
+If the adapter needs extra permission, work may stop. Test with a disposable
+checkout first.
+
+## Scope
+
+- One active Team per live root session and one session per member role.
+- The Board, bindings, questions and dispatch budget live in memory. Exiting
+  the Team, disposing the root or restarting DSH ends the activation.
+- The example is a collaboration recipe. Review quality and delivery decisions
+  depend on the agents. Neither installation nor activation grants approval
+  to push, merge or deploy.
+- See [runtime behavior and limits](docs/architecture.md) for the
+  Board permissions, scheduling rules, and test coverage.

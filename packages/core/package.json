@@ -1,0 +1,14 @@
+{
+  "name": "@compforge/teamwork",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "yaml": "^2.8.3",
+    "@vercel/board": "0.87.1"
+  }
+}
