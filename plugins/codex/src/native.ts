@@ -26,16 +26,16 @@ class Inbox {
   thread?: string
   lost = false
   parked = false
-  private batch?: { id: string; input: string; done: PromiseWithResolvers<string> }
+  private batch?: { id: string; received?: boolean; input: string; done: PromiseWithResolvers<string> }
   private wake?: () => void
 
   constructor(readonly role: Role) {}
 
-  async dispatch(input: string) {
+  async dispatch(input: string, batchId: string) {
     if (this.lost)
       throw new Error('Native subagent disconnected. Check its work before restarting the Team.')
     const done = Promise.withResolvers<string>()
-    this.batch = { id: randomUUID(), input, done }
+    this.batch = { id: batchId, input, done }
     const timer = setTimeout(
       () => done.reject(new Error('Native subagent did not report its result in time')),
       1_800_000,
@@ -86,7 +86,11 @@ class Inbox {
       if (!this.batch) await ready.promise
       signal.throwIfAborted()
       if (run.closed || this.lost) throw new Error('Team exited or member disconnected')
-      if (this.batch) return { batch: this.batch.id, input: this.batch.input }
+      if (this.batch) {
+        if (!this.batch.received) run.received(this.role.id)
+        this.batch.received = true
+        return { batch: this.batch.id, input: this.batch.input }
+      }
       const status = run.status()
       this.parked = status.paused || !status.members.some((m) => m.running || m.queued)
       return this.parked ? { idle: true } : { wait: true }
@@ -123,7 +127,7 @@ export async function nativeMembers(
       for (const inbox of members.values()) inbox.drain()
   }
   const endpoint = await listenMcp((socket) => {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.3.1' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.4.0' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -145,6 +149,7 @@ export async function nativeMembers(
         throw new Error('Invalid or already claimed invitation')
       bound = inbox
       inbox.thread = id
+      run.bound(inbox.role.id, 'codex', id)
       socket.once('close', () => inbox.disconnect())
       console.error('Teamwork joined', run.id, inbox.role.id)
       return output({
@@ -168,10 +173,10 @@ export async function nativeMembers(
     return basename(dirname(endpoint.path)) + '.' + m.key
   }
   return {
-    dispatch(role: Role, input: string) {
+    dispatch(role: Role, input: string, batchId: string) {
       const inbox = members.get(role.id)!
       if (!inbox.lost && (!inbox.thread || inbox.parked)) requestChild()
-      return inbox.dispatch(input)
+      return inbox.dispatch(input, batchId)
     },
     bindings() {
       // Subscriptions live on the Board. Only actual work needs a Codex turn.
@@ -225,7 +230,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.3.1' })
+      const client = new Client({ name: 'teamwork-child', version: '0.4.0' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)

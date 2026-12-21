@@ -56,10 +56,16 @@ async function connect(seat: Seat, cwd: string, command: string[]) {
           throw new MemberSetupError(seat.id + ' could not select ACP model ' + model, { cause: error })
         }
       }
+      seat.run.bound(
+        seat.id,
+        'acp',
+        handle.agentSessionId ?? handle.backendSessionId ?? handle.sessionKey,
+      )
       return {
         close,
         async invoke(text: string, signal: AbortSignal) {
           signal.throwIfAborted()
+          seat.run.received(seat.id)
           const turn = acp.startTurn({
             handle,
             text,

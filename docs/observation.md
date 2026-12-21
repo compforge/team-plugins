@@ -1,0 +1,76 @@
+# Inspecting a Team
+
+From the repository root run `pnpm build` and `pnpm teamwork inspect`. Open the
+printed URL on the same machine. The server binds to IPv4 loopback on a random
+port, checks the Host and requires a random path. Treat the URL as private.
+Stop it with Ctrl+C. The page polls the session catalog every two seconds
+while visible and reloads changed recordings. Use Auto-refresh to pause.
+
+## What a recording covers
+
+The Codex Leader's MCP server writes
+`~/.teamwork/sessions/codex/<thread-id>/events.jsonl`. A thread can host
+several activations. Each `activationId` has its own Board, bindings and budget.
+Selecting an older activation only reads the recording. No member is woken.
+Only activations started with a recording-capable plugin are visible. DSH
+does not enable the recorder in this release.
+
+- **Overview** shows observed batch counts, queued inputs, questions and
+  remaining dispatch budget. Member models are requested settings. The native
+  Codex child controls its effective model. A missing close event leaves
+  liveness unknown, including after a crash.
+- **Graph** groups causes of dispatched batches by sender, recipient and
+  topic. Expand a route for the trigger, source post and destination batch.
+  A Leader notice alone does not dispatch a member.
+- **Timeline** shows parallel activity and ordered events. Click a batch to
+  filter the feed. Queue time starts at the oldest included input. Pickup
+  measures dispatch to the first native `team_next` delivery or ACP invocation.
+  Work measures pickup to settlement. A reported result ends the batch and
+  makes no claim about correctness or task completion.
+- **Board** lists accepted posts with their notified roles, readers and
+  dispatched batches. Search by task label, topic, role or part of a post ID.
+  A list or search that returned a post counts as access. Resolving feedback
+  or getting human approval requires separate evidence.
+
+## Local data
+
+The default recording includes shared Board payloads, member results, failures
+and questions and answers. It omits raw assignments, model prompts, private
+transcripts, command lines and child invitations. The writer masks known
+credential fields, invitation strings and bearer tokens. Free text can still
+contain sensitive data. Only share recordings after checking them.
+
+Set `TEAMWORK_OBSERVATION=metadata` in the **MCP server environment** to omit
+Board payloads, results and question text, or `off` to disable writing.
+An environment variable in a parent shell must reach that server to take effect.
+The CLI reads existing data in either case. Files are owner-only on creation.
+There is no automatic expiry. To discard a recording, remove that thread's
+recording directory after its writer stops. This leaves native sessions intact.
+
+## Event contract
+
+Each line contains one [event](../core/src/observation/events.ts) with an ID,
+UTC time, activation ID and type. The activation fingerprint covers loaded
+instructions, authority, tools, subscriptions and resolved role configuration.
+It excludes referenced files that the loader has not read.
+
+A subscription ties a post ID to a queue ID. A dispatch records every queue ID
+in its batch. A mixed batch contributes once to dispatch counts and once per
+trigger to the graph. The same batch ID follows native delivery, completion
+and failure. A question and its answer share an ID. Observation records the
+Leader's answer without assuming who provided it.
+
+The recorder serializes appends off the scheduling path and drains on normal
+shutdown. A write failure disables that recorder and logs a diagnostic.
+Abrupt termination can lose pending writes. A reader ignores an incomplete
+final line until it is terminated. The event file cannot resume a Team.
+
+```sh
+pnpm teamwork sessions
+pnpm --silent teamwork stats <thread-id>
+pnpm --silent teamwork tail <thread-id>
+pnpm teamwork inspect <thread-id>
+```
+
+`stats` reports one summary per activation. `tail` prints complete JSON
+records from the beginning and follows new appends until interrupted.

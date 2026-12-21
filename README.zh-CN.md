@@ -47,6 +47,15 @@ Leader 可以让可选任务在后台继续。当前轮结束后，需要新输�
 本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
 再将上面的第一条命令换成 `codex plugin marketplace add "$PWD/dist/codex"`。
 
+## 观察 Codex 中的团队协作
+
+用新版插件激活 Team 后，在仓库根目录[构建 CLI](#从源码构建)，执行
+`pnpm teamwork inspect` 并打开终端给出的本地网址。选择会话和激活记录，
+查看成员分工、交接关系、批次耗时和触发调度的 Board 消息。
+
+插件默认在本机保存 Board 内容、问答和成员结果。如何只记录元数据、关闭记录或
+用命令行查询，见[可观测性说明](docs/observation.md)。
+
 ## DSH 插件
 
 在 DSH `0.3.0-rc.4` 中任选一种方式安装。

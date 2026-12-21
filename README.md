@@ -54,6 +54,17 @@ is needed to run the Leader and collect buffered notices with `team_wait` (zero 
 For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
 then replace the first command with `codex plugin marketplace add "$PWD/dist/codex"`.
 
+## Inspect Codex teamwork
+
+With the Codex plugin running, activate a Team. From a source checkout
+[build the CLI](#build-from-source), run `pnpm teamwork inspect` and open the
+printed local URL. Select a conversation and an activation to see who handed
+work to whom, how long batches took and which Board posts triggered them.
+
+The plugin records Board content, questions and results locally by default.
+See [observation](docs/observation.md) for metadata-only mode, disabling
+recording and reading the same data from the command line.
+
 ## DSH plugin
 
 For DSH `0.3.0-rc.4`, choose one installation method.
