@@ -1,7 +1,10 @@
 {
-  "name": "compforge-teamwork",
+  "name": "team-plugins",
+  "owner": {
+    "name": "compforge"
+  },
   "interface": {
-    "displayName": "Compforge Teamwork"
+    "displayName": "team-plugins"
   },
   "plugins": [
     {
@@ -14,7 +17,8 @@
         "installation": "AVAILABLE",
         "authentication": "ON_INSTALL"
       },
-      "category": "Productivity"
+      "category": "Productivity",
+      "description": "Delegate a goal to a Team and coordinate native Codex subagents through a shared Board."
     }
   ]
 }
