@@ -23,13 +23,16 @@ type Report = z.infer<typeof next>
 /** One dispatch is finished by its own batch ID, even if a member repeats a tool call. */
 class Inbox {
   readonly key = randomUUID()
+  readonly taskName: string
   thread?: string
   lost = false
   parked = false
   private batch?: { id: string; received?: boolean; input: string; done: PromiseWithResolvers<string> }
   private wake?: () => void
 
-  constructor(readonly role: Role) {}
+  constructor(readonly role: Role) {
+    this.taskName = role.id.slice(0, 20).replaceAll('-', '_') + '_' + randomUUID().slice(0, 8)
+  }
 
   async dispatch(input: string, batchId: string) {
     if (this.lost)
@@ -127,7 +130,7 @@ export async function nativeMembers(
       for (const inbox of members.values()) inbox.drain()
   }
   const endpoint = await listenMcp((socket) => {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.4.0' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.5.0' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -178,6 +181,11 @@ export async function nativeMembers(
       if (!inbox.lost && (!inbox.thread || inbox.parked)) requestChild()
       return inbox.dispatch(input, batchId)
     },
+    // Codex can address a child by thread ID or the task name supplied at spawn.
+    boundRole(target: string) {
+      for (const [role, m] of members)
+        if (m.thread && (target === m.thread || target === m.taskName)) return role
+    },
     bindings() {
       // Subscriptions live on the Board. Only actual work needs a Codex turn.
       const pending = new Set(
@@ -191,7 +199,7 @@ export async function nativeMembers(
         .map(([role, m]) => ({
           role,
           ...(!m.thread
-            ? { invitation: ticket(m), model: m.role.config.model }
+            ? { invitation: ticket(m), taskName: m.taskName, model: m.role.config.model }
             : { thread: m.thread, state: m.lost ? 'disconnected' : m.parked ? 'idle' : 'joined' }),
         }))
     },
@@ -230,7 +238,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.4.0' })
+      const client = new Client({ name: 'teamwork-child', version: '0.5.0' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)

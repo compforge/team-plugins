@@ -61,6 +61,9 @@ With the Codex plugin running, activate a Team. From a source checkout
 printed local URL. Select a conversation and an activation to see who handed
 work to whom, how long batches took and which Board posts triggered them.
 
+To include native Leader coordination, review the two optional Teamwork
+hooks in `/hooks`. They record interaction metadata only.
+
 The plugin records Board content, questions and results locally by default.
 See [observation](docs/observation.md) for metadata-only mode, disabling
 recording and reading the same data from the command line.

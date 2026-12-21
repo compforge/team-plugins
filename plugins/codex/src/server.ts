@@ -15,9 +15,10 @@ import {
 } from '@compforge/teamwork'
 import { resolveProfiles, memberSessions, boardTools, diagnostic, output } from '@compforge/teamwork-acp'
 
+import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.4.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.5.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -45,6 +46,7 @@ function skills(role: Role) {
 class Activation {
   readonly run: TeamRun
   native?: Awaited<ReturnType<typeof nativeMembers>>
+  stopHooks?: () => void
   private notices: string[] = []
   private childRequested = false
   private wake?: () => void
@@ -119,6 +121,7 @@ class Activation {
   }
 
   async close(reason: string) {
+    this.stopHooks?.()
     this.run.close(reason)
     this.wake?.()
     await this.native?.close()
@@ -184,6 +187,12 @@ server.registerTool(
       }
     }
     leaders.set(id, seat)
+    try {
+      seat.stopHooks = await observeLeader(id, seat.run, (target) => seat.native?.boundRole(target))
+      if (seat.run.closed) seat.stopHooks?.()
+    } catch (error) {
+      console.error('Teamwork hook observation unavailable', seat.run.id, String(error))
+    }
     console.error(
       'Teamwork activated',
       team.name,
@@ -202,7 +211,7 @@ server.registerTool(
         { run: seat.run, id: 'leader' },
         skills(team.leader),
         (seat.native
-          ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. '
+          ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. '
           : '') +
           'Invoke your declared write tools via team_call({name, input}). Wait for required work with team_wait. Once advisory work is running, report it as pending and continue the conversation. Use team_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
       ),

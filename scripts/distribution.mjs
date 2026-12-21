@@ -45,6 +45,8 @@ export function stageCodex(directory, root, source, history, ref = 'refs/heads/d
     'plugins/teamwork/.mcp.json',
     'plugins/teamwork/skills/teamwork/SKILL.md',
     'plugins/teamwork/mcp/server.mjs',
+    'plugins/teamwork/hooks/hooks.json',
+    'plugins/teamwork/hooks/observe.mjs',
     'plugins/teamwork/THIRD_PARTY_NOTICES.txt',
   ]
   return commitFiles(

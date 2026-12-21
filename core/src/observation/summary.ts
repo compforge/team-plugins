@@ -33,12 +33,21 @@ export function summarize(events: TeamEvent[]) {
     const byId = new Map<string, Batch>()
     const questions = new Set<string>()
     const bindings = new Map<string, { backend: string; session?: string }>()
+    const coordination = { inputs: 0, messages: 0, followups: 0, interrupts: 0 }
     let remaining = activation?.budget,
       posts = 0,
       paused = false,
       closed: string | undefined
     for (const e of group) {
       switch (e.type) {
+        case 'user.input':
+          coordination.inputs++
+          break
+        case 'leader.action':
+          if (e.action === 'message') coordination.messages++
+          if (e.action === 'followup') coordination.followups++
+          if (e.action === 'interrupt') coordination.interrupts++
+          break
         case 'member.bound':
           bindings.set(e.role, { backend: e.backend, session: e.session })
           break
@@ -126,6 +135,7 @@ export function summarize(events: TeamEvent[]) {
       remaining,
       budget: activation?.budget,
       posts,
+      coordination: Object.values(coordination).some(Boolean) ? coordination : undefined,
       openQuestions: questions.size,
       queued: pending.size,
       roles,

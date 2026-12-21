@@ -1,7 +1,8 @@
 import test from 'node:test'
+import { execSync } from 'node:child_process'
 import { summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
-import { mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +17,7 @@ function writer(dir, name, topic) {
   )
 }
 
-async function connect(t, id = 'first', acp = false) {
+async function connect(t, id = 'first', acp = false, mode = 'full') {
   const cwd = mkdtempSync(join(tmpdir(), 'tw-codex-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   cpSync('examples/patch-review', join(cwd, '.agents/teams/patch-review'), { recursive: true })
@@ -25,6 +26,7 @@ async function connect(t, id = 'first', acp = false) {
   const client = new Client({ name: 'codex-test', version: '1.0.0' })
   const env = {
     HOME: cwd,
+    TEAMWORK_OBSERVATION: mode,
     PATH: process.env.PATH,
   }
   if (acp)
@@ -433,4 +435,103 @@ test('an unavailable ACP model fails the assignment before a prompt', { timeout:
   assert.match(result.members[0].failure, /could not select ACP model unavailable/)
   assert.deepEqual(result.questions, {})
   await call('team_exit')
+})
+
+function hooks(home, session_id) {
+  const plugin = resolve('dist/codex/plugins/teamwork')
+  const manifest = JSON.parse(readFileSync(join(plugin, '.codex-plugin/plugin.json'), 'utf8'))
+  const { hooks } = JSON.parse(readFileSync(join(plugin, manifest.hooks), 'utf8'))
+  const post = hooks.PostToolUse[0]
+  const match = new RegExp(post.matcher)
+  for (const tool of [
+    'Bash',
+    'apply_patch',
+    'spawn_agent',
+    'list_agents',
+    'mcp__teamwork_leader__team_call',
+  ])
+    assert.ok(!match.test(tool))
+  return (event = {}) => {
+    const hook_event_name = event.tool_name ? 'PostToolUse' : 'UserPromptSubmit'
+    if (event.tool_name) assert.match(event.tool_name, match)
+    const input = JSON.stringify({
+      session_id,
+      hook_event_name,
+      prompt: 'PRIVATE',
+      tool_response: 'PRIVATE',
+      ...event,
+    })
+    const out = execSync(hooks[hook_event_name][0].hooks[0].command, {
+      input,
+      env: { HOME: home, PLUGIN_ROOT: plugin, PATH: process.env.PATH },
+      encoding: 'utf8',
+      timeout: 3000,
+    })
+    assert.deepEqual(JSON.parse(out), {})
+  }
+}
+
+test('bundled hooks retain only active Leader coordination with bound members', async (t) => {
+  const { call, activate } = await connect(t, 'root', false, 'metadata')
+  const hook = hooks(activate.cwd, 'root')
+  const dir = join(activate.cwd, '.teamwork/sessions/codex')
+  hook()
+  assert.ok(!existsSync(dir))
+  await call('team_activate', activate)
+  hook() // idle
+  const {
+    native: [binding],
+  } = await call('team_delegate', { member: 'developer', task: 'Fix export' })
+  const target = binding.taskName
+  const message = { tool_name: 'send_message', tool_input: { target, message: 'PRIVATE' } }
+  hook(message) // not joined yet
+  await call('team_join', { invitation: binding.invitation }, 'child')
+  await call('team_next', {}, 'child')
+  hook({ session_id: 'other' })
+  hook({ agent_id: 'child' })
+  hook({ ...message, tool_input: { target: 'unrelated' } })
+  hook()
+  hook(message)
+  hook({ tool_name: 'collaborationfollowup_task', tool_input: { target: '/root/' + target } })
+  hook({ tool_name: 'multi_agent_v1.send_input', tool_input: { id: 'child', interrupt: true } })
+  hook({ tool_name: 'interrupt_agent', tool_input: { target: 'child' } })
+  await call('team_exit')
+  hook(message)
+  assert.ok(!existsSync(join(dir, 'other')))
+  const raw = readFileSync(join(dir, 'root/events.jsonl'), 'utf8')
+  for (const value of [target, 'unrelated', 'PRIVATE', binding.invitation])
+    assert.ok(!raw.includes(value))
+  const events = raw
+    .trim()
+    .split('\n')
+    .map((s) => JSON.parse(s))
+  const [run] = summarize(events)
+  assert.deepEqual(run.coordination, { inputs: 1, messages: 1, followups: 1, interrupts: 2 })
+  assert.equal(run.dispatches, 1)
+  const actions = events.filter((e) => e.type === 'leader.action')
+  assert.ok(actions.every((e) => e.role === 'developer' && e.batchId === run.batches[0].batchId))
+  assert.deepEqual(Object.keys(actions[0]).sort(), [
+    'action',
+    'activationId',
+    'batchId',
+    'id',
+    'role',
+    'time',
+    'type',
+  ])
+  assert.deepEqual(Object.keys(events.find((e) => e.type === 'user.input')).sort(), [
+    'activationId',
+    'id',
+    'time',
+    'type',
+  ])
+})
+
+test('observation off in the Leader leaves no recording even with hooks installed', async (t) => {
+  const { call, activate } = await connect(t, 'root', false, 'off')
+  await call('team_activate', activate)
+  await call('team_delegate', { member: 'developer', task: 'Fix export' })
+  hooks(activate.cwd, 'root')()
+  await call('team_exit')
+  assert.ok(!existsSync(join(activate.cwd, '.teamwork')))
 })

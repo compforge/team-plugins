@@ -53,6 +53,9 @@ Leader 可以让可选任务在后台继续。当前轮结束后，需要新输�
 `pnpm teamwork inspect` 并打开终端给出的本地网址。选择会话和激活记录，
 查看成员分工、交接关系、批次耗时和触发调度的 Board 消息。
 
+要查看 Leader 通过 Codex 原生工具进行的协调，可在 `/hooks` 中审阅并信任
+Teamwork 的两条可选 Hook。Hook 只记录协作元数据。
+
 插件默认在本机保存 Board 内容、问答和成员结果。如何只记录元数据、关闭记录或
 用命令行查询，见[可观测性说明](docs/observation.md)。
 

@@ -1,0 +1,42 @@
+import { once } from 'node:events'
+import { mkdir } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { dirname } from 'node:path'
+import type { TeamRun } from '@compforge/teamwork'
+import { hookPath } from './hook-path.js'
+
+/**
+ * @spec Only a live Leader can attribute a native action to a bound Team member.
+ * @case id=foreign-child,desc=Unrelated child in the Leader thread,expect=No observation
+ * @link docs/observation.md
+ */
+export async function observeLeader(
+  thread: string,
+  run: TeamRun,
+  resolve: (target: string) => string | undefined,
+) {
+  if (process.env.TEAMWORK_OBSERVATION === 'off') return
+  const path = hookPath(thread)
+  if (Buffer.byteLength(path) > 103) throw new Error('Hook socket path too long')
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const server = createServer((socket) => {
+    let data = ''
+    socket.on('error', () => socket.destroy())
+    socket.setTimeout(500, () => socket.destroy())
+    socket.on('data', (chunk) => {
+      data += chunk
+      if (data.length > 160) socket.destroy()
+    })
+    socket.on('end', () => {
+      if (run.closed) return
+      if (data === 'input') return run.userInput()
+      const [action, target] = data.split(' ')
+      if (!target || (action !== 'message' && action !== 'followup' && action !== 'interrupt')) return
+      const role = resolve(target)
+      if (role) run.leaderAction(role, action)
+    })
+  })
+  server.listen(path)
+  await once(server, 'listening')
+  return () => server.close()
+}

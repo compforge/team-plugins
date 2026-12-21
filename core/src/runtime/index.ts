@@ -88,6 +88,18 @@ export class TeamRun {
   bound(role: string, backend: string, session?: string) {
     if (!this.closed) this.record({ type: 'member.bound', role, backend, session })
   }
+  userInput() {
+    if (
+      !this.closed &&
+      (this.questions.size || [...this.members.values()].some((m) => m.running || m.queue.length))
+    )
+      this.record({ type: 'user.input' })
+  }
+  leaderAction(role: string, action: Extract<Observation, { type: 'leader.action' }>['action']) {
+    const member = this.members.get(role)
+    if (!this.closed && member)
+      this.record({ type: 'leader.action', action, role, batchId: member.batchId })
+  }
   received(role: string) {
     const batchId = this.members.get(role)?.batchId
     if (!this.closed && batchId) this.record({ type: 'member.received', role, batchId })

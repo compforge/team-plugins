@@ -16,6 +16,13 @@ export interface Participant {
 export type Observation =
   | { type: 'team.activated'; team: string; specHash: string; roles: Participant[]; budget: number }
   | { type: 'team.closed'; reason: string }
+  | { type: 'user.input' }
+  | {
+      type: 'leader.action'
+      action: 'message' | 'followup' | 'interrupt'
+      role: string
+      batchId?: string
+    }
   | {
       type: 'board.published'
       role: string
