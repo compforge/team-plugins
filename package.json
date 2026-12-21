@@ -1,6 +1,6 @@
 {
   "name": "@compforge/dsh-teamwork",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Delegate work to a team in one DSH conversation and coordinate member sessions through a shared Board.",
   "type": "module",
   "main": "dist/plugin.js",
@@ -31,11 +31,11 @@
     "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
     "@deepseek-ai/dsh-working-directory": "0.3.0-rc.4"
   },
-  "homepage": "https://github.com/compforge/team-plugins",
+  "homepage": "https://github.com/compforge/teamwork",
   "repository": {
     "type": "git",
-    "url": "https://github.com/compforge/team-plugins.git",
-    "directory": "packages/dsh"
+    "url": "https://github.com/compforge/teamwork.git",
+    "directory": "plugins/dsh"
   },
-  "gitHead": "e5cc3f50b89f79268030aa38399868bee7a54d4c"
+  "gitHead": "133735cebd842367d810ee5272d0649cfd3106a8"
 }

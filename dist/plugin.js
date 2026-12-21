@@ -6,7 +6,7 @@ import {
 } from "@deepseek-ai/dsh-tools";
 import { AgentToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";
 
-// ../core/dist/loader.js
+// ../../core/dist/loader/index.js
 import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -260,10 +260,10 @@ async function loadTeam(entry) {
   };
 }
 
-// ../core/dist/runtime.js
+// ../../core/dist/runtime/index.js
 import { randomUUID as randomUUID2 } from "node:crypto";
 
-// ../core/dist/board.js
+// ../../core/dist/board/index.js
 import { randomUUID } from "node:crypto";
 var TeamBoard = class {
   team;
@@ -348,7 +348,7 @@ var TeamBoard = class {
   }
 };
 
-// ../core/dist/runtime.js
+// ../../core/dist/runtime/index.js
 var TeamRun = class {
   team;
   goal;
@@ -513,7 +513,7 @@ Resolve it or ask the user, then call team_answer with this ID.`);
   }
 };
 
-// ../core/dist/guidance.js
+// ../../core/dist/runtime/guidance.js
 function guidance({ run, id }, skills, waiting = "When only waiting remains, end your turn without polling. You will be notified.") {
   const role = run.role(id);
   const summary = [...run.team.members.values()].map((m) => {
