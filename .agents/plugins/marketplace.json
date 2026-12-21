@@ -1,0 +1,26 @@
+{
+  "name": "compforge-teamwork",
+  "owner": {
+    "name": "compforge"
+  },
+  "interface": {
+    "displayName": "Compforge Teamwork"
+  },
+  "plugins": [
+    {
+      "name": "teamwork",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/compforge/team-plugins.git",
+        "ref": "dist-codex",
+        "path": "plugins/teamwork"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity",
+      "description": "Delegate a goal to a Team and coordinate native Codex subagents through a shared Board."
+    }
+  ]
+}

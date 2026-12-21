@@ -66,8 +66,27 @@ test('Codex marketplace ships the bundled plugin and preserves the released vers
         encoding: 'utf8',
         maxBuffer: 10_000_000,
       })
-    const catalog = JSON.parse(read('.agents/plugins/marketplace.json'))
-    const base = catalog.plugins[0].source.path.slice(2) + '/'
+    const fileName = '.agents/plugins/marketplace.json'
+    const marketplace = JSON.parse(readFileSync(fileName, 'utf8'))
+    const entry = marketplace.plugins.find((p) => p.name === 'teamwork')
+    assert.equal(marketplace.name, 'compforge-teamwork')
+    assert.deepEqual(entry.source, {
+      source: 'git-subdir',
+      url: 'https://github.com/compforge/team-plugins.git',
+      ref: 'dist-codex',
+      path: 'plugins/teamwork',
+    })
+    assert.equal(
+      execFileSync('git', ['rev-parse', entry.source.ref], { cwd: dir, encoding: 'utf8' }).trim(),
+      sha,
+    )
+    const base = entry.source.path + '/'
+    const catalog = JSON.parse(read(fileName))
+    assert.equal(catalog.name, marketplace.name)
+    assert.deepEqual(catalog.plugins[0], {
+      ...entry,
+      source: { source: 'local', path: './' + entry.source.path },
+    })
     const plugin = JSON.parse(read(base + '.codex-plugin/plugin.json'))
     const mcp = JSON.parse(read(base + plugin.mcpServers.slice(2)))
     assert.equal(plugin.name, catalog.plugins[0].name)
