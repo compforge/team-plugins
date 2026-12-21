@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
+import { McpServer, type ServerContext, type CallToolResult } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
 import type { Seat, Access } from '@compforge/teamwork'
@@ -13,7 +13,22 @@ const opt = str.optional()
 export function output(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] }
 }
-export function boardTools(mcp: McpServer, resolve: (ctx: ServerContext) => Seat, access?: Access) {
+type Forward = (tool: string, args: Record<string, unknown>) => Promise<CallToolResult>
+export function boardTools(
+  mcp: McpServer,
+  resolve: (ctx: ServerContext) => Seat | Forward,
+  access?: Access,
+) {
+  // The same tool schemas serve local roles and native children connected to a Team over MCP.
+  async function call(
+    ctx: ServerContext,
+    name: string,
+    args: Record<string, unknown>,
+    local: (seat: Seat) => unknown,
+  ) {
+    const seat = resolve(ctx)
+    return typeof seat === 'function' ? seat(name, args) : output(await local(seat))
+  }
   if (!access || access.read.length) {
     mcp.registerTool(
       'board_list',
@@ -21,10 +36,7 @@ export function boardTools(mcp: McpServer, resolve: (ctx: ServerContext) => Seat
         description: 'List readable channels and subscriptions.',
         inputSchema: z.object({}),
       },
-      (_, ctx) => {
-        const { run, id } = resolve(ctx)
-        return output(run.board.list(id))
-      },
+      (args, ctx) => call(ctx, 'board_list', args, ({ run, id }) => run.board.list(id)),
     )
     mcp.registerTool(
       'board_read',
@@ -32,10 +44,10 @@ export function boardTools(mcp: McpServer, resolve: (ctx: ServerContext) => Seat
         description: 'Read a shared channel or a specific thread.',
         inputSchema: z.object({ channel: str, thread: opt, after: opt }),
       },
-      async ({ channel, thread, after }, ctx) => {
-        const { run, id } = resolve(ctx)
-        return output(await run.board.read(id, channel, thread, after))
-      },
+      (args, ctx) =>
+        call(ctx, 'board_read', args, ({ run, id }) =>
+          run.board.read(id, args.channel, args.thread, args.after),
+        ),
     )
     for (const enabled of [true, false]) {
       mcp.registerTool(
@@ -44,10 +56,10 @@ export function boardTools(mcp: McpServer, resolve: (ctx: ServerContext) => Seat
           description: enabled ? 'Wake on channel.event.' : 'Stop subscribing to channel.event.',
           inputSchema: z.object({ topic: str }),
         },
-        ({ topic }, ctx) => {
-          const { run, id } = resolve(ctx)
-          return output(run.board.subscribe(id, topic, enabled))
-        },
+        (args, ctx) =>
+          call(ctx, enabled ? 'board_subscribe' : 'board_unsubscribe', args, ({ run, id }) =>
+            run.board.subscribe(id, args.topic, enabled),
+          ),
       )
     }
   }
@@ -58,10 +70,10 @@ export function boardTools(mcp: McpServer, resolve: (ctx: ServerContext) => Seat
         description: 'Publish to channel.event, optionally replying in a thread.',
         inputSchema: z.object({ topic: str, text: str, replyTo: opt }),
       },
-      async ({ topic, text, replyTo }, ctx) => {
-        const { run, id } = resolve(ctx)
-        return output(await run.board.post(id, topic, text, replyTo))
-      },
+      (args, ctx) =>
+        call(ctx, 'board_post', args, ({ run, id }) =>
+          run.board.post(id, args.topic, args.text, args.replyTo),
+        ),
     )
   }
 }
@@ -88,15 +100,29 @@ socket.on('error',()=>{process.exitCode=1})
 process.stdin.pipe(socket).pipe(process.stdout)
 `
 export async function serveMember(seat: Seat) {
-  const dir = await mkdtemp(join(tmpdir(), 'tw-'))
-  const path = join(dir, 'mcp')
-  const sockets = new Set<Socket>()
   let initialized = false
-  const server = createServer((socket) => {
+  const endpoint = await listenMcp(() => {
     const mcp = tools(seat)
     mcp.server.oninitialized = () => {
       initialized = true
     }
+    return mcp
+  })
+  return {
+    get initialized() {
+      return initialized
+    },
+    config: { name: 'teamwork', command: process.execPath, args: ['-e', relay, endpoint.path], env: [] },
+    close: endpoint.close,
+  }
+}
+
+export async function listenMcp(create: (socket: Socket) => McpServer) {
+  const dir = await mkdtemp(join(tmpdir(), 'tw-'))
+  const path = join(dir, 'mcp')
+  const sockets = new Set<Socket>()
+  const server = createServer((socket) => {
+    const mcp = create(socket)
     sockets.add(socket)
     socket.on('error', () => socket.destroy())
     socket.once('close', () => {
@@ -116,13 +142,7 @@ export async function serveMember(seat: Seat) {
   try {
     server.listen(path)
     await once(server, 'listening')
-    return {
-      get initialized() {
-        return initialized
-      },
-      config: { name: 'teamwork', command: process.execPath, args: ['-e', relay, path], env: [] },
-      close,
-    }
+    return { path, close }
   } catch (error) {
     await close()
     throw error

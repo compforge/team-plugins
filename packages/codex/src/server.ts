@@ -7,11 +7,14 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { TeamRun, discover, guidance, loadTeam, type Role, type Team } from '@compforge/teamwork'
 import { memberSessions, boardTools, diagnostic, output } from '@compforge/teamwork-acp'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.1.0' })
+import { childTools, nativeMembers } from './native.js'
+
+const server = new McpServer({ name: 'teamwork-leader', version: '0.2.0' })
 const sessions = memberSessions([process.env.TEAMWORK_CODEX_ACP || 'codex-acp'], (error) =>
   console.error('Teamwork adapter shutdown failed', error),
 )
 const leaders = new Map<string, Activation>()
+const children = childTools(server, thread, (id) => leaders.has(id))
 let stopping = false
 
 // One MCP server may see multiple conversations. Identity comes from Codex, never tool arguments.
@@ -35,12 +38,14 @@ function skills(role: Role) {
 
 class Activation {
   readonly run: TeamRun
+  native?: Awaited<ReturnType<typeof nativeMembers>>
   private notices: string[] = []
   private wake?: () => void
 
   constructor(team: Team, goal: string, cwd: string) {
     const run: TeamRun = new TeamRun(team, goal, {
-      async run(role, input, signal) {
+      run: async (role, input, signal) => {
+        if (this.native) return this.native.dispatch(role, input)
         const instructions =
           guidance({ run, id: role.id }, skills(role)) +
           '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Team. Report denied permissions or missing tools.'
@@ -59,13 +64,16 @@ class Activation {
       },
     })
     this.run = run
-    console.error('Teamwork activated', team.name, run.id)
+  }
+
+  status() {
+    return { ...this.run.status(), native: this.native?.bindings() }
   }
 
   // A notice may arrive before the Leader starts waiting. Keep it until a live wait consumes it.
   async wait(signal: AbortSignal, seconds: number) {
     if (this.wake) throw new Error('A team_wait call is already pending for this Team')
-    const status = this.run.status()
+    const status = this.status()
     if (
       !this.notices.length &&
       !status.paused &&
@@ -88,12 +96,13 @@ class Activation {
     }
     signal.throwIfAborted()
     if (this.run.closed) throw new Error('Team exited')
-    return { ...this.run.status(), notices: this.notices.splice(0) }
+    return { ...this.status(), notices: this.notices.splice(0) }
   }
 
   async close() {
     this.run.close()
     this.wake?.()
+    await this.native?.close()
     await sessions.release(this.run)
     console.error('Teamwork closed', this.run.id)
   }
@@ -133,17 +142,31 @@ server.registerTool(
     const team = await loadTeam(matches[0]!)
     ctx.mcpReq.signal.throwIfAborted()
     if (stopping) throw new Error('Teamwork is shutting down')
-    if (leaders.has(id)) throw new Error('Exit the active Team before switching')
+    if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Team before switching')
     const seat = new Activation(team, args.goal, directory)
+    if (!process.env.TEAMWORK_CODEX_ACP) {
+      seat.native = await nativeMembers(seat.run, id, (role) =>
+        guidance({ run: seat.run, id: role.id }, skills(role)),
+      )
+      if (stopping || ctx.mcpReq.signal.aborted || leaders.has(id) || children.has(id)) {
+        await seat.close()
+        throw new Error('Activation cancelled or thread already bound')
+      }
+    }
     leaders.set(id, seat)
+    console.error('Teamwork activated', team.name, seat.run.id, seat.native ? 'native' : 'acp')
     return output({
       activation: seat.run.id,
       team: team.name,
       warnings: team.warnings,
+      native: seat.native?.bindings(),
       instructions: guidance(
         { run: seat.run, id: 'leader' },
         skills(team.leader),
-        'When waiting for work, use team_wait until a question, failure or idle state. If still busy after a timeout, wait again. Ending your turn stops automatic delivery to you.',
+        (seat.native
+          ? 'For each new invitation from activation or delegation, spawn one native Codex subagent with fresh context. Send only that role its invitation to call team_join then team_next. Resume idle children with team_next for follow-up work. '
+          : '') +
+          'When waiting for work, use team_wait until a question, failure or idle state. If still busy after a timeout, wait again. Ending your turn stops automatic delivery to you.',
       ),
     })
   },
@@ -156,8 +179,9 @@ server.registerTool(
     inputSchema: z.object({ member: str, task: str }),
   },
   ({ member, task }, ctx) => {
-    active(ctx).run.delegate(member, task)
-    return output({ queued: member })
+    const seat = active(ctx)
+    seat.run.delegate(member, task)
+    return output({ queued: member, native: seat.native?.bindings() })
   },
 )
 server.registerTool(
@@ -167,8 +191,9 @@ server.registerTool(
     inputSchema: z.object({ questionId: str, answer: str }),
   },
   ({ questionId, answer }, ctx) => {
-    active(ctx).run.answer(questionId, answer)
-    return output({ answered: questionId })
+    const seat = active(ctx)
+    seat.run.answer(questionId, answer)
+    return output({ answered: questionId, native: seat.native?.bindings() })
   },
 )
 server.registerTool(
@@ -178,7 +203,7 @@ server.registerTool(
     annotations: { readOnlyHint: true },
     inputSchema: z.object({}),
   },
-  (_, ctx) => output(active(ctx).run.status()),
+  (_, ctx) => output(active(ctx).status()),
 )
 
 server.registerTool(
@@ -194,7 +219,7 @@ server.registerTool(
 server.registerTool(
   'team_exit',
   {
-    description: 'End this activation, interrupt members and release the Board.',
+    description: 'Release the Team and Board. Close any native subagents you started using Codex tools.',
     inputSchema: z.object({}),
   },
   async (_, ctx) => {
@@ -204,11 +229,12 @@ server.registerTool(
     return output({ closed: seat.run.id })
   },
 )
-boardTools(server, (ctx) => ({ run: active(ctx).run, id: 'leader' }))
+boardTools(server, (ctx) => children.forward(ctx) ?? { run: active(ctx).run, id: 'leader' })
 
 async function shutdown() {
   if (stopping) return
   stopping = true
+  children.close()
   const pending = Array.from(leaders.values(), (seat) => seat.close())
   leaders.clear()
   await Promise.all(pending)

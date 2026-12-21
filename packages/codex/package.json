@@ -1,6 +1,6 @@
 {
   "name": "@compforge/teamwork-codex",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,11 +9,11 @@
   "dependencies": {
     "@compforge/teamwork": "workspace:*",
     "@compforge/teamwork-acp": "workspace:*",
+    "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/server": "2.6.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.6.0",
     "esbuild": "^0.27.0"
   }
 }

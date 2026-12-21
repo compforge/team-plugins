@@ -19,19 +19,21 @@ Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/tea
 
 ## Codex 插件
 
-使用支持插件的 Codex CLI（已验证 0.179.0）和 Node.js 24，单独安装
-`@agentclientprotocol/codex-acp` 并配置好账号。确保插件能从 PATH 找到
-`node` 和 `codex-acp`。首次发布后执行以下命令。
+使用支持插件和原生子 Agent 的 Codex CLI（已验证 0.179.0），确保插件能从 PATH
+找到 Node.js 24。运行以下命令安装已发布的插件。
 
 ```sh
 codex plugin marketplace add compforge/teamwork --ref dist-codex
 codex plugin add teamwork@compforge-teamwork
 ```
 
-在项目中开启新对话，先说「用 Teamwork 列出可用团队」，再委托目标。
-当前会话担任 Leader，各成员通过 ACP 独立运行，使用自己的沙箱并可访问项目。
-请只使用可信团队。Leader 在当前轮通过 `team_wait` 收到通知，轮次结束后插件无法自行唤醒它。
-详见[等待机制](docs/architecture.md#codex-leader)。
+普通任务照常交给 Codex。试试「列出可用团队」，再说「用 shipyard 修复 CSV 过滤并验证」。
+激活 Team 后，当前 Agent 担任 Leader，启动原生子 Agent，与成员共享这次对话的 Board。
+同一项目中的另一段对话有自己独立的 Board。请只使用可信团队。
+
+Leader 在当前轮通过 `team_wait` 接收通知。轮次结束后需要新输入才能继续，详见[等待机制](docs/architecture.md#codex-leader)。
+如果需要外部成员，在 MCP 服务的环境中将 `TEAMWORK_CODEX_ACP` 设为已配置登录的可信
+`codex-acp` 可执行文件路径。该服务下的所有成员都会改用 ACP。
 
 本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
 再将上面的第一条命令换成 `codex plugin marketplace add "$PWD/dist/codex"`。
@@ -110,6 +112,6 @@ developer 使用 Codex。外部 Agent 会收到团队目标、分工和它主动
 ## 当前范围
 
 - 每个根会话同时激活一个 Team，每个角色按需创建一个独立 Session。
-- Board、角色绑定、问题和调度预算保存在内存中，退出 Team、销毁根 Agent 或重启 DSH 后结束。
+- Board、角色绑定、问题和调度预算保存在内存中，退出 Team、销毁根 Agent 或插件进程结束后失效。
 - 研发流程由示例 Team 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
 - [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。
