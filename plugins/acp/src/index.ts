@@ -8,7 +8,7 @@ import {
 import type { PlaybookRun, Seat } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
-export { resolveProfiles } from './profiles.js'
+export { resolveHarnesses } from './harnesses.js'
 export function batchPrompt(batchId: string, input: string) {
   return 'Current batch for playbook_progress: ' + batchId + '\n' + input
 }
@@ -17,7 +17,13 @@ export { boardPageHelp, boardTools, output, memberOutput, listenMcp } from './mc
 
 class MemberError extends Error {}
 
-async function connect(seat: Seat, cwd: string, command: string[], onError: (error: unknown) => void) {
+async function connect(
+  seat: Seat,
+  cwd: string,
+  command: string[],
+  onError: (error: unknown) => void,
+  signal: AbortSignal,
+) {
   const relay = await serveMember(seat)
   const records = new Map<string, AcpSessionRecord>()
   try {
@@ -46,11 +52,22 @@ async function connect(seat: Seat, cwd: string, command: string[], onError: (err
       }
     }
     try {
-      const handle = await acp.ensureSession({
-        sessionKey: seat.run.id + '-' + seat.id,
-        agent: 'teamwork',
-        mode: 'persistent',
+      const resumeSessionId = seat.run.previousSession(seat.id, 'acp')
+      const open = (resumeSessionId?: string) =>
+        acp.ensureSession({
+          resumeSessionId,
+          sessionKey: seat.run.id + '-' + seat.id,
+          agent: 'teamwork',
+          mode: 'persistent',
+        })
+      // Only session setup can fall back. A prompt may already have changed the workspace.
+      const handle = await open(resumeSessionId).catch((error) => {
+        signal.throwIfAborted()
+        if (!resumeSessionId) throw error
+        onError(seat.id + ' could not resume ACP session: ' + diagnostic(error))
+        return open()
       })
+      signal.throwIfAborted()
       const model = seat.run.role(seat.id).config.model
       if (model) {
         try {
@@ -60,12 +77,12 @@ async function connect(seat: Seat, cwd: string, command: string[], onError: (err
           throw new MemberError(seat.id + ' could not select ACP model ' + model, { cause: error })
         }
       }
-      seat.run.bound(
-        seat.id,
-        'acp',
-        handle.agentSessionId ?? handle.backendSessionId ?? handle.sessionKey,
-      )
+      // ACP session/load takes the protocol ID, which can differ from the agent's own ID.
+      const session = handle.backendSessionId
+      seat.run.bound(seat.id, 'acp', session)
       return {
+        session,
+        resumed: !!resumeSessionId && session === resumeSessionId,
         close,
         async invoke(text: string, signal: AbortSignal) {
           signal.throwIfAborted()
@@ -158,7 +175,7 @@ export function memberSessions(onError: (error: unknown) => void) {
       let session = group.get(memberId)
       const first = !session
       if (!session) {
-        session = { cwd, client: connect({ id: memberId, run }, cwd, command, onError) }
+        session = { cwd, client: connect({ id: memberId, run }, cwd, command, onError, active) }
         group.set(memberId, session)
       }
       if (session.cwd !== cwd) throw new Error('Workspace changed during ACP assignment')
@@ -168,17 +185,21 @@ export function memberSessions(onError: (error: unknown) => void) {
         throw error
       })
       try {
-        const prompt = first ? run.newSessionPrompt(memberId, instructions + '\n\n' + input) : input
+        let prompt = input
+        if (first) {
+          prompt = instructions + '\n\n' + input
+          if (!client.resumed) prompt = run.newSessionPrompt(memberId, prompt)
+        }
         return await client.invoke(prompt, active)
       } catch (error) {
-        // The adapter may already have acted. Only a later batch may open another session.
+        // The adapter may already have acted. Only a later batch may reconnect.
         if (clients.has(run)) {
+          if (client.session) run.released(memberId, client.session)
           group.delete(memberId)
           await client.close().catch(onError)
         }
         throw new MemberError(
-          diagnostic(error) +
-            ' The next batch will start a fresh ACP session. Check side effects and supply any missing context.',
+          diagnostic(error) + ' Check side effects before continuing. Only new work will reconnect.',
           { cause: error },
         )
       }

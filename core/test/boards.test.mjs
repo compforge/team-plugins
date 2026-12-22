@@ -356,3 +356,53 @@ test('invalid filters and foreign or ambiguous cursors fail without recording a 
     run.close()
   }
 })
+
+test('a dead Main leaves one private reference per member, scoped to its Board and execution settings', async () => {
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import {loadPlaybook,PlaybookRun} from '${new URL('../dist/index.js', import.meta.url).href}'
+    const pb = await loadPlaybook(${JSON.stringify(definition)})
+    pb.roles.get('developer').config={harness:'codex',model:'test'}
+    const run = new PlaybookRun(pb,'Original',{cwd:'/project',log(){},notify(){},async run(){}},${JSON.stringify(scope)})
+    for (const name of ['api','ui']) run.bound(run.delegate('developer','old task',name),'acp','private-'+name)
+    process.exit(0)
+  `,
+    ],
+    { encoding: 'utf8' },
+  )
+  assert.equal(child.status, 0, child.stderr)
+  assert.doesNotMatch(JSON.stringify(snapshot()), /private-|sessionRef/)
+  const open = (harness = 'codex', model = 'test', cwd = '/project', session = scope.session) => {
+    const roles = new Map(playbook.roles)
+    roles.set('developer', { ...roles.get('developer'), config: { harness, model } })
+    return new PlaybookRun({ ...playbook, roles }, 'Original', { ...host, cwd }, { ...scope, session })
+  }
+  const id = 'developer@api'
+  for (const args of [['other'], ['codex', 'other'], ['codex', 'test', '/other']]) {
+    const run = open(...args)
+    assert.equal(run.previousSession(id, 'acp'), undefined)
+    run.close()
+  }
+  const other = open('codex', 'test', '/project', 'other')
+  other.delegate('developer', 'new task', 'api')
+  assert.equal(other.previousSession(id, 'acp'), undefined)
+  other.close()
+  let run = open()
+  assert.equal(run.busy, false)
+  assert.equal(run.previousSession(id, 'codex'), undefined)
+  assert.equal(run.previousSession(id, 'acp'), 'private-api')
+  assert.equal(run.previousSession('developer@ui', 'acp'), 'private-ui')
+  assert.doesNotMatch(JSON.stringify(run.board.members('main')), /private-|sessionRef/)
+  run.bound(id, 'acp', 'replacement')
+  run.released(id, 'private-api')
+  run.released('developer@ui', 'private-ui')
+  run.close()
+  run = open()
+  assert.equal(run.previousSession(id, 'acp'), 'replacement')
+  assert.equal(run.previousSession('developer@ui', 'acp'), 'private-ui')
+  run.close()
+})

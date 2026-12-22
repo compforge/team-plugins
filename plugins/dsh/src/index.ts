@@ -11,7 +11,7 @@ import {
   type InferArgs,
 } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
-import { discover, loadPlaybook, guidance, type Role } from '@compforge/teamwork'
+import { discover, listBoards, loadPlaybook, guidance, type Role } from '@compforge/teamwork'
 import { boardPageHelp } from '@compforge/teamwork-acp'
 
 import { nativeSessions } from './sessions.js'
@@ -151,9 +151,12 @@ export function apply(ctx: Context) {
   }
   tool(
     'playbook_list',
-    'List each Playbook once with layers in priority order and report discovery errors.',
+    'List Playbooks with layers, discovery errors and saved Board names for this Main session.',
     {},
-    (agent) => refresh(agent),
+    async (agent) => ({
+      ...(await refresh(agent)),
+      boards: listBoards('dsh', agent.id).map((b) => b.playbook),
+    }),
   )
   tool(
     'playbook_activate',

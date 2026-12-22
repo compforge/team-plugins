@@ -110,7 +110,9 @@ test('named members reuse their declaration, serialize independently and retain 
 })
 
 test('execution overrides cannot set role limits', () => {
-  const execution = { profile: 'fast', model: 'model-a' }
+  const execution = { harness: 'fast', model: 'model-a' }
+  assert.throws(() => roleConfig({ profile: 'fast' }), /Unknown execution config field profile/)
+  assert.throws(() => executionConfig({ harness: '  ' }), /harness/)
   assert.deepEqual(executionConfig(execution), execution)
   assert.deepEqual(roleConfig(execution), execution)
   for (const maxMembers of [0, 1, 2, Number.MAX_SAFE_INTEGER]) {
@@ -165,7 +167,7 @@ test('optional Playbook config validates both limits and changes the recorded de
     '[]',
     '{',
     '{"model":"x"}',
-    '{"profile":"x"}',
+    '{"harness":"x"}',
     '{"maxGoals":0}',
     '{"maxGoals":-1}',
     '{"maxGoals":1.5}',
@@ -575,10 +577,10 @@ test('validate local definitions, one writer per topic, authority and role confi
   const role = join(directory, 'roles/developer')
   await mkdir(join(directory, 'authority'))
   await writeFile(join(directory, 'authority/consult.md'), 'Ask before publishing')
-  await writeFile(join(role, 'config.json'), '{"profile":"fast","model":"small","maxMembers":1}')
+  await writeFile(join(role, 'config.json'), '{"harness":"fast","model":"small","maxMembers":1}')
   const playbook = await load()
   assert.deepEqual(playbook.roles.get('developer').config, {
-    profile: 'fast',
+    harness: 'fast',
     model: 'small',
     maxMembers: 1,
   })

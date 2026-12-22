@@ -90,7 +90,7 @@ test('only effective definitions are validated and distinct tool files contribut
   await put(cwd, 'roles/editor/ROLE.md', role + 'Project editor')
   await put(home, 'config.json', '{"maxGoals":9,"maxMembers":1}')
   await put(repo, 'config.json', '{"maxGoals":4}')
-  await put(home, 'roles/editor/config.json', '{"profile":"fast"}')
+  await put(home, 'roles/editor/config.json', '{"harness":"fast"}')
   await put(cwd, 'roles/editor/config.json', '{}')
   await put(home, 'authority/act.md', 'Act')
   await put(home, 'authority/consult.md', 'Ask')

@@ -39,10 +39,10 @@ async function connect(t, id = 'first', acp = false, mode = 'full', existingHome
     writeFileSync(
       join(cwd, '.teamwork/config.json'),
       JSON.stringify({
-        profiles: { script: [process.execPath, fileURLToPath(new URL('member.mjs', import.meta.url))] },
+        harnesses: { script: [process.execPath, fileURLToPath(new URL('member.mjs', import.meta.url))] },
         roles: {
-          'patch-review/developer': { profile: 'script' },
-          'patch-review/reviewer': { profile: 'script' },
+          'patch-review/developer': { harness: 'script' },
+          'patch-review/reviewer': { harness: 'script' },
         },
       }),
     )
@@ -631,7 +631,7 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
   const { call, activate } = await connect(t)
   const dir = join(activate.cwd, '.agents/playbooks/patch-review')
   writeFileSync(join(dir, 'config.json'), '{"maxMembers":0}')
-  writeFileSync(join(dir, 'roles/developer/config.json'), '{"profile":"not-installed"}')
+  writeFileSync(join(dir, 'roles/developer/config.json'), '{"harness":"not-installed"}')
   const playbook = await call('playbook_activate', activate)
   assert.match(playbook.instructions, /Playbook maxMembers=0/)
   assert.match(playbook.instructions, /playbook_cover/)
@@ -807,10 +807,7 @@ test(
     await assert.rejects(call('playbook_recover', restore), /faulted native/)
     const replacement = recovered.native.find((m) => m.role === a.queued)
     assert.notEqual(replacement.invitation, invitation)
-    await assert.rejects(
-      call('playbook_join', { invitation: replacement.invitation }, 'api'),
-      /already claimed/,
-    )
+    assert.equal(replacement.resumeThread, 'api')
     const { instructions } = await call(
       'playbook_join',
       { invitation: replacement.invitation },
@@ -915,7 +912,7 @@ test(
     const fresh = (await waiting).native.find((m) => m.role === candidate.member)
     assert.ok(fresh.invitation && fresh.invitation !== ticket)
     await assert.rejects(call('playbook_join', { invitation: ticket }, 'unused'), /claimed/)
-    await assert.rejects(call('playbook_join', { invitation: fresh.invitation }, 'old'), /claimed/)
+    assert.equal(fresh.resumeThread, 'old')
     const joined = await call('playbook_join', { invitation: fresh.invitation }, 'new')
     assert.ok(joined.instructions.includes(post.id))
     await old.close()
@@ -978,7 +975,12 @@ test('An idle disconnect alerts the Leader and recovery is lazy', { timeout: 100
     name: 'developer',
     task: 'Continue',
   })
-  assert.ok(follow.native[0].invitation)
+  const { invitation, resumeThread } = follow.native[0]
+  assert.equal(resumeThread, 'idle')
+  const restored = await call('playbook_join', { invitation }, resumeThread)
+  assert.doesNotMatch(restored.instructions, /Fresh session/)
+  const next = await call('playbook_next', {}, resumeThread)
+  assert.equal(next.input, 'Leader assignment: Continue')
   await call('playbook_exit')
 })
 
@@ -1138,26 +1140,36 @@ test(
 )
 
 test(
-  'mixed native and ACP profiles, model override and rejected profile leave the thread usable',
+  'mixed native and ACP harnesses, model override and rejected harness leave the thread usable',
   { timeout: 30000 },
   async (t) => {
     const { call, activate } = await connect(t)
     const playbook = join(activate.cwd, '.agents/playbooks/patch-review')
     const config = join(playbook, 'roles/developer/config.json')
-    writeFileSync(config, JSON.stringify({ profile: 'external', model: 'standard' }))
-    await assert.rejects(call('playbook_activate', activate), /requires an available ACP profile/)
+    writeFileSync(config, JSON.stringify({ harness: 'external', model: 'standard' }))
+    await assert.rejects(
+      call('playbook_activate', activate),
+      /requires an ACP command for harness external/,
+    )
     mkdirSync(join(activate.cwd, '.teamwork'), { recursive: true })
+    const hostConfig = join(activate.cwd, '.teamwork/config.json')
+    writeFileSync(hostConfig, '{"profiles":{}}')
+    await assert.rejects(call('playbook_activate', activate), /Invalid Teamwork configuration/)
     writeFileSync(
-      join(activate.cwd, '.teamwork/config.json'),
+      hostConfig,
       JSON.stringify({
-        profiles: {
+        harnesses: {
+          codex: ['unused-on-codex'],
           external: [
             process.execPath,
             fileURLToPath(new URL('member.mjs', import.meta.url)),
             '--expect-quick',
           ],
         },
-        roles: { 'patch-review/developer': { model: 'quick' } },
+        roles: {
+          'patch-review/developer': { model: 'quick' },
+          'patch-review/reviewer': { harness: 'codex' },
+        },
       }),
     )
     await call('playbook_activate', activate)
@@ -1183,7 +1195,7 @@ test(
 )
 
 test(
-  'A failed ACP turn retires its session and only a new batch starts another',
+  'After a failed ACP turn only a new batch reconnects to the original session',
   { timeout: 20000 },
   async (t) => {
     const { call, activate } = await connect(t, 'leader', true)
@@ -1191,7 +1203,7 @@ test(
     const delegate = (task) => call('playbook_delegate', { role: 'developer', name: 'api', task })
     await delegate('fail this turn')
     const failed = await call('playbook_wait')
-    assert.match(failed.notices.join(' '), /developer@api failed.*fresh ACP session/)
+    assert.match(failed.notices.join(' '), /developer@api failed.*Check side effects/)
     assert.deepEqual(failed.questions, {})
     const before = (await call('board_members')).members
     await delegate('new assignment')
@@ -1380,4 +1392,103 @@ test('the Board survives a Codex process restart with observation off', async (t
   assert.equal(operations.at(-1).activationId, reopened.activation)
   await other.call('playbook_exit')
   assert.ok(!existsSync(join(activate.cwd, '.teamwork/sessions/codex/root/events.jsonl')))
+})
+
+test('a resumed Main offers the old child a fresh invitation only on demand', async (t) => {
+  const root = await connect(t, 'root', false, 'off')
+  const { activate } = root
+  const task = { role: 'developer', name: 'api', task: 'First task' }
+  await root.call('playbook_activate', activate)
+  const [first] = (await root.call('playbook_delegate', task)).native
+  await root.call('playbook_join', { invitation: first.invitation }, 'child')
+  const previous = await root.call('playbook_next', {}, 'child')
+  await root.close()
+  const { call } = await connect(t, 'root', false, 'off', activate.cwd)
+  assert.deepEqual((await call('playbook_list', { cwd: activate.cwd })).boards, ['patch-review'])
+  assert.deepEqual((await call('playbook_list', { cwd: activate.cwd }, 'other')).boards, [])
+  assert.deepEqual((await call('playbook_activate', activate)).native, [])
+  const [next] = (await call('playbook_delegate', { ...task, task: 'Check effects' })).native
+  assert.equal(next.resumeThread, 'child')
+  assert.equal(next.model, undefined)
+  const ui = (await call('playbook_delegate', { ...task, name: 'ui' })).native.find(
+    (m) => m.role === 'developer@ui',
+  )
+  assert.equal(ui.resumeThread, undefined)
+  await assert.rejects(
+    call('playbook_join', { invitation: ui.invitation }, 'child'),
+    /Invalid or already claimed/,
+  )
+  assert.notEqual(next.invitation, first.invitation)
+  const joined = await call('playbook_join', { invitation: next.invitation }, 'child')
+  assert.doesNotMatch(joined.instructions, /Fresh session/)
+  const batch = await call('playbook_next', {}, 'child')
+  assert.notEqual(batch.batch, previous.batch)
+  assert.match(batch.input, /Check effects/)
+  assert.doesNotMatch(batch.input, /First task/)
+  await call('playbook_exit')
+  await call('playbook_activate', activate)
+  const [fallback] = (await call('playbook_delegate', task)).native
+  assert.equal(fallback.resumeThread, 'child')
+  const fresh = await call('playbook_join', { invitation: fallback.invitation }, 'new-child')
+  assert.match(fresh.instructions, /Fresh session/)
+  await call('playbook_exit')
+  await call('playbook_activate', activate)
+  assert.equal((await call('playbook_delegate', task)).native[0].resumeThread, 'new-child')
+  await call('playbook_exit')
+})
+
+for (const unavailable of [false, true])
+  test(
+    'ACP restores a member across processes, missing session: ' + unavailable,
+    { timeout: 20000 },
+    async (t) => {
+      const first = await connect(t, 'root', true, 'off')
+      const { activate } = first
+      const job = { role: 'developer', name: 'api', task: 'Inspect' }
+      await first.call('playbook_activate', activate)
+      await first.call('playbook_delegate', job)
+      const status = await first.call('playbook_wait')
+      assert.equal(Object.values(status.questions)[0]?.member, 'developer@api')
+      await first.close()
+      const { call } = await connect(t, 'root', false, 'off', activate.cwd)
+      if (unavailable) {
+        const file = join(activate.cwd, '.teamwork/config.json')
+        const config = JSON.parse(readFileSync(file, 'utf8'))
+        config.harnesses.script.push('--missing')
+        writeFileSync(file, JSON.stringify(config))
+      }
+      await call('playbook_activate', activate)
+      await call('playbook_delegate', { ...job, task: 'Verify resume' })
+      const result = await call('playbook_wait')
+      const settled = result.busy ? await call('playbook_wait') : result
+      assert.ok(
+        Object.values(settled.questions).some(
+          (q) => q.question === (unavailable ? 'fresh' : 'restored'),
+        ),
+        JSON.stringify(settled),
+      )
+      await call('playbook_exit')
+    },
+  )
+
+test('a released thread can rejoin only its own member with a new invitation', async (t) => {
+  const { call, activate } = await connect(t)
+  const first = await connect(t, 'worker')
+  await call('playbook_activate', activate)
+  const delegate = (name) => call('playbook_delegate', { role: 'developer', name, task: name })
+  const [old] = (await delegate('api')).native
+  await first.call('playbook_join', { invitation: old.invitation })
+  const { batch } = await first.call('playbook_next')
+  await first.call('playbook_next', { batch, result: 'done' })
+  await call('playbook_release', { member: 'developer@api', thread: 'worker' })
+  await first.close()
+  const [ui] = (await delegate('ui')).native
+  const join = (invitation) => call('playbook_join', { invitation }, 'worker')
+  await assert.rejects(join(ui.invitation), /already claimed/)
+  await assert.rejects(join(old.invitation), /already claimed/)
+  const api = (await delegate('api')).native.find((m) => m.role === 'developer@api')
+  assert.equal(api.resumeThread, 'worker')
+  assert.doesNotMatch((await join(api.invitation)).instructions, /Fresh session/)
+  assert.notEqual((await call('playbook_next', {}, 'worker')).batch, batch)
+  await call('playbook_exit')
 })

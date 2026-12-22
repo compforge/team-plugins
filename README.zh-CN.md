@@ -37,6 +37,9 @@ Teamwork 按相对路径整文件替换，缺失的文件从下一层查找。JS
 
 ## 配置角色
 
+Leader 是主成员。大家在各自的会话里共同推进同一件事。
+追加任务或重启后，Teamwork 会按成员身份[尽量复用原会话](docs/sessions.md#reopening-a-board)，具体取决于对应 Harness 的恢复能力。
+
 Leader 优先复用合适的已有成员，成员忙时将后续任务排队。
 遇到相互独立的任务，例如分析两家公司的财报，可以分别派给 `researcher@acme` 和 `researcher@contoso`。
 在 `PLAYBOOK.md` 同级的 `config.json` 中写入 `{"maxMembers":10}`，每块 Board 各角色合计最多 10 位成员，Leader 不计入。
@@ -47,11 +50,12 @@ Playbook 配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个�
 达到上限后，Leader 须先完成并移除已有目标，再添加新目标。
 
 可在 `roles/steward/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
-也可以使用 `profile` 引用宿主配置的 ACP 适配器，或用 `native` 选择原生子 Agent。
-同一角色的成员共用这份配置。省略文件或填写 `{}` 时使用默认值。
+可以用 `harness` 指定由哪个 Harness 运行该角色。
+同一角色的成员共享配置，各自保留独立会话。默认沿用 Main 的 Harness 和模型。
+如果只切换 Harness，模型使用所选 Harness 的默认值。
 
-宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色覆盖模型或执行环境。
-[配置示例](docs/sessions.md#role-profiles) 展示了如何指定不同版本。启动命令只写在宿主配置中。
+宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色覆盖模型或 Harness。
+[配置示例](docs/sessions.md#role-harnesses) 展示了如何指定不同版本。启动命令只写在宿主配置中。
 升级到 0.3 草案时，需同步[迁移 Playbook 目录和本机配置](docs/sessions.md#upgrading-to-draft-03)。
 原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
@@ -190,20 +194,23 @@ dsh teamwork
 通过时发布 `reviews.approved`。团队空闲后，Leader 对照目标检查结果。
 在聊天中要求退出 Playbook即可结束本次协作。
 
-## 通过 ACP 启动开发成员
+## 用 Codex 运行 Shipyard 的架构师和开发者
 
 安装并登录支持 ACP 的适配器，例如 `@agentclientprotocol/codex-acp`。
 在 `~/.teamwork/config.json` 中填写以下内容，将路径替换成本机可执行文件的实际路径。
 
 ```json
 {
-  "profiles": {"coding": ["/opt/agents/bin/codex-acp"]},
-  "roles": {"shipyard/developer": {"profile": "coding"}}
+  "harnesses": {"codex": ["/opt/agents/bin/codex-acp"]},
+  "roles": {
+    "shipyard/architect": {"harness": "codex"},
+    "shipyard/developer": {"harness": "codex"}
+  }
 }
 ```
 
-下次在 Codex 或 DSH 中激活 Shipyard 时，Developer 使用此适配器。
-未指定执行环境的成员使用宿主原生子 Agent。外部 Agent 会收到团队目标、分工和它主动读取的 Board 内容。
+下次激活 Shipyard 时，DSH 通过适配器启动这两个角色，Codex 使用原生子 Agent。其他角色沿用各自的默认配置。
+外部 Agent 会收到团队目标、分工和它主动读取的 Board 内容。
 适配器沿用本机 HOME 和 CODEX_HOME 等环境，Teamwork 不读取登录文件。
 外部进程使用自己的沙箱和凭据。当前版本拒绝 ACP 额外权限申请，遇到需要授权的操作
 可能停下。建议先在临时工作副本中试用。
@@ -212,6 +219,6 @@ dsh teamwork
 
 - 每个根会话同时激活一个 Playbook。Codex、DSH 和 ACP 均支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)。
   Codex 原生成员还可在保留 Board 的情况下[单独恢复故障成员](docs/sessions.md#recovering-one-member)。
-- 退出 Playbook 或插件进程结束后，Board 继续保留。下次激活时，成员绑定、问题和待执行的工作会清空。
+- 退出 Playbook 或插件进程结束后，Board 继续保留。再次激活后，成员有新任务时才尝试恢复原会话并重新绑定。旧问题和任务不会重放。
 - 研发流程由示例 Playbook 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
 - [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。

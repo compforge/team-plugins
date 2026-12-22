@@ -24,7 +24,7 @@ plugins/
     src/server.ts         Thread bindings, activation and Leader tools
     src/native.ts         Child invitations, role bindings and inbox delivery
   dsh/src/                Cordis plugin, DSH sessions and external role selection
-  acp/src/                Shared host profiles, external sessions and MCP tools
+  acp/src/                Role harness selection, external sessions and MCP tools
 cli/src/                  Discovery, validation, session queries and HTTP server
 cli/web/                  Read-only Inspector views
 examples/patch-review/    Playbook policy, roles and a runnable example
@@ -39,7 +39,7 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   of role names, delivery stages and harness SDKs.
 - Activation binds one validated Playbook and shared goal to a live conversation.
   `PlaybookRun` queues assignments, Board notifications and answers by member.
-  Hosts bind sessions to member addresses and select tools and profiles by role.
+  Hosts bind sessions to member addresses and select tools and harnesses by role.
   Keep ordering, permissions and routing in core so both hosts behave consistently.
 - Plugins and the CLI consume the public Core entry point. Keep the CLI
   independent of host SDKs. Listing and validating Playbooks leave sessions untouched.

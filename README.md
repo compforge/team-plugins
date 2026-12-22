@@ -47,6 +47,10 @@ when upgrading both the plugin and CLI.
 
 ## Configure a role
 
+The Leader is the main member. Each member advances the same work in its own
+session. On follow-up or restart, Teamwork [tries to resume](docs/sessions.md#reopening-a-board)
+that member's session when the harness supports it.
+
 The Leader reuses a suitable member by name and queues follow-ups if busy. Independent tasks can go to separate members. For example, use
 `researcher@acme` and `researcher@contoso` to analyze two annual reports.
 Set `{"maxMembers":10}` in `config.json` beside `PLAYBOOK.md` to allow ten
@@ -62,11 +66,13 @@ is five, including the initial goal. At capacity the Leader must finish
 an existing goal before adding another.
 
 Set `{"model":"fast-model"}` in `roles/steward/config.json`, replacing the
-example with an available model ID. An optional `profile` selects a local
-ACP adapter or `native`. Omit the file or use `{}` to inherit defaults.
+example with an available model ID. Use `harness` to select the member harness.
+Members of one role share these settings and keep separate sessions.
+By default they inherit Main's harness and model. Switching harnesses
+without specifying a model uses the selected harness's default model.
 
-Override the model or profile for a role such as `shipyard/steward` in
-`~/.teamwork/config.json`. See [role profiles](docs/sessions.md#role-profiles)
+Override the model or harness for a role such as `shipyard/steward` in
+`~/.teamwork/config.json`. See [role harnesses](docs/sessions.md#role-harnesses)
 for example commands and [upgrading to draft 0.3](docs/sessions.md#upgrading-to-draft-03)
 for the directory and host settings changes. Only the host supplies commands.
 Native Codex relies on the Leader to pass the invitation's model to spawn.
@@ -224,7 +230,7 @@ publishes `reviews.changes_requested` or `reviews.approved`. A revision request
 wakes the same developer. When work settles the Leader checks the
 result. Ask to exit the Playbook to stop routing subsequent messages to it.
 
-## Run a developer over ACP
+## Run Shipyard architects and developers in Codex
 
 Install and authenticate a compatible adapter such as
 `@agentclientprotocol/codex-acp`. Put the following in
@@ -232,14 +238,17 @@ Install and authenticate a compatible adapter such as
 
 ```json
 {
-  "profiles": {"coding": ["/opt/agents/bin/codex-acp"]},
-  "roles": {"shipyard/developer": {"profile": "coding"}}
+  "harnesses": {"codex": ["/opt/agents/bin/codex-acp"]},
+  "roles": {
+    "shipyard/architect": {"harness": "codex"},
+    "shipyard/developer": {"harness": "codex"}
+  }
 }
 ```
 
-The next activation uses that adapter for Shipyard's developer under either
-host. Members without a profile use native subagents. The adapter receives the
-assignment, shared goal and requested Board content to that external agent.
+On the next activation, DSH starts these roles through the adapter. Codex
+uses its native subagents for the same roles. Other roles keep their defaults.
+The adapter receives the assignment, shared goal and requested Board content.
 It uses the local account environment, including HOME and CODEX_HOME.
 Teamwork never reads the login files. The external adapter runs with its own
 sandbox and credentials. ACP permission requests are denied in this version.
@@ -253,7 +262,8 @@ checkout first.
   Native Codex can [recover a single member](docs/sessions.md#recovering-one-member)
   without replacing the Board.
 - Exiting or losing the plugin ends the activation. The Board survives.
-  The next activation starts without prior bindings, questions or pending work.
+  On reentry, Teamwork tries each member's saved session when new work arrives.
+  Each member needs a new binding. Pending work and questions are never replayed.
 - The example is a collaboration recipe. Review quality and delivery decisions
   depend on the agents. Neither installation nor activation grants approval
   to push, merge or deploy.

@@ -7,6 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 const client = new Client({ name: 'test-member', version: '1.0.0' })
 let role
 let revision = 0
+let restored = false
 let selected
 function send(message) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
@@ -19,11 +20,17 @@ async function call(name, args) {
 async function handle(method, params) {
   if (method === 'initialize')
     return { protocolVersion: params.protocolVersion, agentCapabilities: { loadSession: true } }
-  if (method === 'session/new') {
+  if (method === 'session/load') {
+    assert.equal(params.sessionId, 'test-session')
+    if (process.argv.includes('--missing')) throw new Error('Unknown session')
+    restored = true
+  }
+  if (method === 'session/new' || method === 'session/load') {
     const config = params.mcpServers.find((s) => s.name === 'teamwork')
     await client.connect(new StdioClientTransport({ command: config.command, args: config.args }))
+    if (restored) return {}
     return {
-      sessionId: 'test-session',
+      sessionId: process.argv.includes('--missing') ? 'other-session' : 'test-session',
       models: {
         currentModelId: 'standard',
         availableModels: [
@@ -68,10 +75,14 @@ async function handle(method, params) {
   }
   const batch = input.match(/Current batch for playbook_progress: ([a-f0-9-]+)/)?.[1]
   assert.ok(batch)
+  if (input.includes('Verify resume')) {
+    assert.equal(input.includes('Fresh session for'), !restored)
+    await call('playbook_ask', { question: restored ? 'restored' : 'fresh' })
+    return { stopReason: 'end_turn' }
+  }
   if (input.includes('new assignment')) {
-    const id = input.match(/Your latest progress: board_read.*?([a-f0-9-]{36})/)?.[1]
-    assert.ok(id)
-    assert.equal((await call('board_read', { id })).input.text, 'Inspecting input')
+    assert.ok(restored)
+    assert.doesNotMatch(input, /Fresh session for/)
     assert.match(input, /You are developer@api\./)
     assert.doesNotMatch(input, /fail this turn|Inspecting input/)
   } else assert.doesNotMatch(input, /Fresh session for/)

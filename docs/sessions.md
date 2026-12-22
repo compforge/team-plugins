@@ -21,7 +21,13 @@ the DSH Leader.
 
 ## Reopening a Board
 
-The host supplies the harness and Main Session to `PlaybookRun`. Codex uses
+The Leader is the main member. Its session and each teammate's own session
+advance the same work. Within one Main Session, keep using the same session
+for a given member whenever its harness allows. Only the live connection
+and its permissions belong to an activation.
+
+A Main Session identifies a conversation within its harness. An activation
+ID identifies one run of a Playbook in that conversation. Codex uses
 the Leader's `_meta.threadId` and DSH uses the root Agent's session ID.
 Together with the Playbook name, these select the [Board](architecture.md#board-contract).
 Changing the working directory can change the [effective files](architecture.md#playbook-layers).
@@ -44,6 +50,19 @@ a role. Each activation starts with the Leader's own permissions and
 fresh host bindings. Invitations, private context and child handles
 from an earlier activation grant no access.
 
+On resume, `playbook_list` returns saved Board names in `boards` for this
+Main Session. Activate the relevant Playbook. The Board stores the latest
+session ID for each member identity alongside its roster, even without
+observation. Only the host sees these references. For example, two developers
+share role settings but `developer@api` and `developer@ui` resume independently.
+
+Only new work triggers a resume attempt. The member harness, backend, model
+selection and workspace must match. A missing or incompatible reference
+allows a new session. A replacement keeps the member identity and supersedes
+the old ID. Verify prior effects before continuing interrupted work.
+Releasing a slot or losing a connection ends the live binding. The saved
+session ID remains a candidate until a new session takes its place.
+
 ## Codex conversation and subagents
 
 The [Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) guides the
@@ -61,8 +80,10 @@ socket for each activation so every member reaches the same PlaybookRun. The
 Leader and members share reads and have separate write tools. A subscription changes
 who receives work, while the child remains under its original Codex parent.
 
-The Leader uses Codex's spawn tool with fresh context. It passes one
-single-use invitation to each child. Invitations are bearer credentials
+When an invitation includes `resumeThread`, the Leader targets that thread
+with `followup_task` and the new invitation. It spawns a fresh child if no ID
+is available or Codex cannot resume it before delivery. In either case the
+child joins with a new single-use invitation. Invitations are bearer credentials
 for a member. Keep them out of Board posts and other children's prompts.
 `playbook_join` binds the child's thread and connection to that member and returns
 its role instructions. Subsequent Board calls derive identity from the binding.
@@ -102,7 +123,8 @@ in Codex. Teamwork revokes the old thread's authority before it disconnects.
 
 The member keeps its Board identity, history, subscriptions and `maxMembers`
 slot. Its next assignment or subscription creates a fresh invitation.
-The new child receives links to prior evidence and only the new work.
+Use the invitation's `resumeThread` if Codex can restore it. A replacement
+child receives links to prior evidence and only the new work.
 
 ### Recovering one member
 
@@ -126,14 +148,14 @@ alone leaves the connection usable.
    the current fault's `id` in `faultId`, and both `childStopped` and
    `effectsChecked` set to true. Only this member's queue resumes. A fresh
    invitation appears when work is pending.
-3. Spawn a fresh child for that invitation. The old private context is lost.
-   The Board and open questions survive. Supply any missing context and
+3. Follow the invitation's `resumeThread` if available. A fresh child loses
+   the old private context. The Board and open questions survive. Supply any missing context and
    delegate only the remaining work. Failed batches are never replayed.
 
 ## The host contract
 
 [PlaybookRun](../core/src/runtime/index.ts) sees a logical member and an inbox.
-The host looks up the model, profile and tools by role. It routes work by
+The host looks up the model, harness and tools by role. It routes work by
 activation and member address. For example, use `role: "developer"` and
 `name: "api"` to delegate to `developer@api`. Reuse both fields on follow-ups.
 Answers return to the member that asked. See [member routing](architecture.md#from-an-inbox-to-a-turn)
@@ -254,46 +276,44 @@ relative links. In `~/.teamwork/config.json`, rename the top-level `members`
 map to `roles`. Keep the same keys, e.g. `shipyard/steward`, for unchanged Playbook and role names. Start a new activation after upgrading.
 Direct tool callers must supply `role`, `name` and `task` to `playbook_delegate`.
 
-## Role profiles
+## Role harnesses
 
-Both hosts resolve [profiles](../plugins/acp/src/profiles.ts) at activation.
-Keep Playbook definitions in `.agents/playbooks/`.
-For example, put this in `roles/steward/config.json` to select a named
-adapter and request a model. The names here are illustrative.
+Choose a harness and model in `roles/<id>/config.json`. For example, a
+developer can request `{"harness":"codex","model":"fast-model"}`. Replace
+the example model with one the selected harness supports.
 
-```json
-{"profile":"delivery","model":"fast-model"}
-```
-
-Both the Playbook and each role can set `maxMembers`, a nonnegative safe integer.
-Zero prevents creating members in that scope. Profile syntax is still
-validated, but the role needs no available backend. Omit either limit to
-leave that scope uncapped. The host's `~/.teamwork/config.json` can override only
-`profile` and `model`. Omitted fields inherit the Playbook choice, then the host
-default. An absent file or `{}` works.
-Only configure trusted commands. Any trusted Playbook you activate can request
-a named profile. A role file cannot provide a command or credentials.
+At activation, both hosts [resolve each field](../plugins/acp/src/harnesses.ts)
+from the role override in `~/.teamwork/config.json`, then the role file, then
+Main's harness and model. An explicit switch to another harness uses that
+harness's default model unless the role selects a model. All members of a
+role share its settings. Only `harness` and `model` can be overridden. A zero
+`maxMembers` on the role or Playbook disables delegation in that scope.
+The host still validates the syntax but skips the availability check.
 
 ```json
 {
-  "profiles": {
-    "delivery": ["/opt/agents/stable/bin/codex-acp"],
-    "preview": ["/opt/agents/preview/bin/codex-acp"]
-  },
+  "harnesses": {"codex": ["/opt/agents/bin/codex-acp"]},
   "roles": {
-    "shipyard/architect": {"profile": "preview"},
-    "shipyard/steward": {"profile": "delivery", "model": "fast-model"},
-    "shipyard/reviewer": {"profile": "native"}
+    "shipyard/architect": {"harness": "codex"},
+    "shipyard/developer": {"harness": "codex"}
   }
 }
 ```
 
-Each command array holds an executable followed by arguments. Separate
-profiles can pin different versions or different compatible ACP adapters.
-Check support for persistent sessions, MCP and the requested model. Use
-`native` for the host's own subagents. Both hosts use native subagents when no profile is selected.
+- Omit the harness or select `native` to use the host's own subagents by default.
+- A matching host name (`codex` or `dsh`) selects native subagents even when
+  the command table contains that name. In this example, only DSH needs
+  the Codex command. Main stays in its original conversation.
+- For any other name, `harnesses` must supply an ACP executable and optional
+  arguments. Use a distinct name such as `codex-preview` to pin an adapter
+  on both hosts. Any trusted Playbook can request a configured command.
+  Role files cannot supply commands or credentials.
 
-An unknown profile blocks activation. An adapter startup or model selection
+When upgrading, rename `profile` to `harness` in each role file and host
+override, and `profiles` to `harnesses` in the host configuration.
+Old keys fail validation.
+
+An unavailable harness blocks activation. An adapter startup or model selection
 failure is reported to the Leader when that role first runs. ACP selects the
 model before prompting. Native DSH sets child agent options. Native Codex
 returns the model with the invitation for the Leader's spawn call. The MCP
@@ -304,12 +324,13 @@ changes take effect on the next activation.
 
 Both hosts use the [ACP session manager](../plugins/acp/src/index.ts).
 The host chooses the trusted adapter command. Each member's first batch
-establishes its own persistent session in the project directory and supplies
+tries the stored ACP protocol session ID through `resumeSessionId` or creates
+a session in the project directory. Each activation supplies fresh MCP tools and
 role instructions. Subsequent batches reuse that handle and require the
 same directory. A failed reconnect is reported to the Leader. Under
 DSH, the [external provider](../plugins/dsh/src/acp.ts) registers each
-turn with DSH so the parent can wait for it. The ACP session belongs to the
-whole Playbook activation and survives disposal of an individual turn.
+turn with DSH so the parent can wait for it. The ACP client lasts through the activation.
+The member session can survive a client restart.
 
 ACP carries turns to the external agent. A separate [MCP relay](../plugins/acp/src/mcp.ts)
 lets that agent call `playbook_ask` and its permitted Board tools over a private
@@ -319,12 +340,12 @@ Its role instructions list the available tools and input schemas. The
 `playbook_call` bridge accepts a tool name and input. The binding identifies the author.
 The role determines the allowed writers and their topics.
 
-A failed connection setup leaves no session, so an explicit reassignment
-can try again. Some adapters initialize MCP during the first turn. If a turn
+If resume fails during setup, the adapter can open a new session before
+submitting the first prompt. Some adapters initialize MCP during the first turn. If a turn
 finishes without that handshake, Teamwork reports failure even if the member
 produced output. After an invocation failure, Teamwork retires the client
-and closes its tool relay. The next batch starts a fresh session for the
-same member. Check the workspace before reassigning work because the adapter
+and closes its tool relay. The next batch first tries to resume the member's
+session with a new client. Check the workspace before reassigning work because the adapter
 may already have edited files.
 
 The adapter runs locally with the invoking account's environment and its own

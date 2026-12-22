@@ -9,14 +9,14 @@ import type { PlaybookRun } from '@compforge/teamwork'
 type Job = { parent: Agent; execute: (cwd: string, signal: AbortSignal) => Promise<string> }
 
 /**
- * @spec The profile selects external roles. Playbook content cannot supply executable paths.
+ * @spec External roles use the ACP command for their harness. Playbook content cannot supply executable paths.
  * Each DSH activation accounts for one ACP turn. The ACP session survives DSH's
  * per-activation disposal and belongs to the Playbook until exit.
  */
 export function acpProvider(ctx: Context) {
   const jobs = new Map<string, Job>()
   const provider = 'teamwork-acp'
-  const sessions = memberSessions((error) => ctx.logger.warn('teamwork ACP shutdown: %o', error))
+  const sessions = memberSessions((error) => ctx.logger.warn('teamwork ACP: %o', error))
   const closing = new Set<Promise<void>>()
   ctx.subagents.registerProvider({
     name: provider,

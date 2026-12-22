@@ -138,7 +138,7 @@ export function nativeMembers(
     }
     return inbox
   }
-  // A fresh invitation must never restore a retired child's authority.
+  // A retired thread can rejoin only its own member with a new invitation.
   const claimed = new Set<string>()
   function releasable(status = run.status()) {
     const waiting = new Set(Object.values(status.questions).map((q) => q.member))
@@ -149,7 +149,7 @@ export function nativeMembers(
     })
   }
   function accept(socket: Socket) {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.17.0' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.19.1' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -167,19 +167,22 @@ export function nativeMembers(
         typeof id !== 'string' ||
         !id ||
         id === leader ||
-        claimed.has(id)
+        (claimed.has(id) && run.previousSession(inbox.id, 'codex') !== id) ||
+        !run.canBindSession(inbox.id, 'codex', id)
       )
         throw new Error('Invalid or already claimed invitation')
       claimed.add(id)
       bound = inbox
       inbox.thread = id
+      const resumed = run.previousSession(inbox.id, 'codex') === id
       run.bound(inbox.id, 'codex', id)
       socket.once('close', () => inbox.revoke('disconnected'))
       console.error('Teamwork joined', run.id, inbox.id)
+      const prompt = instructions(inbox.id, inbox.role)
       return output({
         role: inbox.id,
         instructions:
-          run.newSessionPrompt(inbox.id, instructions(inbox.id, inbox.role)) +
+          (resumed ? prompt : run.newSessionPrompt(inbox.id, prompt)) +
           '\nInvoke your declared write tools via playbook_call({name, input}).' +
           '\nDuring long work call playbook_progress with the received batch ID before 30 minutes without progress. Include text to share an update. Stop if rejected.' +
           '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. If blocked waiting for an answer, report the blocker as a result. Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
@@ -235,7 +238,13 @@ export function nativeMembers(
           const m = inboxFor(role)
           if (m.lost) return { role, thread: m.thread, taskName: m.taskName, state: 'faulted' }
           if (!m.thread)
-            return { role, invitation: ticket(m), taskName: m.taskName, model: m.role.config.model }
+            return {
+              role,
+              invitation: ticket(m),
+              resumeThread: run.previousSession(role, 'codex'),
+              taskName: m.taskName,
+              model: m.role.config.model,
+            }
           return { role, thread: m.thread, state: m.parked ? 'idle' : 'joined' }
         })
     },
@@ -275,7 +284,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.17.0' })
+      const client = new Client({ name: 'teamwork-child', version: '0.19.1' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)
