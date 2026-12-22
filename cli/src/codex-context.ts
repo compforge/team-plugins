@@ -1,0 +1,109 @@
+import { glob, open } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { PlaybookEvent } from '@compforge/teamwork'
+
+type Sample = { time: number; used: number; window?: number }
+type Snapshot = { ino: number; offset: number; modified: number; samples: Sample[] }
+
+function sample(line: Buffer): Sample | undefined {
+  if (!line.includes('"token_count"')) return
+  let record
+  try {
+    record = JSON.parse(line.toString())
+  } catch {
+    return
+  }
+  const event = record?.payload
+  if (record?.type !== 'event_msg' || event?.type !== 'token_count') return
+  const time = Date.parse(record.timestamp)
+  const used = event.info?.last_token_usage?.total_tokens
+  const window = event.info?.model_context_window
+  if (!Number.isFinite(time) || !Number.isSafeInteger(used) || used < 0) return
+  return { time, used, window: Number.isSafeInteger(window) && window > 0 ? window : undefined }
+}
+
+// @spec Keep only usage samples and a complete-line cursor. Never cache or return rollout text.
+// @case id=partial-append,desc=refresh mid-record,expect=next refresh reads the complete sample once
+// @link docs/observation.md#reading-the-timeline
+async function readUsage(file: string, prior?: Snapshot): Promise<Snapshot> {
+  const handle = await open(file, 'r')
+  try {
+    const { ino, size, mtimeMs: modified } = await handle.stat()
+    if (
+      prior &&
+      (prior.ino !== ino ||
+        size < prior.offset ||
+        (size === prior.offset && modified !== prior.modified))
+    )
+      prior = undefined
+    let offset = prior?.offset ?? 0
+    const samples = prior?.samples ?? []
+    if (size > offset) {
+      const stream = handle.createReadStream({ start: offset, end: size - 1, autoClose: false })
+      let cursor = offset
+      const tail: Buffer[] = []
+      const added: Sample[] = []
+      for await (const chunk of stream) {
+        const data: Buffer = chunk
+        let start = 0
+        for (let end = data.indexOf(10); end >= 0; end = data.indexOf(10, start)) {
+          const line = data.subarray(start, end)
+          const point = sample(tail.length ? Buffer.concat([...tail, line]) : line)
+          tail.length = 0
+          offset = cursor + end + 1
+          if (point) added.push(point)
+          start = end + 1
+        }
+        if (start < data.length) tail.push(data.subarray(start))
+        cursor += data.length
+      }
+      return { ino, modified, offset, samples: samples.concat(added) }
+    }
+    return { ino, modified, offset, samples }
+  } finally {
+    await handle.close()
+  }
+}
+
+export function codexContext(home = process.env.CODEX_HOME || join(homedir(), '.codex')) {
+  const dir = join(home, 'sessions')
+  const files = new Map<string, string>()
+  const cache = new Map<string, Snapshot>()
+  let retry = 0
+  return async (main: string, events: PlaybookEvent[]) => {
+    if (!events.length) return {}
+    const starts = new Map([[main, Date.parse(events[0]!.time)]])
+    for (const e of events) {
+      if (e.type === 'member.bound' && e.backend === 'codex' && e.session && !starts.has(e.session))
+        starts.set(e.session, Date.parse(e.time))
+    }
+    // Resolve only IDs attested by this journal, never a client-supplied rollout path.
+    if ([...starts.keys()].some((id) => !files.has(id) || (!files.get(id) && Date.now() >= retry))) {
+      retry = Date.now() + 15000
+      for (const id of starts.keys()) if (!files.has(id)) files.set(id, '')
+      for await (const path of glob('????/??/??/rollout-*.jsonl', { cwd: dir })) {
+        const id = /-([a-f0-9-]{36})\.jsonl$/.exec(path)?.[1]
+        if (id && starts.has(id)) files.set(id, join(dir, path))
+      }
+    }
+    const result = new Map<string, Sample[]>()
+    for (const [id, start] of starts) {
+      const file = files.get(id)
+      if (!file) continue
+      try {
+        const snapshot = await readUsage(file, cache.get(id))
+        cache.set(id, snapshot)
+        const points = snapshot.samples.filter((p) => p.time >= start)
+        if (points.length) result.set(id, points)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code !== 'ENOENT') console.warn('Codex context samples unavailable (%s)', code ?? 'unknown')
+        files.set(id, '')
+        retry = Date.now() + 15000
+        cache.delete(id)
+      }
+    }
+    return Object.fromEntries(result)
+  }
+}

@@ -466,7 +466,98 @@ function batchControls(batches, selected, openTime) {
   return row
 }
 
-export function timeline({ groups, label, events, batches: work, controls, openTime, openBoard }) {
+// A single Main Session can lead several Playbooks. Each child binding is a separate
+// trace, including replacements that share a member lane.
+export function contextSeries(groups, label, main, context, person) {
+  if (!context) return []
+  const lines = []
+  const points = (id) => (Object.hasOwn(context, id) ? context[id] : [])
+  if (!person || groups.some((g) => label(g, g.main) === person))
+    lines.push({ name: 'Main', session: main, points: points(main) })
+  for (const g of groups) {
+    const seen = new Set()
+    for (const e of g.events) {
+      if (e.type !== 'member.bound' || e.backend !== 'codex' || !e.session || seen.has(e.session))
+        continue
+      seen.add(e.session)
+      const name = label(g, e.role)
+      if (!person || name === person) lines.push({ name, session: e.session, points: points(e.session) })
+    }
+  }
+  return lines
+}
+
+function contextChart(lines, start, end, scale, axis) {
+  const rows = Map.groupBy(lines, (line) => line.name)
+  if (!rows.size) return
+  const { svg, draw } = chart(36 + rows.size * 80)
+  svg.classList.add('context')
+  let peak = 0
+  for (const line of lines) {
+    line.points = line.points.filter((p) => p.time >= start && p.time <= end)
+    for (const p of line.points) peak = Math.max(peak, p.used)
+  }
+  if (!lines.some((line) => line.points.length)) {
+    panel('Context usage', small('No local Codex samples in this range.'))
+    return
+  }
+  axis(draw, 26 + rows.size * 80)
+  const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+  const tokens = (p) =>
+    p.used.toLocaleString('en') + (p.window ? ' / ' + p.window.toLocaleString('en') : '') + ' tokens'
+  let bottom = 96
+  for (const [name, traces] of rows) {
+    const title = draw('text', { x: 6, y: bottom - 37 }, name.length > 18 ? short(name) : name)
+    const hint = document.createElementNS(svg.namespaceURI, 'title')
+    hint.textContent = name
+    title.append(hint)
+    draw('line', { x1: 155, x2: 880, y1: bottom, y2: bottom, stroke: '#dbe3de' })
+    const y = (p) => bottom - (58 * p.used) / Math.max(peak, 1)
+    let latest
+    for (const { session, points } of traces) {
+      if (!points.length) continue
+      const last = points.at(-1)
+      if (!latest || last.time > latest.time) latest = last
+      draw('polyline', { points: points.map((p) => scale(p.time) + ',' + y(p)).join(' ') })
+      for (const p of points) {
+        const dot = draw('circle', { cx: scale(p.time), cy: y(p), r: p === last ? 3.5 : 2 })
+        const tip = document.createElementNS(svg.namespaceURI, 'title')
+        tip.textContent = [name, short(session), new Date(p.time).toLocaleString(), tokens(p)].join(
+          ' · ',
+        )
+        dot.append(tip)
+      }
+    }
+    const percent = latest?.window ? ' · ' + Math.round((100 * latest.used) / latest.window) + '%' : ''
+    draw(
+      'text',
+      { x: 6, y: bottom - 15, class: 'axis' },
+      latest ? compact.format(latest.used) + percent : 'No samples',
+    )
+    bottom += 80
+  }
+  panel(
+    'Context usage',
+    small(
+      'Latest tokens per member in this range. Shared scale from 0 to ' +
+        peak.toLocaleString('en') +
+        ' tokens. Hover over a sample for its time and window.',
+    ),
+    svg,
+  )
+}
+
+export function timeline({
+  context,
+  main,
+  groups,
+  label,
+  events,
+  batches: work,
+  controls,
+  openTime,
+  openBoard,
+}) {
   const byName = new Map(groups.map((g) => [g.playbook, g]))
   const who = (e) => {
     const g = byName.get(e.playbook)
@@ -502,29 +593,36 @@ export function timeline({ groups, label, events, batches: work, controls, openT
   const batches = work.map((b) => ({ b, ...timing(b, b.updated) }))
   const focus = batches.find(({ b }) => b.batchId === $('#tools input').value)
   const start = focus?.start ?? Date.parse(events[0].time)
-  const end = focus?.end ?? Date.parse(events.at(-1).time)
+  const lines = contextSeries(groups, label, main, context, person)
+  let end = focus?.end ?? Date.parse(events.at(-1).time)
+  if (!focus && groups.some((g) => g.active)) {
+    for (const line of lines) end = Math.max(end, line.points.at(-1)?.time ?? end)
+  }
   const tick = (t) =>
     clock(t) + (end - start < 10000 ? '.' + String(new Date(t).getMilliseconds()).padStart(3, '0') : '')
   const { svg, draw } = chart(names.length * 45 + 48)
   svg.classList.add('lanes')
   const scale = (t) => 155 + 725 * Math.min(1, Math.max(0, (t - start) / Math.max(end - start, 1)))
   const y = (id) => 50 + names.indexOf(id) * 45
-  const divisions = end - start >= 4 ? 4 : 1
-  for (let i = 0; i <= divisions; i++) {
-    const time = start + ((end - start) * i) / divisions
-    const x = scale(time)
-    const anchor = i === 0 ? 'start' : i === divisions ? 'end' : 'middle'
-    draw('text', { x, y: 18, 'text-anchor': anchor, class: 'axis' }, tick(time))
-    draw('line', {
-      x1: x,
-      x2: x,
-      y1: 30,
-      y2: y(names.at(-1)) + 17,
-      stroke: '#e7ebe9',
-      'stroke-dasharray': '3 4',
-    })
-    if (end <= start) break
+  function axis(draw, bottom) {
+    const divisions = end - start >= 4 ? 4 : 1
+    for (let i = 0; i <= divisions; i++) {
+      const time = start + ((end - start) * i) / divisions
+      const x = scale(time)
+      const anchor = i === 0 ? 'start' : i === divisions ? 'end' : 'middle'
+      draw('text', { x, y: 18, 'text-anchor': anchor, class: 'axis' }, tick(time))
+      draw('line', {
+        x1: x,
+        x2: x,
+        y1: 30,
+        y2: bottom,
+        stroke: '#e7ebe9',
+        'stroke-dasharray': '3 4',
+      })
+      if (end <= start) break
+    }
   }
+  axis(draw, y(names.at(-1)) + 17)
   for (const name of names) {
     const label = draw('text', { x: 6, y: y(name) + 5 }, name.length > 18 ? short(name) : name)
     if (name.length > 18) {
@@ -556,6 +654,7 @@ export function timeline({ groups, label, events, batches: work, controls, openT
       'Select a batch to zoom or a marker to inspect events. Unfinished intervals stop at the last observation.',
     ),
   )
+  contextChart(lines, start, end, scale, axis)
   for (const item of batches) {
     const { b } = item
     if (!names.includes(b.role) || (focus && item !== focus && (item.end <= start || item.start >= end)))

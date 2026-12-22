@@ -573,6 +573,19 @@ pre {
   border-radius: 50%;
   width: 10px;
 }
+.context polyline {
+  stroke: var(--green);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  fill: none;
+}
+.context circle {
+  fill: var(--green);
+}
+.context circle:hover {
+  stroke: #a3d4c2;
+  stroke-width: 4;
+}
 .lanes rect,
 .lanes circle {
   fill: var(--tone);

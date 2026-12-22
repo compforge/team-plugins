@@ -97,6 +97,20 @@ timestamp and details. Links to messages open their originating Board.
 The CLI's `--history` option and the `board_history` tool still return the
 underlying operations in append order.
 
+**Context usage** shares the Activity time axis and batch zoom. Each row shows
+the last sampled token count in range and, when available, its percentage of
+the model window. Hover over a point for the exact numbers. Selecting a
+participant isolates their traces. Main is shared across Playbooks. Replacing a
+member's session starts a separate line. A drop alone does not prove compaction.
+
+When a recorded Codex Timeline is open, the Inspector reads local rollout
+files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`) for the Main
+Session and recorded Codex member bindings. It uses the latest call's
+`last_token_usage.total_tokens` from each `token_count` event. Only timestamps,
+counts and window sizes are retained in memory per session. No rollout text
+is sent to the browser or copied to Teamwork storage. Missing samples leave
+a gap. Other harnesses and Board-only sessions still show Activity.
+
 Each member has its own lane. Two assignments to `developer@api` reuse one
 lane, while `developer@ui` has its own. Both can read the same Board. Use
 **Longest** to jump to the largest queue, pickup or work interval across
