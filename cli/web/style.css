@@ -327,6 +327,21 @@ select {
   min-width: 0;
   text-overflow: ellipsis;
 }
+#time-range {
+  margin-bottom: 18px;
+  gap: 14px;
+}
+#time-range label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+}
+#time-range input {
+  margin: 0;
+  width: auto;
+  min-width: 0;
+}
 #tools {
   margin: 0 0 18px;
   gap: 10px;

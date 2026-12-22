@@ -97,6 +97,12 @@ DSH supports Boards without enabling the recorder.
 ## Reading the timeline
 
 Timeline combines recorded events and Board operations in chronological order.
+Choose **From** and **To** in local time and select **Apply** to fix the
+range for Activity, Context usage and the event list. **15m**, **1h** and
+**6h** follow the latest observation in the selected Playbook scope, including
+when you revisit an old session. **All time** resets the range. Changing
+sessions or Playbooks also resets it.
+
 Filter by participant, zone or event type. To find completed goals, choose
 **Goals** and `board.goal_completed`. Expand an entry to inspect the actor,
 timestamp and details. Links to messages open their originating Board.
@@ -125,7 +131,8 @@ overstate elapsed time.
 
 Select a bar or choose a batch from **Focus batch** to zoom to its interval
 and see concurrent work. The picker includes short batches that overlap at
-the full scale. **Show all** restores the full range. An unfinished interval
+the full scale. Zoom stays inside the selected time range.
+**Show all** returns to that range. Batch durations describe the complete batch. An unfinished interval
 ends at its own activation's last recorded event. Failure before pickup shows time waiting
 for receipt and leaves work unmeasured.
 

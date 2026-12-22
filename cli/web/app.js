@@ -26,6 +26,51 @@ let catalog = [],
   loading = false,
   initialized = false
 
+const timeForm = $('#time-range')
+const from = $('#time-from')
+const to = $('#time-to')
+let range = { minutes: 0 }
+let editing = false
+
+function localTime(ms) {
+  const date = new Date(ms)
+  return new Date(ms - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+}
+
+function showRange(start, end) {
+  for (const button of timeForm.querySelectorAll('[data-minutes]'))
+    button.setAttribute('aria-pressed', String(Number(button.dataset.minutes) === range.minutes))
+  if (editing || document.activeElement === from || document.activeElement === to) return
+  from.value = localTime(start)
+  to.value = localTime(Math.ceil(end / 1000) * 1000)
+}
+
+function applyRange(next) {
+  range = next
+  editing = false
+  to.setCustomValidity('')
+  if (detail.view.batches.some((b) => b.batchId === search.value)) search.value = ''
+  render()
+}
+
+timeForm.oninput = () => {
+  editing = true
+  to.setCustomValidity('')
+}
+timeForm.onsubmit = (event) => {
+  event.preventDefault()
+  const start = Date.parse(from.value)
+  const end = Date.parse(to.value)
+  if (end <= start) {
+    to.setCustomValidity('Choose an end time after the start time.')
+    to.reportValidity()
+    return
+  }
+  applyRange({ start, end })
+}
+for (const button of timeForm.querySelectorAll('[data-minutes]'))
+  button.onclick = () => applyRange({ minutes: Number(button.dataset.minutes) })
+
 async function get(path) {
   const response = await fetch(path)
   if (!response.ok) throw new Error('Unable to read ' + path)
@@ -33,6 +78,11 @@ async function get(path) {
 }
 
 function go(tab, text = '', filters) {
+  if (tab !== 'Timeline' || page !== tab || detail?.filter !== filter) {
+    range = { minutes: 0 }
+    editing = false
+    to.setCustomValidity('')
+  }
   page = tab
   mode = 0
   pending = filters
@@ -152,6 +202,7 @@ function render() {
   $('#tools').hidden = !selected || page === 'Overview'
   $('#kind').hidden = $('#download').hidden = page !== 'Board'
   $('#zone').hidden = page !== 'Timeline'
+  timeForm.hidden = !selected || page !== 'Timeline'
   if (!selected) {
     title.append(
       el('h1', '', 'Teamwork'),
@@ -203,7 +254,10 @@ function render() {
   const ctx = { ...detail.view, controls, openTime, openBoard, harness }
   if (page === 'Overview') overview(ctx)
   if (page === 'Graph') graph(ctx)
-  if (page === 'Timeline') timeline({ ...ctx, main: selected, context: detail.context })
+  if (page === 'Timeline') {
+    timeForm.hidden = !ctx.events.length
+    timeline({ ...ctx, main: selected, context: detail.context, range, showRange })
+  }
   for (const n of content.querySelectorAll('details')) if (expanded.has(n.dataset.id)) n.open = true
 }
 
@@ -279,7 +333,7 @@ async function refresh(navigate = false) {
       $('#notice').textContent = String(e)
       if (navigate) {
         for (const n of [$('#board'), content, $('#title'), $('nav'), $('#metrics')]) n.replaceChildren()
-        $('#tools').hidden = true
+        timeForm.hidden = $('#tools').hidden = true
         $('#title').append(button('← Main Sessions', () => enter(undefined), 'back'))
       }
     }
