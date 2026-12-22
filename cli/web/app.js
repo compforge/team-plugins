@@ -60,16 +60,18 @@ function openBoard(group, id = '', publisher, topic) {
 
 function listing() {
   const cutoff = Date.now() - Number($('#range').value) * 86400000
+  const needle = query.value.trim().toLowerCase()
   const items = catalog.filter(
     (r) =>
       (!playbook.value || playbooks(r).includes(playbook.value)) &&
-      r.session.toLowerCase().includes(query.value.trim().toLowerCase()) &&
+      (r.session.toLowerCase().includes(needle) || r.name?.toLowerCase().includes(needle)) &&
       ($('#range').value === '0' || Date.parse(r.updated) >= cutoff),
   )
   const rows = items.map((r) => {
     const { members, goals, messages } = totals(r)
+    const link = button(r.name ?? r.session, () => enter(r.session), 'link session-id')
     return [
-      button(r.session, () => enter(r.session), 'link session-id'),
+      r.name ? el('div', 'session-label', link, small(r.session)) : link,
       el('div', 'row', ...playbooks(r).map((p) => el('span', 'badge', p))),
       members,
       goals,
@@ -159,9 +161,11 @@ function render() {
     listing()
     return
   }
+  const name = catalog.find((r) => r.session === selected)?.name
+  const heading = el('h1', 'session-title', name ?? selected)
   title.append(
     button('← Main Sessions', () => enter(undefined), 'back'),
-    el('h1', 'session-title', selected),
+    name ? el('div', 'session-label', heading, small(selected)) : heading,
     el('span', 'badge', harness),
   )
   $('nav').replaceChildren(

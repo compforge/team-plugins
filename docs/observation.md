@@ -12,11 +12,17 @@ while visible and reloads changed Boards and recordings. Use Auto-refresh to pau
 ## Main Sessions
 
 The Inspector lists one row per Main Session, most recent first. Search by
-session ID or filter by Playbook and update time. Playbook filters select
+name or session ID, or filter by Playbook and update time. Playbook filters select
 matching sessions. Row totals cover the whole session. A member joining two
 Boards counts once on each. Board counts take precedence over recorded counts
-for the same Playbook. Session names come from the harness ID. The catalog
-omits human prompts, goal text and message bodies.
+for the same Playbook. The catalog omits human prompts, goal text and message bodies.
+
+For Codex, the Inspector shows the current name above the session ID in the
+list and detail view. It reads only the local name index at
+`$CODEX_HOME/session_index.jsonl` (default `~/.codex/session_index.jsonl`).
+Renames appear on refresh without changing activity order. Names stay in
+memory and never enter Boards or observation logs. Other harnesses and
+sessions without a readable name show the ID alone.
 
 Select a session to open **Overview**, or go directly with
 `teamwork view <session>`. **Overview**, **Graph** and **Timeline** cover all
