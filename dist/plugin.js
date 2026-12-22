@@ -1509,7 +1509,7 @@ async function writersFor(files, filename, topics, links) {
 function executionConfig(value) {
   const data = mapping(value);
   for (const key of Object.keys(data)) {
-    if (key !== "model" && key !== "profile")
+    if (key !== "model" && key !== "harness")
       throw new Error("Unknown execution config field " + key);
     required(data[key], key);
   }
@@ -2005,7 +2005,13 @@ function state(db, scope, playbook) {
   const meta = info(db);
   if (!meta)
     throw new Error("No saved Board");
-  const members = JSON.parse(meta.members);
+  const stored = JSON.parse(meta.members);
+  const sessions2 = /* @__PURE__ */ new Map();
+  const members = stored.map(({ sessionRef, ...member }) => {
+    if (sessionRef)
+      sessions2.set(member.identity, sessionRef);
+    return member;
+  });
   if (!active(meta.owner))
     for (const member of members) {
       member.state = "idle";
@@ -2034,12 +2040,39 @@ function state(db, scope, playbook) {
     members,
     goals
   };
-  return { board, lastGoalTime };
+  return { board, lastGoalTime, sessions: sessions2 };
+}
+function dirs(path) {
+  if (!existsSync(path))
+    return [];
+  return readdirSync(path, { withFileTypes: true }).filter((entry) => entry.isDirectory() && segment.test(entry.name)).map((entry) => entry.name);
+}
+function listBoards(harness, mainSession) {
+  const boards = [];
+  for (const session of mainSession === void 0 ? dirs(directory(harness)) : [mainSession]) {
+    const scope = { harness, session };
+    for (const playbook of dirs(directory(harness, session))) {
+      if (!existsSync(join2(directory(harness, session, playbook), "board.sqlite")))
+        continue;
+      const db = open(scope, playbook, true);
+      try {
+        if (!db.prepare("SELECT name FROM sqlite_master WHERE name='board'").get())
+          continue;
+        const meta = info(db);
+        if (meta)
+          boards.push({ ...scope, playbook, updated: meta.updated, activationId: meta.activationId });
+      } finally {
+        db.close();
+      }
+    }
+  }
+  return boards.sort((a, b2) => b2.updated.localeCompare(a.updated));
 }
 var BoardStore = class {
   scope;
   playbook;
   db;
+  sessions = /* @__PURE__ */ new Map();
   constructor(scope, playbook, activationId) {
     this.scope = scope;
     this.playbook = playbook;
@@ -2062,7 +2095,8 @@ var BoardStore = class {
   restore() {
     if (!this.scope)
       return;
-    const { board, lastGoalTime } = state(this.db, this.scope, this.playbook);
+    const { board, lastGoalTime, sessions: sessions2 } = state(this.db, this.scope, this.playbook);
+    this.sessions = sessions2;
     const latest = this.db.prepare("SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind)").all();
     return { ...board, lastGoalTime, latest };
   }
@@ -2088,7 +2122,7 @@ var BoardStore = class {
     try {
       if (operation2)
         this.db.prepare("INSERT INTO operations(payload) VALUES(?)").run(JSON.stringify(operation2));
-      this.db.prepare("UPDATE board SET updated=?,members=? WHERE id=1").run(updated, JSON.stringify(members));
+      this.db.prepare("UPDATE board SET updated=?,members=? WHERE id=1").run(updated, JSON.stringify(members.map((member) => ({ ...member, sessionRef: this.sessions.get(member.identity) }))));
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");
@@ -2629,19 +2663,64 @@ var PlaybookRun = class {
       input
     ].filter(Boolean).join("\n");
   }
+  sessionTarget(m2, backend) {
+    const { harness, model } = m2.role.config;
+    return {
+      backend,
+      harness: harness && harness !== "native" ? harness : backend,
+      model: model ?? (backend === "acp" ? void 0 : this.host.nativeModel),
+      cwd: this.host.cwd
+    };
+  }
+  /** A returning child must never claim a different member's invitation. */
+  canBindSession(id, backend, session) {
+    for (const ref of this.store.sessions.values()) {
+      if (ref.id === session && ref.backend === backend)
+        return this.previousSession(id, backend) === session;
+    }
+    return true;
+  }
+  /**
+   * @spec One private session reference per Board member. Only a compatible host may try it.
+   * @case id=resume-member,desc=Main reopens its Board,expect=the same member can resume without replaying work
+   * @link docs/sessions.md#reopening-a-board
+   */
+  previousSession(id, backend) {
+    const m2 = this.member(id);
+    if (!m2.joinedAt)
+      return;
+    const ref = this.store.sessions.get(this.identity(m2));
+    if (!ref || ref.backend !== backend)
+      return;
+    const target = this.sessionTarget(m2, backend);
+    if (ref.harness === target.harness && ref.model === target.model && ref.cwd === target.cwd)
+      return ref.id;
+  }
   bound(role, backend, session) {
     const m2 = this.members.get(role);
     if (this.closed || !m2)
       return;
     const time = (/* @__PURE__ */ new Date()).toISOString();
+    const key = this.identity(m2);
+    const prior = this.store.sessions.get(key);
+    if (prior && (!session || this.previousSession(role, backend) !== session))
+      this.notice(role + " started a fresh session. Check prior effects and supply missing context.");
+    if (session)
+      this.store.sessions.set(key, { id: session, ...this.sessionTarget(m2, backend) });
+    else
+      this.store.sessions.delete(key);
     if (!m2.joinedAt) {
       m2.joinedAt = time;
       this.operation(m2, "members", "join", void 0, time);
-    }
+    } else
+      this.store.save(this.roster());
     this.record({ type: "member.bound", role, backend, session }, time);
   }
   released(role, session) {
     if (this.closed || !this.members.has(role))
+      return;
+    const key = this.identity(this.member(role));
+    if (this.store.sessions.get(key)?.id !== session)
       return;
     this.record({ type: "member.released", role, session });
     this.host.log("member released", role + " session=" + session);
@@ -3146,16 +3225,16 @@ async function listenMcp(create) {
   }
 }
 
-// ../acp/dist/profiles.js
+// ../acp/dist/harnesses.js
 import { readFile as readFile2 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import { join as join4 } from "node:path";
 import { z as z3 } from "zod";
 var config = z3.strictObject({
-  profiles: z3.record(z3.string().min(1), z3.array(z3.string().min(1)).min(1)).default({}),
+  harnesses: z3.record(z3.string().min(1), z3.array(z3.string().min(1)).min(1)).default({}),
   roles: z3.record(z3.string(), z3.unknown()).default({})
 });
-async function resolveProfiles(playbook, file = join4(homedir3(), ".teamwork", "config.json")) {
+async function resolveHarnesses(playbook, host, file = join4(homedir3(), ".teamwork", "config.json")) {
   let source = "{}";
   try {
     source = await readFile2(file, "utf8");
@@ -3167,10 +3246,10 @@ async function resolveProfiles(playbook, file = join4(homedir3(), ".teamwork", "
   try {
     parsed = config.parse(JSON.parse(source));
   } catch (error) {
-    throw new Error("Invalid host profiles in " + file, { cause: error });
+    throw new Error("Invalid Teamwork configuration in " + file, { cause: error });
   }
-  const { profiles, roles } = parsed;
-  if (Object.hasOwn(profiles, "native"))
+  const { harnesses, roles } = parsed;
+  if (Object.hasOwn(harnesses, "native"))
     throw new Error(file + ": native is reserved for host subagents");
   const commands = /* @__PURE__ */ new Map();
   for (const role of playbook.roles.values()) {
@@ -3179,12 +3258,12 @@ async function resolveProfiles(playbook, file = join4(homedir3(), ".teamwork", "
     role.config = { ...role.config, ...override };
     if (delegationDisabled(playbook, role))
       continue;
-    const profile = role.config.profile;
-    if (profile === void 0 || profile === "native")
+    const harness = role.config.harness;
+    if (harness === void 0 || harness === "native" || harness === host)
       continue;
-    if (!Object.hasOwn(profiles, profile))
-      throw new Error(key + " requires an available ACP profile: " + profile);
-    commands.set(role.id, profiles[profile]);
+    if (!Object.hasOwn(harnesses, harness))
+      throw new Error(key + " requires an ACP command for harness " + harness);
+    commands.set(role.id, harnesses[harness]);
   }
   return commands;
 }
@@ -3195,7 +3274,7 @@ function batchPrompt(batchId, input) {
 }
 var MemberError = class extends Error {
 };
-async function connect(seat, cwd, command, onError) {
+async function connect(seat, cwd, command, onError, signal) {
   const relay2 = await serveMember(seat);
   const records = /* @__PURE__ */ new Map();
   try {
@@ -3224,11 +3303,21 @@ async function connect(seat, cwd, command, onError) {
       }
     };
     try {
-      const handle = await acp.ensureSession({
+      const resumeSessionId = seat.run.previousSession(seat.id, "acp");
+      const open2 = (resumeSessionId2) => acp.ensureSession({
+        resumeSessionId: resumeSessionId2,
         sessionKey: seat.run.id + "-" + seat.id,
         agent: "teamwork",
         mode: "persistent"
       });
+      const handle = await open2(resumeSessionId).catch((error) => {
+        signal.throwIfAborted();
+        if (!resumeSessionId)
+          throw error;
+        onError(seat.id + " could not resume ACP session: " + diagnostic(error));
+        return open2();
+      });
+      signal.throwIfAborted();
       const model = seat.run.role(seat.id).config.model;
       if (model) {
         try {
@@ -3239,16 +3328,19 @@ async function connect(seat, cwd, command, onError) {
           throw new MemberError(seat.id + " could not select ACP model " + model, { cause: error });
         }
       }
-      seat.run.bound(seat.id, "acp", handle.agentSessionId ?? handle.backendSessionId ?? handle.sessionKey);
+      const session = handle.backendSessionId;
+      seat.run.bound(seat.id, "acp", session);
       return {
+        session,
+        resumed: !!resumeSessionId && session === resumeSessionId,
         close,
-        async invoke(text, signal) {
-          signal.throwIfAborted();
+        async invoke(text, signal2) {
+          signal2.throwIfAborted();
           seat.run.received(seat.id);
           const turn = acp.startTurn({
             handle,
             text,
-            signal,
+            signal: signal2,
             mode: "prompt",
             requestId: randomUUID4(),
             timeoutMs: 18e5
@@ -3309,7 +3401,7 @@ function memberSessions(onError) {
       let session = group.get(memberId);
       const first = !session;
       if (!session) {
-        session = { cwd, client: connect({ id: memberId, run }, cwd, command, onError) };
+        session = { cwd, client: connect({ id: memberId, run }, cwd, command, onError, active2) };
         group.set(memberId, session);
       }
       if (session.cwd !== cwd)
@@ -3319,14 +3411,21 @@ function memberSessions(onError) {
         throw error;
       });
       try {
-        const prompt = first ? run.newSessionPrompt(memberId, instructions + "\n\n" + input) : input;
+        let prompt = input;
+        if (first) {
+          prompt = instructions + "\n\n" + input;
+          if (!client.resumed)
+            prompt = run.newSessionPrompt(memberId, prompt);
+        }
         return await client.invoke(prompt, active2);
       } catch (error) {
         if (clients.has(run)) {
+          if (client.session)
+            run.released(memberId, client.session);
           group.delete(memberId);
           await client.close().catch(onError);
         }
-        throw new MemberError(diagnostic(error) + " The next batch will start a fresh ACP session. Check side effects and supply any missing context.", { cause: error });
+        throw new MemberError(diagnostic(error) + " Check side effects before continuing. Only new work will reconnect.", { cause: error });
       }
     }
   };
@@ -3345,7 +3444,7 @@ import { delegationDepthOf } from "@deepseek-ai/dsh-subagent";
 function acpProvider(ctx) {
   const jobs = /* @__PURE__ */ new Map();
   const provider = "teamwork-acp";
-  const sessions2 = memberSessions((error) => ctx.logger.warn("teamwork ACP shutdown: %o", error));
+  const sessions2 = memberSessions((error) => ctx.logger.warn("teamwork ACP: %o", error));
   const closing = /* @__PURE__ */ new Set();
   ctx.subagents.registerProvider({
     name: provider,
@@ -3449,7 +3548,7 @@ function nativeSessions(ctx, guidance2) {
     ctx.logger.info("teamwork exit %s", run.id);
   }
   async function activate(parent, playbook, goal, signal) {
-    const commands = await resolveProfiles(playbook);
+    const commands = await resolveHarnesses(playbook, "dsh");
     signal.throwIfAborted();
     if (seat(parent)) throw new Error("Exit the current Playbook before activating another");
     const spawn = ctx.subagents.getProvider("spawn");
@@ -3467,8 +3566,15 @@ function nativeSessions(ctx, guidance2) {
           role.id + " uses a fresh DSH session for each batch. Include any necessary context in follow-ups."
         );
     }
-    const sessions2 = /* @__PURE__ */ new Map();
+    function bind(id, memberId) {
+      children.set(id, { run, id: memberId });
+      const ids = owned.get(parent) ?? /* @__PURE__ */ new Set();
+      owned.set(parent, ids);
+      ids.add(id);
+    }
     const host = {
+      cwd: ctx.workingDirectory.get(parent.session),
+      nativeModel: parent.model.current()?.model,
       async run(role, task, signal2, batchId, memberId) {
         signal2.throwIfAborted();
         const input = batchPrompt(batchId, task);
@@ -3478,14 +3584,20 @@ function nativeSessions(ctx, guidance2) {
           const instructions = guidance2({ run, id: memberId }, skills) + "\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.";
           return acp.dispatch(parent, run, memberId, command, input, instructions, signal2);
         }
-        const previous = sessions2.get(memberId);
-        if (previous) {
+        const saved = reusable && run.previousSession(memberId, "dsh");
+        if (saved) {
+          const previous = SessionId2(saved);
+          const restoring = !children.has(previous);
+          if (restoring) bind(previous, memberId);
           const child = children.get(previous);
           const pending = Promise.withResolvers();
           child.pending = pending;
           try {
             const [, result] = await Promise.all([
-              ctx.subagents.sendMessage(parent, previous, [{ type: "text", text: input }], { signal: signal2 }).then(() => run.received(memberId)),
+              ctx.subagents.sendMessage(parent, previous, [{ type: "text", text: input }], { signal: signal2 }).then(() => {
+                if (restoring) run.bound(memberId, "dsh", previous);
+                run.received(memberId);
+              }),
               pending.promise
             ]);
             if (result.stopReason !== "completed")
@@ -3496,7 +3608,7 @@ function nativeSessions(ctx, guidance2) {
               throw error;
             signal2.throwIfAborted();
             children.delete(previous);
-            sessions2.delete(memberId);
+            run.released(memberId, previous);
             ctx.logger.warn(
               "teamwork %s %s replacing DSH session %s: %s",
               run.id,
@@ -3512,10 +3624,7 @@ function nativeSessions(ctx, guidance2) {
           }
         }
         const childId = SessionId2(randomUUID6());
-        children.set(childId, { run, id: memberId });
-        const ids = owned.get(parent) ?? /* @__PURE__ */ new Set();
-        owned.set(parent, ids);
-        ids.add(childId);
+        bind(childId, memberId);
         try {
           const text = run.newSessionPrompt(memberId, input);
           const activation = await ctx.subagents.startActivation({
@@ -3529,7 +3638,6 @@ function nativeSessions(ctx, guidance2) {
             delivery: "caller",
             maxDepth: ctx.subagents.resolveMaxDepth()
           });
-          if (reusable) sessions2.set(memberId, childId);
           run.bound(memberId, "dsh", childId);
           run.received(memberId);
           const result = await activation.result;
@@ -3537,7 +3645,8 @@ function nativeSessions(ctx, guidance2) {
             throw new Error(memberId + " stopped: " + result.stopReason);
           return result.output.filter((b2) => b2.type === "text").map((b2) => b2.text).join("\n");
         } finally {
-          if (!sessions2.has(memberId)) children.delete(childId);
+          if (!reusable || run.closed || run.previousSession(memberId, "dsh") !== childId)
+            children.delete(childId);
         }
       },
       notify(text, kind) {
@@ -3719,9 +3828,12 @@ function apply(ctx) {
   }
   tool(
     "playbook_list",
-    "List each Playbook once with layers in priority order and report discovery errors.",
+    "List Playbooks with layers, discovery errors and saved Board names for this Main session.",
     {},
-    (agent) => refresh(agent)
+    async (agent) => ({
+      ...await refresh(agent),
+      boards: listBoards("dsh", agent.id).map((b2) => b2.playbook)
+    })
   );
   tool(
     "playbook_activate",
