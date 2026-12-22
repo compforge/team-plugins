@@ -49,7 +49,9 @@ result to its original assignment and revision.
    two developers, within maxMembers. Track handles by full address, such as
    developer@api. The first member assigned to a role receives its subscription
    notifications. If a subscription starts a member, its name matches the role.
-   Use board_update_goals when the user changes near-term priorities.
+   Use board_add_goal for shared work. Keep several goals open when useful.
+   At maxGoals, finish existing work before taking on more. Copy text and
+   createdAt from board_goals into board_complete_goal for finished work.
    Check native bindings after delegation, answers, team_status and team_wait.
    Use Codex spawn_agent once per new invitation, even if it appears again.
    When spawn_agent accepts task_name, use the supplied taskName so native

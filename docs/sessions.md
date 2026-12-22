@@ -101,8 +101,8 @@ the Board.
 All participants can check `board_members` for joined members and
 `board_goals` for current priorities. Call `bound` on a successful binding
 and `received` when the member receives the batch. A new binding alone
-leaves the last wake time unchanged. The Leader uses `board_update_goals`
-to replace priorities or clear them with `goals: []`. Only publishing a
+leaves the last wake time unchanged. The Leader uses `board_add_goal`
+and `board_complete_goal` to keep several goals in progress. Only publishing a
 message can wake subscribers.
 
 `Host.run` covers one batch through the end of the member turn. Returning

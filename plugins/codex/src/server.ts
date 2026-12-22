@@ -325,12 +325,21 @@ server.registerTool(
   },
 )
 server.registerTool(
-  'board_update_goals',
+  'board_add_goal',
   {
-    description: 'Leader only. Replace near-term goals for this activation. Send [] to clear them.',
-    inputSchema: z.strictObject({ goals: z.array(str) }),
+    description:
+      'Leader only. Append one shared goal without changing earlier entries or waking members.',
+    inputSchema: z.strictObject({ text: str }),
   },
-  ({ goals }, ctx) => output({ goals: active(ctx).run.board.updateGoals('leader', goals) }),
+  ({ text }, ctx) => output(active(ctx).run.board.addGoal('leader', text)),
+)
+server.registerTool(
+  'board_complete_goal',
+  {
+    description: 'Leader only. Remove one finished goal. Copy its text and createdAt from board_goals.',
+    inputSchema: z.strictObject({ text: str, createdAt: str }),
+  },
+  (goal, ctx) => output(active(ctx).run.board.completeGoal('leader', goal)),
 )
 boardTools(server, (ctx) => children.forward(ctx) ?? { run: active(ctx).run, id: 'leader' })
 

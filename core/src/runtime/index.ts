@@ -101,15 +101,16 @@ export class TeamRun {
             topic: post.topic,
           })
       },
-      (event) =>
+      (event, time) =>
         this.record(
-          event.type === 'board.goals'
+          event.type === 'board.goal_added' || event.type === 'board.goal_completed'
             ? event
             : { ...event, batchId: this.members.get(event.role)?.batchId },
+          time,
         ),
     )
     if (host.observe) this.record(activationEvent(team, limit))
-    this.board.updateGoals('leader', [goal])
+    this.board.addGoal('leader', goal)
   }
   /**
    * @spec A binding or receipt admits a member. Only receipt advances its last wake time.
@@ -329,6 +330,7 @@ export class TeamRun {
       team: this.team.name,
       activation: this.id,
       goal: this.goal,
+      maxGoals: this.board.maxGoals,
       maxMembers: this.team.config.maxMembers,
       covering: this.covering?.id,
 

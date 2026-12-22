@@ -6,11 +6,30 @@
 export class TeamError extends Error {
   private constructor(
     readonly code:
-      'MEMBER_QUOTA_EXCEEDED' | 'DISPATCH_BUDGET_EXHAUSTED' | 'UNKNOWN_ROLE' | 'UNKNOWN_MEMBER',
+      | 'GOAL_QUOTA_EXCEEDED'
+      | 'UNKNOWN_GOAL'
+      | 'MEMBER_QUOTA_EXCEEDED'
+      | 'DISPATCH_BUDGET_EXHAUSTED'
+      | 'UNKNOWN_ROLE'
+      | 'UNKNOWN_MEMBER',
     message: string,
   ) {
     super(`[${code}] ${message}`)
     this.name = 'TeamError'
+  }
+
+  static goalQuota(max: number) {
+    return new TeamError(
+      'GOAL_QUOTA_EXCEEDED',
+      `Team maxGoals=${max}. Finish an existing goal before adding another. Use board_goals and board_complete_goal only for finished work.`,
+    )
+  }
+
+  static unknownGoal() {
+    return new TeamError(
+      'UNKNOWN_GOAL',
+      'Check board_goals for the exact text and createdAt of an open goal.',
+    )
   }
 
   static memberQuota(

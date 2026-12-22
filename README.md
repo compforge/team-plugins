@@ -33,6 +33,10 @@ within that total. Omit either limit to leave that scope uncapped. Zero
 disables members in that scope. The Leader can [cover a role temporarily](docs/architecture.md#from-an-inbox-to-a-turn)
 as work arises.
 
+Use `maxGoals` in the Team configuration to limit open goals. The default
+is five, including the initial goal. At capacity the Leader must finish
+an existing goal before adding another.
+
 Set `{"model":"fast-model"}` in `roles/steward/config.json`, replacing the
 example with an available model ID. An optional `profile` selects a local
 ACP adapter or `native`. Omit the file or use `{}` to inherit defaults.

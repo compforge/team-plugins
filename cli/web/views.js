@@ -23,7 +23,7 @@ function boardTime(value) {
 }
 
 // @spec Only a single activation owns a roster and goals. Message filters never alter either.
-// @case id=goals-omitted,desc=`update recorded without content`,expect=`do not claim goals were cleared`
+// @case id=goals-omitted,desc=`only metadata recorded`,expect=`show the creation time without goal text`
 // @link docs/observation.md#reading-the-board
 export function boardHeader({ run, openTime }, count) {
   const box = $('#board')
@@ -51,10 +51,17 @@ export function boardHeader({ run, openTime }, count) {
       : small('No members recorded.'),
   )
   const goals = el('section', 'panel', el('h2', '', 'Goals'))
-  if (!run.goals) goals.append(small(run.goalsUpdatedAt ? 'Content omitted' : 'No goals recorded.'))
-  else if (!run.goals.length) goals.append(small('Goals cleared.'))
-  else goals.append(el('ol', '', ...run.goals.map((goal) => el('li', '', goal))))
-  if (run.goalsUpdatedAt) goals.append(el('small', '', 'Updated · ', boardTime(run.goalsUpdatedAt)))
+  if (!run.goals.length) goals.append(small('No open goals recorded.'))
+  else
+    goals.append(
+      el(
+        'ol',
+        '',
+        ...run.goals.map((goal) =>
+          el('li', '', el('small', '', boardTime(goal.createdAt)), ' ', goal.text ?? 'Content omitted'),
+        ),
+      ),
+    )
   box.append(el('div', 'zones', members, goals), el('h2', '', 'Messages'))
 }
 

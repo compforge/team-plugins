@@ -48,10 +48,13 @@ The Leader and every member can read three zones in the active Board.
 - **Members** — `board_members` lists members who have joined, with their
   addresses, roles, states, join times and last wake times. Binding a member
   can precede its first wake. Receiving a batch advances its last wake time.
-- **Goals** — `board_goals` returns the current priorities. They start with the
-  shared activation goal. Only the Leader can replace them with
-  `board_update_goals({goals: ["Verify the CSV fix"]})` or clear them with
-  `{goals: []}`. The activation goal stays fixed.
+- **Goals** — `board_goals` lists open goals in creation order, starting
+  with the activation goal. Each has only `text` and `createdAt`. Only the
+  Leader can use `board_add_goal({text: "Verify the CSV fix"})` and pass
+  an exact entry to `board_complete_goal` when finished. Team `maxGoals`
+  is a positive safe integer, default 5. When full, adding a goal fails
+  without removing an older one. Goals can coexist. Participants decide
+  from context which still apply.
 - **Messages** — roles publish original evidence through their declared
   tools. Only these posts can trigger topic subscriptions.
 
@@ -145,6 +148,8 @@ same code in brackets so text-only hosts preserve it.
 
 | Code | What the Leader can do |
 | --- | --- |
+| `GOAL_QUOTA_EXCEEDED` | Finish an existing goal before adding another. |
+| `UNKNOWN_GOAL` | Read the exact open entry from `board_goals`. |
 | `MEMBER_QUOTA_EXCEEDED` | Check the Team or role limit, reuse a member in that role or cover the task. |
 | `DISPATCH_BUDGET_EXHAUSTED` | Inspect the paused queue and report the blocker. Reusing a name cannot restore dispatches. |
 | `UNKNOWN_ROLE` | Choose a role declared by the active Team. |

@@ -94,7 +94,8 @@ export function apply(ctx: Context) {
             'team_cover',
             'team_delegate',
             'team_answer',
-            'board_update_goals',
+            'board_add_goal',
+            'board_complete_goal',
           ]
         : ['team_ask']
     const tools = Array.from(s.run.role(s.id).writers.values(), (writer): ToolDefinition => ({
@@ -235,15 +236,21 @@ export function apply(ctx: Context) {
     const { run, id } = active(agent)
     return { members: run.board.members(id) }
   })
-  tool('board_goals', 'Read the current near-term goals.', {}, (agent) => {
+  tool('board_goals', 'Read open goals in creation order. Several can apply at once.', {}, (agent) => {
     const { run, id } = active(agent)
     return { goals: run.board.goals(id) }
   })
   tool(
-    'board_update_goals',
-    'Replace near-term goals for this activation. Send [] to clear them.',
-    { goals: { type: 'array', items: { type: 'string' }, required: true } },
-    (agent, { goals }) => ({ goals: leader(agent).board.updateGoals('leader', goals) }),
+    'board_add_goal',
+    'Append one shared goal without changing earlier entries or waking members.',
+    { text: { type: 'string', required: true } },
+    (agent, { text }) => leader(agent).board.addGoal('leader', text),
+  )
+  tool(
+    'board_complete_goal',
+    'Remove one finished goal. Copy its text and createdAt from board_goals.',
+    { text: { type: 'string', required: true }, createdAt: { type: 'string', required: true } },
+    (agent, goal) => leader(agent).board.completeGoal('leader', goal),
   )
   tool(
     'board_list',

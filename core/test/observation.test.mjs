@@ -94,7 +94,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
     const members = run.board.members('leader')
     const [legacy] = summarize(events.filter((e) => !e.type.startsWith('board.')))
     assert.deepEqual(legacy.roster, members)
-    assert.equal(legacy.goalsUpdatedAt, undefined)
+    assert.deepEqual(legacy.goals, [])
     return members
   }
   const api = run.delegate('developer', 'test', 'api')
@@ -139,7 +139,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
   assert.deepEqual(run.board.members(api), check())
 })
 
-test('goal snapshots distinguish cleared, omitted and unrecorded content', async (t) => {
+test('goal history replays creation times and completion without disclosing omitted text', async (t) => {
   await fixture(t)
   const team = await loadTeam({
     source: 'project',
@@ -157,25 +157,19 @@ test('goal snapshots distinguish cleared, omitted and unrecorded content', async
     notify() {},
     log() {},
   })
-  run.board.updateGoals('leader', ['updated goal'])
-  run.board.updateGoals('leader', [])
+  const entry = run.board.addGoal('leader', 'updated goal')
+  run.board.completeGoal('leader', run.board.goals('leader')[0])
   run.close()
   await Promise.all([full.flush(), metadata.flush()])
   const { events } = await readEvents('codex', 'full')
-  const updates = events.filter((e) => e.type === 'board.goals')
-  assert.deepEqual(
-    updates.map((e) => e.input),
-    [['shared initial goal'], ['updated goal'], []],
-  )
-  assert.deepEqual(summarize(events)[0].goals, [])
+  assert.deepEqual(summarize(events)[0].goals, [entry])
   const { events: omitted } = await readEvents('codex', 'metadata')
   assert.doesNotMatch(JSON.stringify(omitted), /shared initial goal|updated goal|"input"/)
   const [summary] = summarize(omitted)
-  assert.equal(summary.goals, undefined)
-  assert.equal(summary.goalsUpdatedAt, updates.at(-1).time)
+  assert.deepEqual(JSON.parse(JSON.stringify(summary.goals)), [{ createdAt: entry.createdAt }])
   assert.equal(summary.posts, 0)
   assert.equal(summary.dispatches, 0)
-  assert.equal(summarize([events[0]])[0].goalsUpdatedAt, undefined)
+  assert.deepEqual(summarize([events[0]])[0].goals, [])
 })
 
 test('recording is private, tolerates an incomplete UTF-8 tail and isolates sessions', async (t) => {

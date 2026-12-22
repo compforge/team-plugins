@@ -29,10 +29,10 @@ Open **Board** inside an activation to see all three zones.
   session binding or batch receipt marks when a member joined. **Last wake**
   shows the latest batch receipt. A dash means no receipt was recorded.
   Select a member ID to see its events in the timeline.
-- **Goals** starts with the activation goal. The Leader can replace this list.
-  _Goals cleared_ means the Leader set an empty list. _Content omitted_ means
-  an update was recorded without its contents. Older recordings without goal
-  events show _No goals recorded_.
+- **Goals** shows open goals with their creation times. In metadata mode
+  only the time is retained. Each addition records the shared text once
+  in full mode. Completion records the entry’s zero-based position among
+  open goals at that moment. Replay preserves the order of remaining entries.
 - **Messages** shows accepted posts in time order. Filter by publisher or
   topic, search any recorded field, copy a post or export visible messages as
   Markdown. The filters and export apply only to messages. Feed renders local
@@ -161,6 +161,6 @@ includes all activations in the session. Pass the full activation ID from
 `stats` to select one. JSON includes readers and triggered batches matched
 within the originating activation. Treat exports as private.
 
-`stats` reports one summary per activation, including `roster` and the latest
-`goals` and `goalsUpdatedAt` when recorded. `tail` prints complete JSON records
+`stats` reports one summary per activation, including `roster` and open
+`goals` when recorded. `tail` prints complete JSON records
 from the beginning and follows new appends until interrupted.

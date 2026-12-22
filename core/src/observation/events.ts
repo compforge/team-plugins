@@ -24,7 +24,8 @@ export type Observation =
       budget: number
       maxMembers?: number
     }
-  | { type: 'board.goals'; role: 'leader'; input?: string[] }
+  | { type: 'board.goal_completed'; role: 'leader'; index: number }
+  | { type: 'board.goal_added'; role: 'leader'; input?: string }
   | { type: 'team.closed'; reason: string }
   | { type: 'user.input' }
   | {
@@ -88,7 +89,7 @@ export function activationEvent(team: Team, limit: number): Observation {
   )
   const specHash = createHash('sha256')
     .update(JSON.stringify([team.authority, definition]))
-    .update(team.config.maxMembers === undefined ? '' : JSON.stringify(team.config))
+    .update(JSON.stringify(team.config))
     .digest('hex')
   return {
     type: 'team.activated',

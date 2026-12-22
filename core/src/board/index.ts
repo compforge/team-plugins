@@ -1,3 +1,4 @@
+import { TeamError } from '../errors.js'
 import { randomUUID } from 'node:crypto'
 import { required, type Team, type Role } from '../loader/index.js'
 
@@ -23,6 +24,11 @@ export interface BoardMember {
   lastWakeAt?: string
 }
 
+export interface Goal {
+  text: string
+  createdAt: string
+}
+
 export interface Post {
   id: string
   topic: string
@@ -37,7 +43,9 @@ export interface Post {
  * @link docs/architecture.md#board-contract
  */
 export class TeamBoard {
-  private recentGoals: string[] = []
+  readonly maxGoals: number
+  private readonly openGoals: Goal[] = []
+  private lastGoalTime = -1
   private readonly posts = new Map<string, Post>()
   private readonly topics = new Map<string, Set<Role>>()
   constructor(
@@ -49,9 +57,14 @@ export class TeamBoard {
     private reserveSubscribers: (missing: Role[]) => void,
     private deliver: (id: string, post: Post, roles: string[]) => void,
     private record: (
-      event: Extract<Observation, { type: 'board.published' | 'board.read' | 'board.goals' }>,
+      event: Extract<
+        Observation,
+        { type: 'board.published' | 'board.read' | 'board.goal_added' | 'board.goal_completed' }
+      >,
+      time?: string,
     ) => void,
   ) {
+    this.maxGoals = team.config.maxGoals ?? 5
     const roles = [team.leader, ...team.roles.values()]
     for (const role of roles)
       for (const writer of role.writers.values()) this.topics.set(writer.topic, new Set())
@@ -68,16 +81,34 @@ export class TeamBoard {
   goals(id: string) {
     this.role(id)
     this.record({ type: 'board.read', role: id, via: 'goals', postIds: [] })
-    return [...this.recentGoals]
+    return structuredClone(this.openGoals)
   }
 
-  updateGoals(id: string, goals: string[]) {
+  /** @spec Goal order records what was added, without inferring which goals still apply.
+   * @case id=coexisting-goals,desc=`Leader adds a second goal`,expect=`both remain visible without waking anyone`
+   * @link docs/architecture.md#board-contract
+   */
+  addGoal(id: string, text: string) {
     this.role(id)
-    if (id !== 'leader') throw new Error('Only the Leader can update Board goals')
-    if (!Array.isArray(goals)) throw new Error('Expected a list of goals')
-    this.recentGoals = Array.from(goals, (goal) => required(goal, 'goal'))
-    this.record({ type: 'board.goals', role: id, input: [...this.recentGoals] })
-    return [...this.recentGoals]
+    if (id !== 'leader') throw new Error('Only the Leader can add Board goals')
+    required(text, 'goal')
+    if (this.openGoals.length >= this.maxGoals) throw TeamError.goalQuota(this.maxGoals)
+    // A completion references text and createdAt. Never reuse a timestamp, even after removal.
+    this.lastGoalTime = Math.max(Date.now(), this.lastGoalTime + 1)
+    const goal = { text, createdAt: new Date(this.lastGoalTime).toISOString() }
+    this.openGoals.push(goal)
+    this.record({ type: 'board.goal_added', role: id, input: goal.text }, goal.createdAt)
+    return { ...goal }
+  }
+
+  completeGoal(id: string, goal: Goal) {
+    this.role(id)
+    if (id !== 'leader') throw new Error('Only the Leader can complete Board goals')
+    const index = this.openGoals.findIndex((g) => g.createdAt === goal.createdAt && g.text === goal.text)
+    if (index < 0) throw TeamError.unknownGoal()
+    const [completed] = this.openGoals.splice(index, 1)
+    this.record({ type: 'board.goal_completed', role: id, index })
+    return completed!
   }
 
   publish(id: string, name: string, input: unknown) {

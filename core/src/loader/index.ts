@@ -17,6 +17,7 @@ export interface ExecutionConfig {
   model?: string
 }
 export interface TeamConfig {
+  maxGoals?: number
   maxMembers?: number
 }
 export interface RoleConfig extends ExecutionConfig {
@@ -219,8 +220,16 @@ function memberLimit(value: unknown) {
 function teamConfig(value: unknown): TeamConfig {
   const data = mapping(value)
   for (const key of Object.keys(data))
-    if (key !== 'maxMembers') throw new Error('Unknown Team config field ' + key)
-  return Object.hasOwn(data, 'maxMembers') ? { maxMembers: memberLimit(data.maxMembers) } : {}
+    if (key !== 'maxMembers' && key !== 'maxGoals') throw new Error('Unknown Team config field ' + key)
+  const config: TeamConfig = {}
+  if (Object.hasOwn(data, 'maxMembers')) config.maxMembers = memberLimit(data.maxMembers)
+  if (Object.hasOwn(data, 'maxGoals')) {
+    const { maxGoals } = data
+    if (typeof maxGoals !== 'number' || !Number.isSafeInteger(maxGoals) || maxGoals < 1)
+      throw new Error('Expected a positive safe integer for maxGoals')
+    config.maxGoals = maxGoals
+  }
+  return config
 }
 
 export function roleConfig(value: unknown): RoleConfig {

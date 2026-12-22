@@ -141,7 +141,7 @@ test('execution overrides cannot set role limits', () => {
   assert.throws(() => roleConfig({ maxMembers: 1, command: 'invalid' }), /command/)
 })
 
-test('optional Team config validates only maxMembers and changes the recorded definition', async (t) => {
+test('optional Team config validates both limits and changes the recorded definition', async (t) => {
   const directory = await folder(t)
   await cp(example.directory, directory, { recursive: true })
   const file = join(directory, 'config.json')
@@ -149,7 +149,13 @@ test('optional Team config validates only maxMembers and changes the recorded de
   const baseline = await load()
   assert.deepEqual(baseline.config, {})
   const { events } = await setup(t, undefined, 8, baseline)
-  for (const config of [{}, { maxMembers: 0 }, { maxMembers: Number.MAX_SAFE_INTEGER }]) {
+  for (const config of [
+    {},
+    { maxGoals: 1 },
+    { maxGoals: 3, maxMembers: 0 },
+    { maxMembers: 0 },
+    { maxMembers: Number.MAX_SAFE_INTEGER },
+  ]) {
     await writeFile(file, JSON.stringify(config))
     const team = await load()
     assert.deepEqual(team.config, config)
@@ -158,7 +164,8 @@ test('optional Team config validates only maxMembers and changes the recorded de
     const [summary] = summarize(recorded)
     assert.equal(summary.maxMembers, config.maxMembers)
     assert.equal(run.status().maxMembers, config.maxMembers)
-    assert.equal(summary.specHash === events[0].specHash, config.maxMembers === undefined)
+    assert.equal(run.status().maxGoals, config.maxGoals ?? 5)
+    assert.equal(summary.specHash === events[0].specHash, !Object.keys(config).length)
   }
   for (const invalid of [
     'null',
@@ -166,6 +173,11 @@ test('optional Team config validates only maxMembers and changes the recorded de
     '{',
     '{"model":"x"}',
     '{"profile":"x"}',
+    '{"maxGoals":0}',
+    '{"maxGoals":-1}',
+    '{"maxGoals":1.5}',
+    '{"maxGoals":"3"}',
+    '{"maxGoals":9007199254740992}',
     '{"maxMembers":1,"other":true}',
     '{"maxMembers":-1}',
     '{"maxMembers":0.5}',
@@ -508,7 +520,7 @@ test('plain 0.3 roles, warnings, malformed Teams and invalid subscriptions', asy
   const { run } = await setup(t, undefined, 8, team)
   run.delegate('writer', 'task', 'writer')
   run.bound('writer', 'test')
-  assert.deepEqual(run.board.goals('writer'), [run.goal])
+  assert.equal(run.board.goals('writer')[0].text, run.goal)
   assert.equal(run.board.members('writer')[0].id, 'writer')
   await define(valid + '\nsubscribe: [notes.created]')
   await assert.rejects(load(), /no writer for notes.created/)
@@ -553,36 +565,56 @@ test('validate local definitions, one writer per topic, authority and role confi
   }
 })
 
-test('goals are private to one activation and only the Leader can replace or clear them', async (t) => {
+test('equal goal text within a clock tick still identifies one entry after completion', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const { run } = await setup(t)
+  const { board } = run
+  const first = board.addGoal('leader', 'check')
+  const last = board.addGoal('leader', 'check')
+  assert.notEqual(first.createdAt, last.createdAt)
+  board.completeGoal('leader', last)
+  const next = board.addGoal('leader', 'check')
+  assert.throws(() => board.completeGoal('leader', last), { code: 'UNKNOWN_GOAL' })
+  assert.deepEqual(board.goals('leader').slice(1), [first, next])
+})
+
+test('goals are private to one activation and only the Leader can add or complete them', async (t) => {
   const { run, calls, notices, assign } = await setup(t)
   await assign('developer', 'reviewer')
   const { board } = run
   const other = await setup(t)
-  assert.deepEqual(board.goals('reviewer'), [run.goal])
+  const [initial] = board.goals('reviewer')
+  assert.equal(initial.text, run.goal)
+  assert.equal(new Date(initial.createdAt).toISOString(), initial.createdAt)
+  assert.deepEqual(Object.keys(initial).sort(), ['createdAt', 'text'])
   assert.throws(() => board.members('unknown'), /Unknown/)
   assert.throws(() => board.goals('unknown'), /Unknown/)
-  assert.throws(() => board.updateGoals('developer', ['edit']), /Leader/)
-  const next = ['verify', 'report']
-  board.updateGoals('leader', next).pop()
-  next.pop()
-  board.goals('developer').pop()
-  for (const invalid of ['edit', [null], ['edit', '  ']])
-    assert.throws(() => board.updateGoals('leader', invalid), /Expected/)
-  assert.deepEqual(board.goals('reviewer'), ['verify', 'report'])
-  assert.equal(run.goal, 'Goal')
-  assert.deepEqual(other.run.board.goals('leader'), ['Goal'])
-  assert.deepEqual(board.updateGoals('leader', []), [])
-  assert.deepEqual(board.goals('reviewer'), [])
+  assert.throws(() => board.addGoal('developer', 'edit'), /Leader/)
+  assert.throws(() => board.completeGoal('developer', initial), /Leader/)
+  for (const invalid of ['', null, [], '  '])
+    assert.throws(() => board.addGoal('leader', invalid), /Expected/)
+  const more = ['verify', 'report', 'check CI', 'review'].map((text) => board.addGoal('leader', text))
+  board.goals('developer')[0].text = 'mutated'
+  assert.throws(() => board.addGoal('leader', 'extra'), { code: 'GOAL_QUOTA_EXCEEDED' })
+  assert.deepEqual(board.goals('reviewer'), [initial, ...more])
+  assert.deepEqual(board.completeGoal('leader', more[1]), more[1])
+  assert.throws(() => board.completeGoal('leader', more[1]), { code: 'UNKNOWN_GOAL' })
+  const extra = board.addGoal('leader', 'extra')
+  assert.deepEqual(board.goals('reviewer'), [initial, more[0], more[2], more[3], extra])
+  assert.deepEqual(
+    other.run.board.goals('leader').map((g) => g.text),
+    ['Goal'],
+  )
   assert.deepEqual(board.list('leader').messages, [])
-  assert.match(guidance({ run, id: 'leader' }, ''), /board_update_goals/)
+  assert.match(guidance({ run, id: 'leader' }, ''), /board_add_goal/)
   const instructions = guidance({ run, id: 'developer' }, '')
   assert.match(instructions, /board_members.*board_goals/)
-  assert.doesNotMatch(instructions, /board_update_goals/)
+  assert.doesNotMatch(instructions, /board_add_goal/)
   await tick()
   assert.deepEqual(calls, [])
   assert.deepEqual(notices, [])
   run.close()
-  assert.throws(() => board.updateGoals('leader', []), /abort/i)
+  assert.throws(() => board.addGoal('leader', 'late'), /abort/i)
   assert.throws(() => board.goals('leader'), /abort/i)
   assert.throws(() => board.members('leader'), /abort/i)
 })

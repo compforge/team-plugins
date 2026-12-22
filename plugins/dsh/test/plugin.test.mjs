@@ -107,7 +107,9 @@ test(
     assert.ok(!member.tools.some((tool) => tool.name === 'team_cover'))
     for (const name of ['board_search', 'board_members', 'board_goals'])
       assert.ok(member.tools.some((tool) => tool.name === name))
-    assert.ok(!member.tools.some((tool) => tool.name === 'board_update_goals'))
+    assert.ok(
+      !member.tools.some((tool) => ['board_add_goal', 'board_complete_goal'].includes(tool.name)),
+    )
     assert.ok(!member.tools.some((tool) => tool.name === 'submit-change'))
     assert.equal(member.model, 'small')
   },
@@ -172,12 +174,18 @@ for (const scope of ['Team', 'role']) {
       assert.match(history, /patch-skill/)
       assert.match(history, /Matching roles: reviewer/)
       assert.deepEqual(ids, [])
-      assert.ok(tools().includes('board_update_goals'))
+      assert.ok(tools().includes('board_add_goal'))
       assert.ok(!tools().includes('team_ask'))
 
       const exec = { agent: leader, signal: new AbortController().signal }
       const invoke = async (name, args) =>
         JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
+      const added = await invoke('board_add_goal', { text: 'Check export' })
+      assert.deepEqual(await invoke('board_complete_goal', added), added)
+      assert.deepEqual(
+        (await invoke('board_goals', {})).goals.map((g) => g.text),
+        ['Export'],
+      )
       const writer = ctx.tools.get('submit-change', leader)
       assert.equal((await invoke('team_status', {})).covering, 'developer')
       await invoke('team_cover', { role: 'reviewer' })
@@ -203,7 +211,6 @@ test('returning to Leader releases temporary subscription routing', { timeout: 1
     if (sessionId !== 'leader') return
     if (turn === 1) return call('team_activate', { name: 'patch-review', goal: 'Export' })
     if (turn === 2) return call('team_cover', { role: 'reviewer' })
-    if (turn === 3) return call('team_cover', { role: 'leader' })
   })
   prompt(leader, 'Use patch-review')
   await settle()
@@ -211,6 +218,10 @@ test('returning to Leader releases temporary subscription routing', { timeout: 1
     const { sections } = await ctx.systemPrompt.assemble({ agent: leader, scope: leader })
     return sections.find((section) => section.name === 'teamwork').text
   }
+  assert.match(await guidance(), /Board wakeups: changes.ready/)
+  await ctx.tools
+    .get('team_cover', leader)
+    .execute({ role: 'leader' }, { agent: leader, signal: new AbortController().signal })
   assert.doesNotMatch(await guidance(), /Board wakeups: changes.ready/)
   await ctx.tools
     .get('team_delegate', leader)
@@ -230,7 +241,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
       ({ sessionId, turn, text, messages, call }) => {
         if (sessionId === 'leader') {
           if (turn === 1) return call('team_activate', { name: 'patch-review', goal: 'Export' })
-          if (turn === 2) return call('board_update_goals', { goals: ['Choose time zone'] })
+          if (turn === 2) return call('board_add_goal', { text: 'Choose time zone' })
           if (turn === 3)
             return call('team_delegate', { role: 'developer', name: 'api', task: 'Build API' })
           if (messages.at(-1).source?.kind === 'user' && text.includes('Use UTC')) {
@@ -260,6 +271,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
     assert.match(history, /You are developer@api/)
     assert.match(history, /lastWakeAt/)
     assert.match(history, /Choose time zone/)
+    assert.match(history, /createdAt/)
     const leaderText = () =>
       JSON.stringify(model.requests.filter((r) => r.sessionId === 'leader').at(-1).messages)
     assert.match(leaderText(), /developer@api asks/)

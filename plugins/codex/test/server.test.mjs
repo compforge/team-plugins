@@ -77,11 +77,15 @@ test(
     const child = await connect(t, 'developer')
     assert.deepEqual(first.native, [])
     assert.deepEqual(await call('board_members'), { members: [] })
-    assert.deepEqual(await call('board_goals'), { goals: [activate.goal] })
-    assert.deepEqual(await call('board_update_goals', { goals: ['Check dates'] }), {
-      goals: ['Check dates'],
-    })
-    assert.deepEqual(await call('board_goals', {}, 'other'), { goals: [activate.goal] })
+    const [initial] = (await call('board_goals')).goals
+    assert.equal(initial.text, activate.goal)
+    const dates = await call('board_add_goal', { text: 'Check dates' })
+    assert.equal(dates.text, 'Check dates')
+    assert.equal(new Date(dates.createdAt).toISOString(), dates.createdAt)
+    assert.deepEqual(
+      (await call('board_goals', {}, 'other')).goals.map((g) => g.text),
+      [activate.goal],
+    )
     assert.deepEqual((await call('team_wait', { seconds: 0 })).notices, [])
     const assignment = await call('team_delegate', {
       role: 'developer',
@@ -95,10 +99,11 @@ test(
       ['developer'],
     )
     assert.equal(joined[0].lastWakeAt, undefined)
-    assert.deepEqual(await child.call('board_goals'), { goals: ['Check dates'] })
-    await assert.rejects(child.call('board_update_goals', { goals: ['forged'] }), /No active Team/)
-    assert.deepEqual(await call('board_update_goals', { goals: [] }), { goals: [] })
-    assert.deepEqual(await child.call('board_goals'), { goals: [] })
+    assert.deepEqual(await child.call('board_goals'), { goals: [initial, dates] })
+    await assert.rejects(child.call('board_add_goal', { text: 'forged' }), /No active Team/)
+    await assert.rejects(child.call('board_complete_goal', initial), /No active Team/)
+    assert.deepEqual(await call('board_complete_goal', initial), initial)
+    assert.deepEqual(await child.call('board_goals'), { goals: [dates] })
     await child.call('team_next')
     assert.ok((await call('board_members')).members[0].lastWakeAt)
     await child.call('team_call', { name: 'submit-change', input: { text: 'only in the first thread' } })
@@ -357,6 +362,21 @@ test(
   },
 )
 
+test('Leader frees a goal slot explicitly before adding another', async (t) => {
+  const { call, activate } = await connect(t)
+  writeFileSync(join(activate.cwd, '.agents/teams/patch-review/config.json'), '{"maxGoals":1}')
+  await call('team_activate', activate)
+  assert.equal((await call('team_status')).maxGoals, 1)
+  const [goal] = (await call('board_goals')).goals
+  await assert.rejects(call('board_add_goal', { text: 'extra' }), /GOAL_QUOTA_EXCEEDED.*maxGoals=1/)
+  assert.deepEqual((await call('board_goals')).goals, [goal])
+  await call('board_complete_goal', goal)
+  const next = await call('board_add_goal', { text: 'next' })
+  await assert.rejects(call('board_complete_goal', goal), /UNKNOWN_GOAL/)
+  assert.deepEqual((await call('board_goals')).goals, [next])
+  await call('team_exit')
+})
+
 test('Zero slots keep role work, evidence and notifications in the Leader thread', async (t) => {
   const { call, activate } = await connect(t)
   const dir = join(activate.cwd, '.agents/teams/patch-review')
@@ -411,8 +431,10 @@ test('a full Team forwards an unmatched subscription without changing roles', as
   )
   await call('team_cover', { role: 'developer' })
   await call('team_cover', { role: 'leader' })
+  const restored = await call('team_status')
+  assert.equal(restored.covering, undefined)
   assert.deepEqual(
-    status.members.map((m) => m.id),
+    restored.members.map((m) => m.id),
     ['developer@api'],
   )
   assert.match(status.notices.join(' '), /reviewer/)
@@ -759,7 +781,7 @@ test(
       }),
     )
     await call('team_activate', activate)
-    await call('board_update_goals', { goals: ['Export API'] })
+    await call('board_add_goal', { text: 'Export API' })
     const job = await call('team_delegate', { role: 'developer', name: 'api', task: 'Add export' })
     assert.deepEqual(job.native, [])
     assert.equal(job.queued, 'developer@api')

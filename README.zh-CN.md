@@ -25,6 +25,9 @@ Leader 通常为一个角色指定一位成员并取名，追加任务沿用这�
 另在 `roles/researcher/config.json` 写入 `{"maxMembers":1}`，则其中最多有一位研究员。
 省略某一层上限时，该层不限人数。设为 0 时，该范围内不启动成员。Leader 可以根据当前任务[临时顶岗](docs/architecture.md#from-an-inbox-to-a-turn)。
 
+团队配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个，初始目标也计入。
+达到上限后，Leader 须先完成并移除已有目标，再添加新目标。
+
 可在 `roles/steward/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
 也可以使用 `profile` 引用宿主配置的 ACP 适配器，或用 `native` 选择原生子 Agent。
 同一角色的成员共用这份配置。省略文件或填写 `{}` 时使用默认值。

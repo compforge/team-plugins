@@ -94,9 +94,9 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const goals = {
     ...second,
     id: 'goals',
-    type: 'board.goals',
+    type: 'board.goal_added',
     role: 'leader',
-    input: ['Check lighting', 'Approve <labels>'],
+    input: 'Check lighting',
   }
   const post = {
     ...second,
@@ -150,14 +150,14 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.ok(summaries.every((r) => r.members === 0)) // Dispatch alone does not establish membership.
   assert.ok(!JSON.stringify(summaries).includes('Check lighting'))
   const [legacy, omitted] = (await current()).runs
-  assert.equal(legacy.goalsUpdatedAt, undefined)
-  assert.equal(omitted.goalsUpdatedAt, goals.time)
-  assert.equal(omitted.goals, undefined)
+  assert.deepEqual(legacy.goals, [])
+  assert.deepEqual(omitted.goals, [{ createdAt: goals.time }])
   const recorded = async () => (await (await get('events/reading')).json()).runs[0]
-  assert.deepEqual((await recorded()).goals, goals.input)
-  assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, goals.input)
+  const open = [{ text: goals.input, createdAt: goals.time }]
+  assert.deepEqual((await recorded()).goals, open)
+  assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, open)
   assert.doesNotMatch(run('board', 'reading').stdout, /Check lighting/)
-  reading.record({ ...goals, id: 'cleared', input: [] })
+  reading.record({ ...second, type: 'board.goal_completed', role: 'leader', id: 'done', index: 0 })
   await reading.flush()
   assert.deepEqual((await recorded()).goals, [])
   const parallel = journal('codex', 'parallel', 'metadata')
