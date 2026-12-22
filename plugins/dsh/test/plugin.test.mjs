@@ -84,6 +84,31 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
   }
   return { leader, errors, model, tools, ids, settle, cwd, ctx }
 }
+
+test('DSH discovers a project override and activates the user definition by name', async (t) => {
+  const { leader, ctx, cwd } = await fixture(t, () => {})
+  const project = join(cwd, '.agents/playbooks/patch-review')
+  await cp(project, join(cwd, 'home/.agents/playbooks/patch-review'), { recursive: true })
+  await rm(join(project, 'PLAYBOOK.md'))
+  const exec = { agent: leader, signal: new AbortController().signal }
+  const invoke = async (name, args = {}) =>
+    JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
+  const { entries, errors } = await invoke('playbook_list')
+  assert.deepEqual(errors, [])
+  assert.equal(entries.length, 1)
+  assert.deepEqual(
+    entries[0].layers.map((layer) => layer.source),
+    ['project', 'user'],
+  )
+  const goal = { name: 'patch-review', goal: 'Check edits' }
+  await writeFile(join(project, 'config.json'), '{"maxGoals":-1}')
+  await assert.rejects(invoke('playbook_activate', goal), /maxGoals/)
+  await writeFile(join(project, 'config.json'), '{"maxGoals":1}')
+  assert.equal((await invoke('playbook_activate', goal)).playbook, goal.name)
+  await assert.rejects(invoke('board_add_goal', { text: 'Another goal' }), /maxGoals/)
+  await invoke('playbook_exit')
+})
+
 test('DSH reopens the Board only for the same root session', async (t) => {
   const { leader, ctx, cwd, ids } = await fixture(t, () => {})
   const other = await ctx.agentLoop.create('other', { provider: 'script', model: 'script' }, { cwd })
@@ -134,7 +159,6 @@ test(
         return call('playbook_activate', {
           name: 'patch-review',
           goal: 'Inspect patch',
-          source: 'project',
         })
       if (turn === 2)
         return call('playbook_delegate', { role: 'developer', name: 'developer', task: 'Inspect' })
@@ -543,7 +567,6 @@ test(
             return call('playbook_activate', {
               name: 'patch-review',
               goal: 'Filter by date',
-              source: 'project',
             })
           if (turn === 2)
             return call('playbook_delegate', { role: 'developer', name: 'developer', task: 'Implement' })

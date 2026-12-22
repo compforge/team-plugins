@@ -43,10 +43,11 @@ filter by author. Address blockers and missing updates where needed. A reminder
 alone calls for no new assignments or child turns.
 
 1. Call playbook_list with the absolute local project path. Listing or discussing
-   Playbooks never activates them. Resolve ambiguous names. Use trusted Playbooks
-   and workspaces only.
+   Playbooks never activates them. Use trusted Playbooks and workspaces only.
+   Each name appears once. Review its layers in priority order. Project files
+   override user files at the same relative path.
 2. Select a requested Playbook or one whose description matches the goal. If
-   none matches, continue normally. Call playbook_activate with cwd, Playbook name, source
+   none matches, continue normally. Call playbook_activate with cwd, Playbook name
    and a goal safe to share. Tell the user which Playbook you are using. Follow its
    instructions and check referenced skills against your catalog.
 3. Only main holds the implicit Leader role. Delegate specialist work by

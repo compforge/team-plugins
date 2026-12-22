@@ -1,25 +1,30 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-test('list discovers Playbooks without loading roles, validate checks their definitions', (t) => {
+const playbook = '.agents/playbooks/patch-review'
+const example = new URL('../../examples/patch-review', import.meta.url)
+
+function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'teamwork-cli-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url))
-  const playbook = '.agents/playbooks/patch-review'
   const run = (...args) =>
     spawnSync(process.execPath, [cli, ...args], {
       cwd,
       encoding: 'utf8',
       env: { ...process.env, HOME: join(cwd, 'home') },
     })
-  cpSync(new URL('../../examples/patch-review', import.meta.url), join(cwd, playbook), {
-    recursive: true,
-  })
+  return { cwd, run }
+}
+
+test('list discovers Playbooks without loading roles, validate checks their definitions', (t) => {
+  const { cwd, run } = fixture(t)
+  cpSync(example, join(cwd, playbook), { recursive: true })
   const valid = run('validate', playbook)
   assert.equal(valid.status, 0, valid.stderr)
   assert.match(valid.stdout, /patch-review .*2 roles/)
@@ -48,4 +53,30 @@ test('list discovers Playbooks without loading roles, validate checks their defi
   )
   assert.match(run('validate', playbook).stdout, /1 role, maxMembers=0/)
   assert.equal(run('validate').status, 2)
+})
+
+test('validate --name shares the catalog layers, standalone validation stays local', (t) => {
+  const { cwd, run } = fixture(t)
+  const home = join(cwd, 'home', playbook)
+  cpSync(example, home, { recursive: true })
+  writeFileSync(join(home, 'config.json'), '{"maxMembers":1}')
+  mkdirSync(join(cwd, playbook), { recursive: true })
+  const config = join(cwd, playbook, 'config.json')
+  writeFileSync(config, '{"maxGoals":3}')
+  const effective = run('validate', '--name', 'patch-review')
+  assert.equal(effective.status, 0, effective.stderr)
+  assert.match(effective.stdout, /2 roles, maxGoals=3/)
+  assert.equal(run('validate', playbook).status, 1)
+  assert.equal(run('validate', '--name', 'missing').status, 1)
+  assert.equal(run('validate', '--name', 'patch-review', playbook).status, 1)
+  const list = run('list')
+  assert.equal(list.status, 0, list.stderr)
+  assert.deepEqual(list.stdout.trim().split('\t'), [
+    'project',
+    'patch-review',
+    realpathSync(join(cwd, playbook)),
+    realpathSync(home),
+  ])
+  writeFileSync(config, '{"maxGoals":-1}')
+  assert.match(run('validate', '--name', 'patch-review').stderr, /config.json.*maxGoals/)
 })

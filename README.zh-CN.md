@@ -23,8 +23,16 @@ Teamwork 实现了 0.3 草案的 [Board 协作契约](https://github.com/compfor
 把 [shipyard 目录](https://github.com/compforge/playbooks/tree/main/playbooks/shipyard)
 完整复制到可信项目的 `.agents/playbooks/shipyard`，在该项目中开启对话，试试「用 shipyard 修复 CSV 的日期过滤问题并验证改动」。
 
-Teamwork 在项目目录和用户主目录下查找 `.agents/playbooks/<name>/PLAYBOOK.md`。
-同一个主会话中，每个 Playbook 各有一块 Board。再次激活时会打开原来的 Board。升级已有安装时，请同步更新插件、CLI 并
+要在多个项目里复用 Shipyard，可以把完整目录放在 `~/.agents/playbooks/shipyard`。
+项目只需提供 `.agents/playbooks/shipyard/roles/steward/config.json` 就能替换这个文件。
+Teamwork 按相对路径整文件替换，缺失的文件从下一层查找。JSON 也遵循这条规则，需写全要保留的配置。
+
+同名 Playbook 只列一次。Teamwork 从工作目录逐级向上查找 `.agents/playbooks/<name>`，
+到最近的 Git 仓库根目录为止，离工作目录越近优先级越高，最后查找用户主目录。
+在 Git 仓库外，只检查工作目录和用户主目录。仅在可信工作区激活 Playbook。
+即使 `PLAYBOOK.md` 来自用户主目录，[项目文件](docs/architecture.md#playbook-layers)也能改写指令、工具和授权规则。
+
+同一个主会话中，每个 Playbook 名称各有一块 Board。再次激活时会打开原来的 Board。升级已有安装时，请同步更新插件、CLI 并
 [迁移定义目录](docs/sessions.md#upgrading-to-draft-03)。
 
 ## 配置角色
@@ -87,6 +95,7 @@ teamwork view
 Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可用 `teamwork inspect`。
 
 在首页选择主会话，或运行 `teamwork view <thread-id>` 直接进入 **Overview**。
+展开 **Observation coverage** 中的一次激活记录，即可查看各文件来自哪一层。
 **Graph** 展示协作关系，**Timeline** 按时间展示运行事件和 Board 操作。
 这三个视图涵盖该会话中的多次激活，可以按 Playbook 筛选。
 **Board** 每次展示一个 Playbook 的成员、未完成的目标和消息原文。
@@ -133,14 +142,16 @@ pnpm smoke:git
 ```
 
 [CLI](cli/src/index.ts) 和[插件](plugins/) 共用 [Core](core/src/index.ts) 的加载逻辑。
-构建后可以直接列出项目和用户目录下的 Playbook，或校验指定目录，无需启动 Harness。
+在准备开展工作的目录中，用 `teamwork list` 按优先级查看各层目录，
+用 `teamwork validate --name shipyard` 校验实际生效的 Playbook。
+在源码仓库构建后，也可以直接传入路径，单独校验一个完整目录。
 
 ```sh
 pnpm teamwork list
 pnpm teamwork validate ./examples/patch-review
 ```
 
-列举时只读取Playbook 目录信息。校验时还会检查角色定义、工具和订阅，校验失败时返回非零退出码。
+列举时只读取 Playbook 目录信息。校验时还会检查角色定义、工具和订阅，校验失败时返回非零退出码。
 
 `pnpm smoke:git` 在临时 Git 仓库中验证预构建插件。
 [分发工作流](.github/workflows/dsh.yml) 会在 PR 中执行这项检查。

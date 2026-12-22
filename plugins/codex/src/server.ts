@@ -28,7 +28,7 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.14.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.15.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -178,7 +178,7 @@ server.registerTool(
   'playbook_list',
   {
     description:
-      'Discover project and user Playbooks for the absolute project cwd. Does not start a Playbook.',
+      'List each Playbook once with layers in priority order for the absolute working directory.',
     inputSchema: z.object({ cwd }),
     annotations: { readOnlyHint: true },
   },
@@ -190,23 +190,16 @@ server.registerTool(
   {
     description:
       'Become Leader and open this Playbook’s Board for the current thread. Use the current absolute project cwd and a goal safe to share with members. Follow the returned instructions.',
-    inputSchema: z.object({ cwd, name: str, goal: str, source: z.enum(['project', 'user']).optional() }),
+    inputSchema: z.strictObject({ cwd, name: str, goal: str }),
   },
   async (args, ctx) => {
     const id = thread(ctx)
     const directory = await realpath(args.cwd)
     if (!(await stat(directory)).isDirectory()) throw new Error('Expected a project directory')
     const catalog = await discover(directory)
-    const matches = catalog.entries.filter(
-      (e) => e.name === args.name && (!args.source || args.source === e.source),
-    )
-    if (matches.length !== 1)
-      throw new Error(
-        matches.length
-          ? 'Specify project or user as source'
-          : 'Playbook unavailable. See playbook_list.',
-      )
-    const playbook = await loadPlaybook(matches[0]!)
+    const entry = catalog.entries.find((e) => e.name === args.name)
+    if (!entry) throw new Error('Playbook unavailable. See playbook_list.')
+    const playbook = await loadPlaybook(entry)
     const commands = await resolveProfiles(playbook)
     const nativeCount = [...playbook.roles.values()].filter(
       (role) => !delegationDisabled(playbook, role) && !commands.has(role.id),

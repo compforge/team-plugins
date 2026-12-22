@@ -28,11 +28,10 @@ function dsh(...args) {
   return result.stdout
 }
 try {
-  cpSync(
-    new URL('../../../examples/patch-review/', import.meta.url),
-    join(workspace, '.agents/playbooks/patch-review'),
-    { recursive: true },
-  )
+  const example = new URL('../../../examples/patch-review/', import.meta.url)
+  const playbook = '.agents/playbooks/patch-review'
+  cpSync(new URL('PLAYBOOK.md', example), join(home, playbook, 'PLAYBOOK.md'))
+  cpSync(new URL('roles/', example), join(workspace, playbook, 'roles'), { recursive: true })
   dsh('headless', '--dump-config')
   dsh('plugin', '--profile', 'headless', 'add', plugin)
   const result = dsh('headless', '--patch', patch, '--json', 'Use patch-review to add dates')

@@ -60,9 +60,48 @@ async function connect(t, id = 'first', acp = false, mode = 'full', existingHome
   return {
     call,
     close: () => client.close(),
-    activate: { name: 'patch-review', goal: 'Export data', cwd, source: 'project' },
+    activate: { name: 'patch-review', goal: 'Export data', cwd },
   }
 }
+
+test('Codex activates one layered Playbook by name and reports the files in use', async (t) => {
+  const { call, activate } = await connect(t)
+  const cwd = join(activate.cwd, 'project')
+  const project = join(cwd, '.agents/playbooks/patch-review')
+  mkdirSync(project, { recursive: true })
+  writeFileSync(join(project, 'config.json'), '{"maxGoals":2}')
+  const { entries, errors } = await call('playbook_list', { cwd })
+  assert.deepEqual(errors, [])
+  assert.equal(entries.length, 1)
+  assert.deepEqual(
+    entries[0].layers.map((layer) => layer.source),
+    ['project', 'user'],
+  )
+  const args = { ...activate, cwd }
+  await assert.rejects(call('playbook_activate', { ...args, source: 'user' }), /source/)
+  const { instructions } = await call('playbook_activate', args)
+  assert.match(instructions, /maxGoals=2/)
+  for (const layer of entries[0].layers) assert.ok(instructions.includes(layer.directory))
+  await call('playbook_exit')
+  const log = join(activate.cwd, '.teamwork/sessions/codex/first/events.jsonl')
+  const { files } = JSON.parse(readFileSync(log, 'utf8').split('\n')[0])
+  assert.deepEqual(
+    files.find((f) => f.path === 'config.json'),
+    {
+      path: 'config.json',
+      source: 'project',
+      layer: 0,
+    },
+  )
+  assert.deepEqual(
+    files.find((f) => f.path === 'PLAYBOOK.md'),
+    {
+      path: 'PLAYBOOK.md',
+      source: 'user',
+      layer: 1,
+    },
+  )
+})
 
 test(
   'Codex isolates simultaneous threads and rejects unbound tool calls',

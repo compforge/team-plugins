@@ -82,7 +82,9 @@ DSH supports Boards without enabling the recorder.
   notification chains. Select a chain’s post or loop ID to review its origin
   or timeline. Other chains can keep running. Member models are requested
   settings. The native Codex child controls its effective model. A missing close event leaves
-  liveness unknown, including after a crash.
+  liveness unknown, including after a crash. Expand a Playbook activation
+  under **Observation coverage** to check which layer supplied each file.
+  Older recordings may lack this information.
 - **Graph** groups relationships by Playbook. Collaboration shows the causes of
   dispatched batches, questions and optional hook events. Board graph links
   publishers, topics and participants. Dashed subscription lines come from
@@ -236,6 +238,11 @@ Each line contains one [event](../core/src/observation/events.ts) with an ID,
 UTC time, activation ID and type. The activation fingerprint covers loaded
 instructions, authority, tools, subscriptions, Playbook limits and resolved role
 configuration. It excludes referenced files that the loader has not read.
+
+The activation event also records `files` in both full and metadata modes.
+Each entry identifies the effective file by its relative `path`, `source`
+(`project` or `user`) and zero-based `layer` in [priority order](architecture.md#playbook-layers).
+These entries omit physical directories and file contents.
 
 A `board.published` event records the creation time in `time` and the
 publisher’s member ID in `role`. Messages written during temporary coverage

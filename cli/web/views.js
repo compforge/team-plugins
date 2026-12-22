@@ -193,6 +193,9 @@ export function overview({ groups, label, events, batches, delegation, openTime,
           ]),
       ),
     )
+  const files = new Map(
+    events.filter((e) => e.type === 'playbook.activated').map((e) => [e.activationId, e.files]),
+  )
   panel(
     'Observation coverage',
     table(
@@ -213,6 +216,12 @@ export function overview({ groups, label, events, batches, delegation, openTime,
         detail(
           r.activationId,
           [g.playbook, small(date(r.started)), small(short(r.activationId))],
+          files.get(r.activationId)?.length
+            ? table(
+                ['Effective file', 'Source', 'Layer (0 first)'],
+                files.get(r.activationId).map((f) => [f.path, f.source, f.layer]),
+              )
+            : small('File sources were not recorded.'),
           json({
             activation: r.activationId,
             specHash: r.specHash,

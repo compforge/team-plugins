@@ -24,8 +24,8 @@ the DSH Leader.
 The host supplies the harness and Main Session to `PlaybookRun`. Codex uses
 the Leader's `_meta.threadId` and DSH uses the root Agent's session ID.
 Together with the Playbook name, these select the [Board](architecture.md#board-contract).
-Changing the working directory or choosing another source for the same
-name in that session still opens the same Board. Only activate trusted
+Changing the working directory can change the [effective files](architecture.md#playbook-layers).
+The same name in that session still opens the same Board. Only activate trusted
 definitions that can share the existing goals and messages.
 
 Exiting or restarting the plugin ends the live activation. Reopening the

@@ -17,8 +17,9 @@ import {
 
 const usage = `Usage: teamwork <command>
 
-  list                  List project and user Playbooks
-  validate <directory>  Check a Playbook and its roles
+  list                  List effective Playbooks and their layers in priority order
+  validate --name NAME  Check the effective Playbook from the current directory
+  validate <directory>  Check one standalone Playbook directory
   sessions              List recorded Codex sessions
   board [session] [--playbook <name>] [--harness codex|dsh] [--format markdown|json]
                         List Boards, or show Current for one session and Playbook
@@ -123,13 +124,36 @@ function board(args: string[]) {
   }
 }
 
+async function validationEntry(args: string[]) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { name: { type: 'string' } },
+  })
+  if (values.name && !positionals.length) {
+    const { entries, errors } = await discover(process.cwd())
+    const entry = entries.find((entry) => entry.name === values.name)
+    if (entry) return entry
+    for (const error of errors) console.error(error)
+    throw new Error('Playbook unavailable: ' + values.name)
+  }
+  if (values.name === undefined && positionals.length === 1) {
+    const directory = resolve(positionals[0]!)
+    return { directory, name: basename(directory), source: 'project' as const, description: '' }
+  }
+  throw new Error('Specify a directory or --name <name>')
+}
+
 async function main(args: string[]) {
   const [command, path] = args
   if (!command || command === '--help' || command === '-h' || path === '--help' || path === '-h') {
     console.log(usage)
   } else if (command === 'list' && args.length === 1) {
     const { entries, errors } = await discover(process.cwd())
-    for (const entry of entries) console.log(`${entry.source}\t${entry.name}\t${entry.directory}`)
+    for (const entry of entries) {
+      const roots = (entry.layers ?? [entry]).map(({ directory }) => directory)
+      console.log([entry.source, entry.name, ...roots].join('\t'))
+    }
     for (const error of errors) console.error(error)
     if (errors.length) process.exitCode = 1
   } else if (command === 'view' || command === 'inspect') {
@@ -158,14 +182,8 @@ async function main(args: string[]) {
       offset = data.offset
       await delay(1000)
     }
-  } else if (command === 'validate' && path && args.length === 2) {
-    const directory = resolve(path)
-    const playbook = await loadPlaybook({
-      directory,
-      name: basename(directory),
-      source: 'project',
-      description: '',
-    })
+  } else if (command === 'validate' && path) {
+    const playbook = await loadPlaybook(await validationEntry(args.slice(1)))
     for (const warning of playbook.warnings) console.error(warning)
     const count = playbook.roles.size
     const cap = playbook.config.maxMembers
