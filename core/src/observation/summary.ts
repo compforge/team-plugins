@@ -133,6 +133,9 @@ export function summarize(events: PlaybookEvent[]) {
         case 'member.bound':
           bindings.set(e.role, { backend: e.backend, session: e.session })
           break
+        case 'member.released':
+          if (bindings.get(e.role)?.session === e.session) bindings.delete(e.role)
+          break
         case 'member.faulted': {
           faults.set(e.role, e.reason)
           const b = e.batchId && byId.get(e.batchId)

@@ -87,8 +87,11 @@ the CSV filter and verify it.” The current conversation becomes the Leader.
 It starts native Codex subagents on demand and shares a Board with them. A second
 conversation in the same project gets its own Board. Use trusted Playbooks.
 
-The Leader can leave optional work running. After a finished turn, new input
-is needed to run the Leader and collect buffered notices with `playbook_wait` (zero seconds). See [how waiting works](docs/architecture.md#codex-leader).
+The Leader [waits for required work](docs/architecture.md#codex-leader) in
+calls of up to 45 seconds. Members end their turn when their own queue drains.
+The Leader can [release an idle child](docs/sessions.md#releasing-an-idle-child)
+when Codex needs a slot. Optional work can continue in the background.
+After a turn ends, new input lets the Leader collect buffered notices.
 
 For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
 then replace the first command with `codex plugin marketplace add "$PWD/dist/codex"`.

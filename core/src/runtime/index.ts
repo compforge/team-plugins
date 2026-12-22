@@ -75,7 +75,7 @@ interface Member {
 
 /**
  * @spec An activation binds one shared Board and owns one serial inbox per member. Only the host maps members to sessions.
- * @case id=relay,desc=`review asks for a revision`,expect=`developer wakes without a Leader turn`
+ * @case id=relay,desc=`review asks for a revision`,expect=`developer receives the queued hint from the Board`
  * @link docs/architecture.md
  */
 export class PlaybookRun {
@@ -309,8 +309,13 @@ export class PlaybookRun {
       this.needsReview
     )
   }
+  /**
+   * @spec Main reviews outstanding coordination even while covering a role.
+   * @case id=solo-goal,desc=`only an open goal remains`,expect=`no routine review reminder`
+   * @link docs/architecture.md#heartbeat
+   */
   private get needsReview() {
-    return this.board.hasGoals || this.busy || this.questions.size > 0 || this.loops.pending().length > 0
+    return this.busy || this.questions.size > 0 || this.loops.pending().length > 0
   }
   private tick() {
     if (this.closed) return
@@ -455,6 +460,11 @@ export class PlaybookRun {
       this.operation(m, 'members', 'join', undefined, time)
     }
     this.record({ type: 'member.bound', role, backend, session }, time)
+  }
+  released(role: string, session: string) {
+    if (this.closed || !this.members.has(role)) return
+    this.record({ type: 'member.released', role, session })
+    this.host.log('member released', role + ' session=' + session)
   }
   /**
    * @spec Observe the root conversation for the lifetime of the activation, including idle gaps.

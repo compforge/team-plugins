@@ -69,8 +69,10 @@ codex plugin add teamwork@teamwork
 激活 Playbook 后，当前 Agent 担任 Leader，按需启动原生子 Agent，与成员共享这次对话的 Board。
 同一项目中的另一段对话有自己独立的 Board。请只使用可信的 Playbook。
 
-Leader 可以让可选任务在后台继续。当前轮结束后，需要新输入才能再次运行 Leader，
-通过 `playbook_wait`（等待 0 秒）读取积压通知。详见[等待机制](docs/architecture.md#codex-leader)。
+Leader [等待必要任务](docs/architecture.md#codex-leader)时，单次最多等待 45 秒。
+成员处理完自己的队列就结束当前轮。Codex 需要腾出并发名额时，Leader 可以
+[释放空闲子 Agent](docs/sessions.md#releasing-an-idle-child)。可选任务能在后台继续。
+当前轮结束后，Leader 收到新输入才能读取积压通知。
 
 本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
 再将上面的第一条命令换成 `codex plugin marketplace add "$PWD/dist/codex"`。

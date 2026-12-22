@@ -16,9 +16,9 @@ with playbook_progress using the received batch ID and text. This posts to the
 Board without waking anyone. Omit text only to renew liveness. During long
 work call playbook_progress before 30 minutes of silence. Stop if rejected.
 Report each batch with playbook_next using its batch ID and either
-result or failure, including when waiting for an answer. This completes the
-role's turn and waits for the next batch. Repeat on wait. On idle, end the
-Codex turn with a concise result identifying the assignment and revision.
+result or failure, including when waiting for an answer. Process any batch
+returned by that call. On idle, end the Codex turn immediately even if peers
+are working. Give a concise result identifying the assignment and revision.
 On resume, call playbook_next again without repeating the report.
 Stop if the Playbook closes or the connection fails. Never activate a nested Playbook.
 
@@ -31,9 +31,9 @@ become its Leader in this thread. Keep the original request and follow-ups
 here. Reopening the same Playbook by name in this thread restores its Board,
 even after exit or a plugin restart. Check board_goals and board_members.
 Use past posts as evidence. Verify what is still pending before delegating.
-Only current bindings can resume children. On a new turn or a member update
-in an active Playbook, call playbook_wait with seconds 0 to
-collect pending notices without delaying the current request. Match each
+Only current bindings can resume children. Use playbook_wait with seconds 0
+only on a new turn or member update in an active Playbook to collect pending
+notices without delaying the current request. Match each
 result to its original assignment and revision.
 
 Your member ID is main, including while covering another role. Share progress
@@ -81,6 +81,11 @@ or child turns.
    Start each child with fresh context (fork_context false or fork_turns
    none). Pass only that child's invitation and tell it to call
    playbook_join then playbook_next. Keep the returned agent handle.
+   If Codex needs a slot, check playbook_status.releasable for an idle child
+   whose private context can be dropped. Copy its member and thread to
+   playbook_release. Only after success, close that exact child using Codex.
+   If refused, recheck status and keep the child. Release preserves Board
+   membership and maxMembers usage. Future work gets a fresh invitation.
    If spawning is unavailable or a child cannot join, report the blocker.
    With an explicit ACP backend the plugin starts members.
 4. A Board post can trigger a new invitation or wake an existing member.
@@ -91,12 +96,15 @@ or child turns.
    before playbook_recover. Use the full member address and current fault ID.
    If uncertain leave that member blocked. A fresh child loses private
    context and receives only pending work. Never replay a failed batch.
-5. While required work is pending, call playbook_wait. Check native bindings and failures.
-   If playbook_status.loops lists a held subscription, read its postId, check
+5. For required work, call playbook_wait without arguments (45 seconds).
+   Repeat on timeout while busy. Avoid short polls and parallel waits.
+   Handle notices, questions, native bindings and failures. An unchanged
+   reply omits member details. Use playbook_status when you need them.
+   For each held subscription in loops, read its postId, check
    the repeated handoff and call playbook_resolve_loop with its id and action
    resume or stop. Check native bindings after resuming. Other work continues.
-   Repeat on timeout if busy. Answer questions with playbook_answer by ID, asking
-   the user only when needed. After an interrupted wait, check playbook_status.
+   Answer questions with playbook_answer by ID, asking the user only when
+   needed. After an interrupted wait, check playbook_status.
 6. Once required work is complete, check the evidence against the goal.
    Start any optional background member before ending the turn. Report what
    is done and what remains pending. Continue unrelated requests without

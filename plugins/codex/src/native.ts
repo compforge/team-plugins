@@ -28,13 +28,14 @@ class Inbox {
   lost = false
   parked = false
   private batch?: { id: string; received?: boolean; input: string; done: PromiseWithResolvers<string> }
-  private wake?: () => void
+  private receiving = false
   private timer?: NodeJS.Timeout
 
   constructor(
     readonly id: string,
     readonly role: Role,
     private run: PlaybookRun,
+    private requestChild: () => void,
   ) {
     this.taskName = id.slice(0, 20).replace(/[-@]/g, '_') + '_' + randomUUID().slice(0, 8)
   }
@@ -43,7 +44,7 @@ class Inbox {
     const done = Promise.withResolvers<string>()
     this.batch = { id: batchId, input, done }
     this.timer = setTimeout(() => this.revoke('pickup-timeout'), 90_000)
-    this.wake?.()
+    if (!this.thread || this.parked) this.requestChild()
     try {
       return await done.promise
     } finally {
@@ -57,25 +58,26 @@ class Inbox {
     this.timer = setTimeout(() => this.revoke('stalled'), 1_800_000)
   }
 
-  drain() {
-    this.wake?.()
+  release() {
+    this.lost = true
+    clearTimeout(this.timer)
   }
 
   revoke(reason: FaultReason) {
     if (this.lost) return
-    this.lost = true
-    clearTimeout(this.timer)
+    this.release()
     if (!this.run.closed) this.run.fault(this.id, reason)
     this.batch?.done.reject(new Error('Native subagent ' + reason))
-    this.wake?.()
   }
 
+  /**
+   * @spec Only work for this member keeps its turn open after a report.
+   * @case id=busy-peer,desc=`a reviewer keeps working`,expect=`a later post requests a resume for the parked developer`
+   * @link docs/sessions.md#keeping-members-available
+   */
   async receive(report: Report, signal: AbortSignal) {
-    if (this.wake) throw new Error('Already waiting for this member')
-    const ready = Promise.withResolvers<void>()
-    this.wake = () => ready.resolve()
-    const timer = setTimeout(this.wake, 40000)
-    signal.addEventListener('abort', this.wake, { once: true })
+    if (this.receiving) throw new Error('Already receiving work for this member')
+    this.receiving = true
     try {
       signal.throwIfAborted()
       if (report.batch || report.result || report.failure) {
@@ -84,27 +86,29 @@ class Inbox {
           throw new Error('Report the current batch with exactly one result or failure')
         if (report.failure) current.done.reject(new Error(report.failure))
         else current.done.resolve(report.result!)
-        // Let PlaybookRun drain the next queued batch before deciding whether to wait.
+        // Let PlaybookRun drain the next queued batch before parking this member.
         await setImmediate()
       }
-      this.parked = false
-      if (!this.batch) await ready.promise
-      signal.throwIfAborted()
       if (this.run.closed || this.lost) throw new Error('Playbook exited or member disconnected')
-      if (this.batch) {
-        if (!this.batch.received) {
-          this.run.received(this.id)
-          this.batch.received = true
-          this.watchWork()
-        }
-        return { batch: this.batch.id, input: this.batch.input }
+      if (!this.batch) {
+        this.parked = true
+        return { idle: true }
       }
-      this.parked = !this.run.busy
-      return this.parked ? { idle: true } : { wait: true }
+      // The report may have settled while the caller cancelled pickup of the next batch.
+      if (signal.aborted) {
+        this.parked = true
+        this.requestChild()
+        signal.throwIfAborted()
+      }
+      this.parked = false
+      if (!this.batch.received) {
+        this.run.received(this.id)
+        this.batch.received = true
+        this.watchWork()
+      }
+      return { batch: this.batch.id, input: this.batch.input }
     } finally {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', this.wake)
-      this.wake = undefined
+      this.receiving = false
     }
   }
 }
@@ -112,7 +116,7 @@ class Inbox {
 /**
  * @spec A single-use invitation binds a child to one member for this activation only.
  * @case id=native-demand,desc=`first post matches a dormant role`,expect=`only that subscriber needs a child`
- * @case id=native-peer,desc=`reviewer requests changes`,expect=`developer receives the hint without a Leader call`
+ * @case id=native-peer,desc=`reviewer requests changes`,expect=`the hint reaches the developer queue without a Leader call`
  * @link docs/sessions.md#codex-conversation-and-subagents
  */
 export function nativeMembers(
@@ -129,18 +133,23 @@ export function nativeMembers(
     if (!inbox) {
       const role = run.role(id)
       if (external.has(role.id)) throw new Error('Expected native member')
-      inbox = new Inbox(id, role, run)
+      inbox = new Inbox(id, role, run, requestChild)
       members.set(id, inbox)
     }
     return inbox
   }
   // A fresh invitation must never restore a retired child's authority.
   const claimed = new Set<string>()
-  function settled() {
-    if (!run.busy) for (const inbox of members.values()) inbox.drain()
+  function releasable(status = run.status()) {
+    const waiting = new Set(Object.values(status.questions).map((q) => q.member))
+    return status.members.flatMap(({ id, state }) => {
+      const inbox = members.get(id)
+      if (state !== 'idle' || !inbox?.parked || !inbox.thread || inbox.lost || waiting.has(id)) return []
+      return [{ member: id, thread: inbox.thread }]
+    })
   }
   function accept(socket: Socket) {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.16.0' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.17.0' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -173,7 +182,7 @@ export function nativeMembers(
           run.newSessionPrompt(inbox.id, instructions(inbox.id, inbox.role)) +
           '\nInvoke your declared write tools via playbook_call({name, input}).' +
           '\nDuring long work call playbook_progress with the received batch ID before 30 minutes without progress. Include text to share an update. Stop if rejected.' +
-          '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. If blocked waiting for an answer, report the blocker as a result. Repeat on wait. End the Codex turn on idle or disconnection.',
+          '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. If blocked waiting for an answer, report the blocker as a result. Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
       })
     })
     const seat = () => ({ run, id: member().id })
@@ -192,12 +201,20 @@ export function nativeMembers(
   return {
     accept,
     dispatch(id: string, input: string, batchId: string) {
-      const inbox = inboxFor(id)
-      if (!inbox.thread || inbox.parked) requestChild()
-      return inbox.dispatch(input, batchId).finally(() => {
-        // Wake waiting siblings after PlaybookRun settles either a report or a failed connection.
-        void setImmediate().then(settled)
-      })
+      return inboxFor(id).dispatch(input, batchId)
+    },
+    releasable,
+    /**
+     * @spec Retire the exact parked child before Codex closes it. Keep the Board member and subscription routing.
+     * @case id=release-race,desc=`work arrives after status`,expect=`refuse release and preserve the pending resume`
+     * @link docs/sessions.md#releasing-an-idle-child
+     */
+    release(member: string, thread: string) {
+      if (!releasable().some((m) => m.member === member && m.thread === thread))
+        throw new Error('Expected a current releasable member and thread from playbook_status')
+      members.get(member)!.release()
+      members.delete(member)
+      run.released(member, thread)
     },
     recover(role: string, faultId: string) {
       const inbox = members.get(role)
@@ -210,9 +227,8 @@ export function nativeMembers(
       for (const [role, m] of members)
         if (!m.lost && m.thread && (target === m.thread || target === m.taskName)) return role
     },
-    bindings() {
+    bindings(status = run.status()) {
       // Subscriptions live on the Board. Only actual work needs a Codex turn.
-      const status = run.status()
       return status.members
         .filter((m) => m.id !== 'main' && !external.has(m.role) && (m.fault || m.running || m.queued))
         .map(({ id: role }) => {
@@ -259,7 +275,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.16.0' })
+      const client = new Client({ name: 'teamwork-child', version: '0.17.0' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)
@@ -286,7 +302,7 @@ export function childTools(
     'playbook_next',
     {
       description:
-        'Member inbox. Fetch work, or report the previous batch with its ID and result or failure, then wait. Repeat on wait. Stop on idle.',
+        'Member inbox. Fetch work, or report the previous batch with its ID and result or failure, then process any queued batch. Stop on idle even if peers are working.',
       inputSchema: next,
     },
     (args, ctx) => active(ctx)('playbook_next', args),

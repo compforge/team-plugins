@@ -960,7 +960,7 @@ test('a self-subscribed role excludes only the author and reads never wake membe
   )
 })
 
-test('main joins immediately and retains its identity and review duty during coverage', async (t) => {
+test('open goals alone leave main quiet, including during coverage', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   const { run, notices, calls, events } = await setup(t)
   const [main] = run.board.members('main')
@@ -976,21 +976,47 @@ test('main joins immediately and retains its identity and review duty during cov
   assert.equal(post.role, 'developer')
   assert.equal(post.sender, 'main')
   t.mock.timers.tick(60_000)
-  assert.equal(notices.length, 1)
-  assert.equal(run.mainReminderDue, true)
-  assert.match(notices[0], /review open goals/)
+  assert.equal(notices.length, 0)
+  assert.equal(run.board.hasGoals, true)
+  assert.equal(run.mainReminderDue, false)
   assert.equal(run.status().covering, 'developer')
   run.cover('leader')
   const [goal] = run.board.goals('main')
   assert.equal(run.mainReminderDue, false)
   run.board.completeGoal('main', goal)
   t.mock.timers.tick(60 * 60_000)
-  assert.equal(notices.length, 1)
+  assert.equal(notices.length, 0)
   assert.equal(calls.length, 0)
-  assert.equal(events.filter((e) => e.type === 'member.heartbeat').length, 1)
-  run.close()
+  assert.equal(events.filter((e) => e.type === 'member.heartbeat').length, 0)
+})
+
+test('main reviews work and unanswered questions until coordination ends', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+  const work = Promise.withResolvers()
+  const { run, notices } = await setup(t, () => work.promise)
+  const id = run.delegate('developer', 'Check', 'api')
+  await tick()
+  t.mock.timers.tick(599_999)
+  assert.deepEqual(notices, [])
+  t.mock.timers.tick(1)
+  assert.match(notices.shift(), /review open goals/)
+  assert.equal(run.mainReminderDue, true)
+  run.board.members('main')
+  assert.equal(run.mainReminderDue, false)
+  const key = run.ask(id, 'Publish?')
+  work.resolve('blocked')
+  await tick()
+  assert.equal(run.busy, false)
+  assert.match(notices.shift(), /Publish/)
+  t.mock.timers.tick(600_000)
+  assert.match(notices.shift(), /review open goals/)
+  assert.equal(run.mainReminderDue, true)
+  run.answer(key, 'No')
+  await tick()
+  assert.match(notices.shift(), /idle/)
+  assert.equal(run.mainReminderDue, false)
   t.mock.timers.tick(60 * 60_000)
-  assert.equal(notices.length, 1)
+  assert.deepEqual(notices, [])
 })
 
 test('progress is shared without wakeups, liveness and Board reads never replace a report', async (t) => {
@@ -1042,6 +1068,7 @@ test('progress is shared without wakeups, liveness and Board reads never replace
 })
 
 test('a held notification preserves evidence and isolates other tasks, resume and stop are explicit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   let relay = true
   const { run, notices, events, calls } = await setup(t, (role) => {
     if (relay)
@@ -1060,6 +1087,8 @@ test('a held notification preserves evidence and isolates other tasks, resume an
   assert.equal(held.to, 'reviewer')
   assert.equal(run.board.read('main', held.postId).kind, 'collaboration')
   assert.equal(run.busy, false)
+  t.mock.timers.tick(600_000)
+  assert.equal(run.mainReminderDue, true)
   relay = false
   run.delegate('reviewer', 'another task', 'reviewer')
   await tick()

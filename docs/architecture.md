@@ -296,8 +296,9 @@ to Teamwork. Playbook authors do not configure a schedule.
   a progress report. Idle, faulted and waiting-for-answer members are skipped.
   The reminder is coalesced until delivery and cleared on a report or when the
   batch ends. A delayed delivery starts a fresh interval.
-- The Main Member reviews the team while there are open goals, outstanding
-  work, questions or held notifications, including during temporary cover.
+- The Main Member reviews the team while work is running or runnable, questions
+  are open or notifications are held, including during temporary cover.
+  Open goals alone trigger no reminder.
   Reading Members, Goals or listing or searching Messages counts as review.
   After ten minutes without a review or reminder, the host gets a review
   prompt. Ordinary chat does not defer it.
@@ -342,18 +343,24 @@ end its turn while waiting. Subscribed members continue running independently.
 ### Codex Leader
 
 The [Leader Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) keeps
-the turn open with `playbook_wait`. The server buffers notices even if they arrive
-before the call. A wait returns current status and drains notices on a
-notification, open question, idle state or timeout (up to 45 seconds).
-Wait again for required work. After an interrupted wait, inspect `playbook_status`.
+the turn open for required work. Call `playbook_wait` without arguments.
+It returns on a notice, child request, open question, idle state or timeout
+(default 45 seconds). Repeat after a timeout while required work remains.
+The server buffers notices until a live wait collects them. After an interrupted
+wait, inspect `playbook_status`.
+
+The first wait, status changes and new notices return full status. When status
+is unchanged and no notices arrived, `unchanged: true` omits the roster and
+joined children. The reply still includes `busy`, questions, held loops and
+native requests to spawn, resume or inspect a fault. Use `playbook_status`
+for all details, including [releasable children](sessions.md#releasing-an-idle-child).
+
 For advisory work, start the assigned child and continue the conversation.
-On the next turn or member update, `playbook_wait` with `seconds: 0` drains
-buffered notices immediately even while unrelated work is still running.
-Use the referenced Board post to identify the original assignment.
-A finished Codex turn requires new input to run the Leader again. Native
-children waiting in `playbook_next` can receive Board events independently.
-For a new or idle subscriber, the first matching post wakes the Leader to
-start or resume that child. The child receives the queued hint directly.
+Only on a new turn or member update, use `playbook_wait` with `seconds: 0` to
+collect buffered notices immediately. Use the referenced Board post to
+identify the original assignment. A finished Codex turn needs new input to
+run the Leader again. A post to a new or parked subscriber queues the hint
+and wakes a waiting Leader to start or resume that child.
 
 ### Ending an activation
 
