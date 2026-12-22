@@ -5,7 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
-import { delegationDisabled, TeamRun, type Team, type Seat } from '@compforge/teamwork'
+import { delegationDisabled, PlaybookRun, type Playbook, type Seat } from '@compforge/teamwork'
 
 import { acpProvider } from './acp.js'
 
@@ -26,7 +26,7 @@ interface Child extends Seat {
  */
 export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: string) => string) {
   const acp = acpProvider(ctx)
-  const leaders = new Map<Agent, TeamRun>()
+  const leaders = new Map<Agent, PlaybookRun>()
   const children = new Map<SessionId, Child>()
   const settling = new WeakSet<Agent>()
   const owned = new WeakMap<Agent, Set<SessionId>>()
@@ -46,7 +46,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     for (const [id, child] of children) {
       if (child.run !== run) continue
       children.delete(id)
-      child.pending?.reject(new Error('Team exited'))
+      child.pending?.reject(new Error('Playbook exited'))
       try {
         ctx.subagents.interrupt(id, { kind: 'ancestor', agent: parent })
       } catch (error) {
@@ -56,29 +56,32 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     ctx.logger.info('teamwork exit %s', run.id)
   }
 
-  async function activate(parent: Agent, team: Team, goal: string, signal: AbortSignal) {
-    const commands = await resolveProfiles(team)
+  async function activate(parent: Agent, playbook: Playbook, goal: string, signal: AbortSignal) {
+    const commands = await resolveProfiles(playbook)
     signal.throwIfAborted()
-    if (seat(parent)) throw new Error('Exit the current Team before activating another')
+    if (seat(parent)) throw new Error('Exit the current Playbook before activating another')
     const spawn = ctx.subagents.getProvider('spawn')
     const reusable = Boolean(ctx.get('sessionPersistence') && ctx.get('sessionQuery'))
-    for (const role of team.roles.values()) {
-      if (delegationDisabled(team, role) || commands.has(role.id)) continue
+    for (const role of playbook.roles.values()) {
+      if (delegationDisabled(playbook, role) || commands.has(role.id)) continue
       // DSH reserves child IDs only for local Agents. External start() receives no tool bindings.
       if (!spawn?.continuable)
         throw new Error(
-          team.name + '/' + role.id + ' requires a local DSH spawn provider for bound Team tools',
+          playbook.name +
+            '/' +
+            role.id +
+            ' requires a local DSH spawn provider for bound Playbook tools',
         )
       if (role.config.model && !spawn.capabilities.agentOptions)
         throw new Error(role.id + ' requires native model selection')
       if (!reusable)
-        team.warnings.push(
+        playbook.warnings.push(
           role.id +
             ' uses a fresh DSH session for each batch. Include any necessary context in follow-ups.',
         )
     }
     const sessions = new Map<string, SessionId>()
-    const run: TeamRun = new TeamRun(team, goal, {
+    const run: PlaybookRun = new PlaybookRun(playbook, goal, {
       async run(role, task, signal, batchId, memberId) {
         signal.throwIfAborted()
         const input = batchPrompt(batchId, task)
@@ -148,7 +151,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
             parent,
             provider: 'spawn',
             agentOptions: role.config.model ? { model: role.config.model } : undefined,
-            label: team.name + ' / ' + memberId,
+            label: playbook.name + ' / ' + memberId,
             signal,
             prompt: [{ type: 'text', text }],
             delivery: 'caller',
@@ -191,7 +194,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     })
     leaders.set(parent, run)
 
-    ctx.logger.info('teamwork activated %s %s', team.name, run.id)
+    ctx.logger.info('teamwork activated %s %s', playbook.name, run.id)
     return run
   }
 
@@ -210,9 +213,9 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'idle') settling.delete(agent)
   })
-  ctx.on('agent/pre-step', async ({ agent }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()
-    if (decision.kind === 'reject') return decision
+    if (decision.kind === 'reject' || signal.aborted) return decision
     const sessions = owned.get(agent)
 
     const run = leaders.get(agent)
@@ -228,14 +231,19 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     })
     // Attach context only to the current batch's next model step. Steering could start a new turn.
     const child = children.get(agent.id)
-    const reminder = child?.run.takeReminder(child.id)
-    if (child && reminder)
-      messages.push(
-        createUserMessage({
-          content: [{ type: 'text', text: reminder }],
-          source: { kind: 'teamwork', activation: child.run.id },
-        }),
-      )
+    if (child) {
+      const updates = child.run.takeUpdates(child.id)
+      const reminder = child.run.takeReminder(child.id)
+      const text = updates && `Updates for batch ${updates.batch}\n${updates.messages.join('\n\n')}`
+      for (const item of [text, reminder])
+        if (item)
+          messages.push(
+            createUserMessage({
+              content: [{ type: 'text', text: item }],
+              source: { kind: 'teamwork', activation: child.run.id },
+            }),
+          )
+    }
     return { ...decision, messages }
   })
   ctx.effect(() => () => {

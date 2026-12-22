@@ -2,32 +2,40 @@
 
 # Teamwork
 
-> Teams define collaboration. Teamwork makes it happen.
+> Delegate a goal, not a sequence of prompts.
 
-你在一个 Codex 或 DeepSeek Harness（DSH）会话里把目标交给 Leader。成员把需要协作的结果发布到 Board。
+Teamwork 让 Codex 和 DeepSeek Harness（DSH）按 Playbook 持续推进工作，直到完成。
+Playbook 记录一类工作怎么做、什么时候需要人参与。直接与你对话的 Agent 对结果负责，
+可以独立完成任务，也可以按需邀请其他成员。
+
+成员把需要协作的结果发布到 Board。
 Teamwork 在再次唤醒同一成员时尽量复用其会话。订阅匹配时，Teamwork 直接唤醒下一个成员。
 当前会话以主成员（`main`）加入团队，通常承担 Leader 角色，处理分歧、向你提问并判断目标是否达成。
 进展消息对所有成员可见，不触发订阅。[Heartbeat](docs/architecture.md#heartbeat) 提醒工作中的成员同步进展，提醒 Leader 查看团队还有哪些事要推进。
 遇到反复自动唤醒时，[Loop Guard](docs/architecture.md#loop-guard) 让 Leader 单独处理可疑的订阅链，其他工作继续。
 
-[Teams](https://github.com/compforge/teams) 定义协作规范。
-Teamwork 实现了 0.3 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
-[查看示例](examples/patch-review/TEAM.md) · [阅读运行机制](docs/architecture.md)
+[Playbook Spec](https://github.com/compforge/playbooks) 定义了可跨宿主复用的工作规范。
+Teamwork 实现了 0.3 草案的 [Board 协作契约](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.zh-CN.md#board)。
+[查看示例](examples/patch-review/PLAYBOOK.md) · [阅读运行机制](docs/architecture.md)
 
-## 选择团队
+## 选择 Playbook
 
-Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/teams/tree/main/teams/shipyard)
-完整复制到可信项目的 `.agents/teams/shipyard`，在该项目中开启对话，试试「用 shipyard 修复 CSV 的日期过滤问题并验证改动」。
+把 [shipyard 目录](https://github.com/compforge/playbooks/tree/main/playbooks/shipyard)
+完整复制到可信项目的 `.agents/playbooks/shipyard`，在该项目中开启对话，试试「用 shipyard 修复 CSV 的日期过滤问题并验证改动」。
+
+Teamwork 在项目目录和用户主目录下查找 `.agents/playbooks/<name>/PLAYBOOK.md`。
+每次激活后，当前会话拥有独立的团队和 Board。升级已有安装时，请同步更新插件、CLI 并
+[迁移定义目录](docs/sessions.md#upgrading-to-draft-03)。
 
 ## 配置角色
 
 Leader 通常为一个角色指定一位成员并取名，追加任务沿用这个名字。
 遇到相互独立的任务，例如分析两家公司的财报，可以分别派给 `researcher@acme` 和 `researcher@contoso`。
-在 `TEAM.md` 同级的 `config.json` 中写入 `{"maxMembers":10}`，每次激活各角色合计最多 10 位成员，Leader 不计入。
+在 `PLAYBOOK.md` 同级的 `config.json` 中写入 `{"maxMembers":10}`，每次激活各角色合计最多 10 位成员，Leader 不计入。
 另在 `roles/researcher/config.json` 写入 `{"maxMembers":1}`，则其中最多有一位研究员。
 省略某一层上限时，该层不限人数。设为 0 时，该范围内不启动成员。Leader 可以根据当前任务[临时顶岗](docs/architecture.md#from-an-inbox-to-a-turn)。
 
-团队配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个，初始目标也计入。
+Playbook 配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个，初始目标也计入。
 达到上限后，Leader 须先完成并移除已有目标，再添加新目标。
 
 可在 `roles/steward/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
@@ -36,7 +44,7 @@ Leader 通常为一个角色指定一位成员并取名，追加任务沿用这�
 
 宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色覆盖模型或执行环境。
 [配置示例](docs/sessions.md#role-profiles) 展示了如何指定不同版本。启动命令只写在宿主配置中。
-升级到 0.3 草案时，需同步[迁移团队目录和本机配置](docs/sessions.md#upgrading-to-draft-03)。
+升级到 0.3 草案时，需同步[迁移 Playbook 目录和本机配置](docs/sessions.md#upgrading-to-draft-03)。
 原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
 ## Codex 插件
@@ -49,12 +57,12 @@ codex plugin marketplace add compforge/teamwork
 codex plugin add teamwork@teamwork
 ```
 
-普通任务照常交给 Codex。试试「列出可用团队」，再说「用 shipyard 修复 CSV 过滤并验证」。
-激活 Team 后，当前 Agent 担任 Leader，按需启动原生子 Agent，与成员共享这次对话的 Board。
-同一项目中的另一段对话有自己独立的 Board。请只使用可信团队。
+普通任务照常交给 Codex。试试「列出可用的 Playbook」，再说「用 shipyard 修复 CSV 过滤并验证」。
+激活 Playbook 后，当前 Agent 担任 Leader，按需启动原生子 Agent，与成员共享这次对话的 Board。
+同一项目中的另一段对话有自己独立的 Board。请只使用可信的 Playbook。
 
 Leader 可以让可选任务在后台继续。当前轮结束后，需要新输入才能再次运行 Leader，
-通过 `team_wait`（等待 0 秒）读取积压通知。详见[等待机制](docs/architecture.md#codex-leader)。
+通过 `playbook_wait`（等待 0 秒）读取积压通知。详见[等待机制](docs/architecture.md#codex-leader)。
 
 本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
 再将上面的第一条命令换成 `codex plugin marketplace add "$PWD/dist/codex"`。
@@ -75,15 +83,17 @@ teamwork view
 
 ## 观察 Codex 中的团队协作
 
-用 Codex 插件激活 Team 后，在任意目录执行 `teamwork view`，默认浏览器会自动打开
+用 Codex 插件激活 Playbook 后，在任意目录执行 `teamwork view`，默认浏览器会自动打开
 Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可用 `teamwork inspect`。
 
-按 Team、会话、状态或最近活动时间筛选激活记录。选择一次激活，打开 **Board**，
+按 Playbook、会话、状态或最近活动时间筛选激活记录。选择一次激活，打开 **Board**，
 即可查看已加入的成员（Members）、Leader 维护的近期目标（Goals）和交流原文（Messages）。
 也可跨多次激活浏览消息。用 `teamwork board <thread-id>` 将该会话的消息导出为 Markdown。
 
 要查看 Leader 通过 Codex 原生工具进行的协调，可在 `/hooks` 中审阅并信任
-Teamwork 的两条可选 Hook。Hook 只记录协作元数据。
+Teamwork 的两条可选 Hook。启用后，默认会在本机记录 Playbook 激活期间你发给 Leader 的原话，
+包括成员空闲时的追问。在 Overview 点击 **Human inputs** 可以查看发言时间线。
+发言不会自动发布到 Board。只需统计次数时，可设置 `TEAMWORK_OBSERVATION=metadata`。
 
 插件默认在本机保存共享目标、消息、问答和成员结果。如何只记录元数据、关闭记录或
 用命令行查询，见[可观测性说明](docs/observation.md)。
@@ -110,14 +120,14 @@ pnpm smoke:git
 ```
 
 [CLI](cli/src/index.ts) 和[插件](plugins/) 共用 [Core](core/src/index.ts) 的加载逻辑。
-构建后可以直接列出项目和用户目录下的 Team，或校验指定目录，无需启动 Harness。
+构建后可以直接列出项目和用户目录下的 Playbook，或校验指定目录，无需启动 Harness。
 
 ```sh
 pnpm teamwork list
 pnpm teamwork validate ./examples/patch-review
 ```
 
-列举时只读取团队目录信息。校验时还会检查角色定义、工具和订阅，校验失败时返回非零退出码。
+列举时只读取Playbook 目录信息。校验时还会检查角色定义、工具和订阅，校验失败时返回非零退出码。
 
 `pnpm smoke:git` 在临时 Git 仓库中验证预构建插件。
 [分发工作流](.github/workflows/dsh.yml) 会在 PR 中执行这项检查。
@@ -134,22 +144,22 @@ pnpm teamwork validate ./examples/patch-review
 ```sh
 dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
 dsh plugin --profile teamwork add ./plugins/dsh
-mkdir -p .agents/teams
-cp -R examples/patch-review .agents/teams/
+mkdir -p .agents/playbooks
+cp -R examples/patch-review .agents/playbooks/
 dsh teamwork
 ```
 
-使用可信项目，按 DSH 的方式配置模型账号。在含有 `.agents/teams` 的目录开启对话。
+使用可信项目，按 DSH 的方式配置模型账号。在含有 `.agents/playbooks` 的目录开启对话。
 如果要在其他项目里使用，把示例复制到该项目，在那里启动 DSH。
 本地安装会链接当前仓库，源码变更后执行 `pnpm build` 并重启 DSH。
 
-> 用 patch-review 团队修复 CSV 的日期过滤问题，兼容原有日期格式。
+> 用 patch-review 修复 CSV 的日期过滤问题，兼容原有日期格式。
 > 时区约定不明确时问我，交付时给我最终 diff 和对应版本的验证证据。
 
 开发成员发布 `changes.ready`，评审成员被唤醒并检查改动。
 如果发现问题，评审发布 `reviews.changes_requested`，同一位开发成员会被再次唤醒。
 通过时发布 `reviews.approved`。团队空闲后，Leader 对照目标检查结果。
-在聊天中要求退出团队即可结束本次协作。
+在聊天中要求退出 Playbook即可结束本次协作。
 
 ## 通过 ACP 启动开发成员
 
@@ -171,8 +181,8 @@ dsh teamwork
 
 ## 当前范围
 
-- 每个根会话同时激活一个 Team。Codex、DSH 和 ACP 均支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)。
+- 每个根会话同时激活一个 Playbook。Codex、DSH 和 ACP 均支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)。
   Codex 原生成员还可在保留 Board 的情况下[单独恢复故障成员](docs/sessions.md#recovering-one-member)。
-- Board、成员绑定、问题和待送达的提醒保存在内存中，退出 Team、销毁根 Agent 或插件进程结束后失效。
-- 研发流程由示例 Team 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
+- Board、成员绑定、问题和待送达的提醒保存在内存中，退出 Playbook、销毁根 Agent 或插件进程结束后失效。
+- 研发流程由示例 Playbook 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
 - [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。

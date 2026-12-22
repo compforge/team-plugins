@@ -4,7 +4,7 @@ import { appendFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
-import { loadTeam, TeamRun, journal, summarize, sessions, readEvents } from '../dist/index.js'
+import { loadPlaybook, PlaybookRun, journal, summarize, sessions, readEvents } from '../dist/index.js'
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'tw-events-'))
@@ -19,13 +19,13 @@ async function fixture(t) {
 
 test('fan-in retains both causes and later assignments still dispatch', async (t) => {
   const root = await fixture(t)
-  const team = await loadTeam({
+  const playbook = await loadPlaybook({
     source: 'project',
     name: 'patch-review',
     directory: 'examples/patch-review',
   })
   const log = journal('codex', 'session', 'full')
-  const run = new TeamRun(team, 'Goal', {
+  const run = new PlaybookRun(playbook, 'Goal', {
     observe: log.record,
     run: async (role) => {
       run.received(role.id)
@@ -49,6 +49,10 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   const { events, skipped } = await readEvents('codex', 'session')
   assert.equal(skipped, 0)
   const [stats] = summarize(events)
+  assert.equal(events[0].type, 'playbook.activated')
+  assert.equal(events[0].playbook, 'patch-review')
+  assert.equal(events.at(-1).type, 'playbook.closed')
+  assert.equal(stats.playbook, 'patch-review')
   assert.equal(stats.closed, 'exit')
   assert.equal(stats.posts, 2)
   assert.equal(stats.dispatches, 3)
@@ -67,7 +71,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
 })
 
 test('live and recorded rosters follow actual membership across receipts and recovery', async (t) => {
-  const team = await loadTeam({
+  const playbook = await loadPlaybook({
     source: 'project',
     name: 'patch-review',
     directory: 'examples/patch-review',
@@ -75,7 +79,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
   t.mock.timers.enable({ apis: ['Date'] })
   const events = []
   let turn = Promise.withResolvers()
-  const run = new TeamRun(team, 'Goal', {
+  const run = new PlaybookRun(playbook, 'Goal', {
     observe: (e) => events.push(e),
     run: () => turn.promise,
     notify() {},
@@ -131,7 +135,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
 })
 
 test('activity, published progress and reminders have independent clocks', async (t) => {
-  const team = await loadTeam({
+  const playbook = await loadPlaybook({
     source: 'project',
     name: 'patch-review',
     directory: 'examples/patch-review',
@@ -139,7 +143,7 @@ test('activity, published progress and reminders have independent clocks', async
   t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   const events = []
   const turn = Promise.withResolvers()
-  const run = new TeamRun(team, 'Goal', {
+  const run = new PlaybookRun(playbook, 'Goal', {
     observe: (event) => events.push(event),
     run: () => turn.promise,
     notify() {},
@@ -191,14 +195,14 @@ test('only unresolved pauses appear in the summary, isolated by activation', () 
 
 test('goal history replays creation times and completion without disclosing omitted text', async (t) => {
   await fixture(t)
-  const team = await loadTeam({
+  const playbook = await loadPlaybook({
     source: 'project',
     name: 'patch-review',
     directory: 'examples/patch-review',
   })
   const full = journal('codex', 'full', 'full')
   const metadata = journal('codex', 'metadata', 'metadata')
-  const run = new TeamRun(team, 'shared initial goal', {
+  const run = new PlaybookRun(playbook, 'shared initial goal', {
     observe(e) {
       full.record(e)
       metadata.record(e)
@@ -233,6 +237,63 @@ test('goal history replays creation times and completion without disclosing omit
   assert.deepEqual(summarize([events[0]])[0].goals, [])
   const legacy = { ...events[0], type: 'board.goals', role: 'leader', input: ['Earlier goal'] }
   assert.deepEqual(summarize([legacy])[0].goals, [{ text: 'Earlier goal', createdAt: legacy.time }])
+})
+
+test('human prompts mask complete credential values before the journal writes them', async (t) => {
+  const root = await fixture(t)
+  const event = { type: 'user.input', activationId: 'first', time: new Date().toISOString(), id: 'a' }
+  const ordinary = 'Check token_count=3, notasecret=example and password_policy: strict. 继续。'
+  const input = [
+    ordinary,
+    'export OPENAI_API_KEY=PRIVATE AWS_SECRET_ACCESS_KEY=PRIVATE',
+    'DB_PASSWORD=PRIVATE; GITHUB_TOKEN=PRIVATE, CLIENT_SECRET=PRIVATE',
+    'access_token: Bearer PRIVATE, refreshToken=bEaReR PRIVATE',
+    String.raw`{"api-key":"first\" PRIVATE", "db_password":'first\' PRIVATE'}`,
+    'password="first\nPRIVATE" done',
+    'token=\nDB_PASSWORD=first\\ PRIVATE done',
+    'token=\nGITHUB_TOKEN=Bearer PRIVATE',
+    'token=first&PRIVATE&password="second PRIVATE"',
+    'token:\n"password": "PRIVATE"',
+    "secret= 'api_key': 'first PRIVATE'",
+    'token:\n{"password": "PRIVATE", "user": "public"}',
+    'token=[{"password": "PRIVATE"}]',
+    'DB_PASSWORD=abc,PRIVATE done',
+    'DB_PASSWORD=abc;PRIVATE,token="second PRIVATE"',
+    'password=,PRIVATE;secret=;PRIVATE',
+    'token=PRIVATE_TOKEN=value password="token=abc PRIVATE" done',
+    'password= "token\'=abc PRIVATE"',
+  ].join('\n')
+  for (const mode of ['off', 'metadata', 'full']) {
+    const log = journal('codex', mode, mode)
+    log.record({ ...event, input })
+    await log.flush()
+  }
+  assert.deepEqual((await sessions('codex')).map((x) => x.session).sort(), ['full', 'metadata'])
+  assert.deepEqual((await readEvents('codex', 'metadata')).events, [event])
+  assert.doesNotMatch(await readFile(join(root, 'full/events.jsonl'), 'utf8'), /PRIVATE/)
+  assert.equal(
+    (await readEvents('codex', 'full')).events[0].input,
+    [
+      ordinary,
+      'export OPENAI_API_KEY=[redacted] AWS_SECRET_ACCESS_KEY=[redacted]',
+      'DB_PASSWORD=[redacted]; GITHUB_TOKEN=[redacted], CLIENT_SECRET=[redacted]',
+      'access_token: [redacted], refreshToken=[redacted]',
+      '{"api-key":[redacted], "db_password":[redacted]}',
+      'password=[redacted] done',
+      'token=\nDB_PASSWORD=[redacted] done',
+      'token=\nGITHUB_TOKEN=[redacted]',
+      'token=[redacted]&password=[redacted]',
+      'token:\n"password": [redacted]',
+      "secret= 'api_key': [redacted]",
+      'token:\n{"password": [redacted], "user": "public"}',
+      'token=[{"password": [redacted]}]',
+      'DB_PASSWORD=[redacted] done',
+      'DB_PASSWORD=[redacted],token=[redacted]',
+      'password=[redacted];secret=[redacted]',
+      'token=[redacted] password=[redacted] done',
+      'password= [redacted]',
+    ].join('\n'),
+  )
 })
 
 test('recording is private, tolerates an incomplete UTF-8 tail and isolates sessions', async (t) => {
@@ -273,13 +334,13 @@ test('recording is private, tolerates an incomplete UTF-8 tail and isolates sess
 
 test('an unavailable observer cannot stop a member or hide a failed batch', async (t) => {
   await fixture(t)
-  const team = await loadTeam({
+  const playbook = await loadPlaybook({
     source: 'project',
     name: 'patch-review',
     directory: 'examples/patch-review',
   })
   const events = []
-  const run = new TeamRun(team, 'Goal', {
+  const run = new PlaybookRun(playbook, 'Goal', {
     observe: (e) => {
       if (e.type === 'member.queued') throw new Error('write failed')
       events.push(e)

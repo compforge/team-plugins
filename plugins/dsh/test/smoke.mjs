@@ -29,13 +29,18 @@ function dsh(...args) {
 try {
   cpSync(
     new URL('../../../examples/patch-review/', import.meta.url),
-    join(workspace, '.agents/teams/patch-review'),
+    join(workspace, '.agents/playbooks/patch-review'),
     { recursive: true },
   )
   dsh('headless', '--dump-config')
   dsh('plugin', '--profile', 'headless', 'add', plugin)
   const result = dsh('headless', '--patch', patch, '--json', 'Use patch-review to add dates')
-  for (const token of ['team_activate', 'team_delegate', 'team_status', 'Returned to Leader'])
+  for (const token of [
+    'playbook_activate',
+    'playbook_delegate',
+    'playbook_status',
+    'Returned to Leader',
+  ])
     assert.ok(result.includes(token), result.slice(-1200))
   console.log('DSH headless loaded the bundle and completed the review cycle.')
 } finally {

@@ -5,12 +5,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { boardPosts, markdown } from './board.js'
 import { inspect } from './inspect.js'
-import { discover, loadTeam, readEvents, sessions, summarize } from '@compforge/teamwork'
+import { discover, loadPlaybook, readEvents, sessions, summarize } from '@compforge/teamwork'
 
 const usage = `Usage: teamwork <command>
 
-  list                  List project and user Teams
-  validate <directory>  Check a Team definition and its roles
+  list                  List project and user Playbooks
+  validate <directory>  Check a Playbook and its roles
   sessions              List recorded Codex sessions
   board <session> [--activation <id>] [--member <id>]
                   [--kind progress|collaboration] [--format markdown|json]
@@ -89,18 +89,20 @@ async function main(args: string[]) {
     }
   } else if (command === 'validate' && path && args.length === 2) {
     const directory = resolve(path)
-    const team = await loadTeam({
+    const playbook = await loadPlaybook({
       directory,
       name: basename(directory),
       source: 'project',
       description: '',
     })
-    for (const warning of team.warnings) console.error(warning)
-    const count = team.roles.size
-    const cap = team.config.maxMembers
+    for (const warning of playbook.warnings) console.error(warning)
+    const count = playbook.roles.size
+    const cap = playbook.config.maxMembers
     const members = cap === undefined ? '' : `, maxMembers=${cap}`
-    const goals = team.config.maxGoals === undefined ? '' : `, maxGoals=${team.config.maxGoals}`
-    console.log(`Valid Team ${team.name} (${count} ${count === 1 ? 'role' : 'roles'}${members}${goals})`)
+    const goals = playbook.config.maxGoals === undefined ? '' : `, maxGoals=${playbook.config.maxGoals}`
+    console.log(
+      `Valid Playbook ${playbook.name} (${count} ${count === 1 ? 'role' : 'roles'}${members}${goals})`,
+    )
   } else {
     console.error(usage)
     process.exitCode = 2

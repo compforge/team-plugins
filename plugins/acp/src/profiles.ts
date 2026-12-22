@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { executionConfig, delegationDisabled, type Team } from '@compforge/teamwork'
+import { executionConfig, delegationDisabled, type Playbook } from '@compforge/teamwork'
 
 const config = z.strictObject({
   profiles: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).default({}),
@@ -10,10 +10,13 @@ const config = z.strictObject({
 })
 
 /**
- * @spec Team packages can reference a host profile. Only the host supplies executables.
+ * @spec Playbook packages can reference a host profile. Only the host supplies executables.
  * @link docs/sessions.md#role-profiles
  */
-export async function resolveProfiles(team: Team, file = join(homedir(), '.teamwork', 'config.json')) {
+export async function resolveProfiles(
+  playbook: Playbook,
+  file = join(homedir(), '.teamwork', 'config.json'),
+) {
   let source = '{}'
   try {
     source = await readFile(file, 'utf8')
@@ -30,11 +33,11 @@ export async function resolveProfiles(team: Team, file = join(homedir(), '.teamw
   if (Object.hasOwn(profiles, 'native'))
     throw new Error(file + ': native is reserved for host subagents')
   const commands = new Map<string, string[]>()
-  for (const role of team.roles.values()) {
-    const key = team.name + '/' + role.id
+  for (const role of playbook.roles.values()) {
+    const key = playbook.name + '/' + role.id
     const override = Object.hasOwn(roles, key) ? executionConfig(roles[key]) : {}
     role.config = { ...role.config, ...override }
-    if (delegationDisabled(team, role)) continue
+    if (delegationDisabled(playbook, role)) continue
     const profile = role.config.profile
     if (profile === undefined || profile === 'native') continue
     if (!Object.hasOwn(profiles, profile))

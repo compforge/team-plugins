@@ -47,7 +47,9 @@ async function handle(method, params) {
     const { tools } = await client.listTools()
     assert.ok(
       !tools.some((t) =>
-        ['team_delegate', 'team_resolve_loop', 'board_add_goal', 'board_complete_goal'].includes(t.name),
+        ['playbook_delegate', 'playbook_resolve_loop', 'board_add_goal', 'board_complete_goal'].includes(
+          t.name,
+        ),
       ),
     )
     if (process.argv.includes('--expect-quick')) {
@@ -62,7 +64,7 @@ async function handle(method, params) {
       )
     }
   }
-  const batch = input.match(/Current batch for team_progress: ([a-f0-9-]+)/)?.[1]
+  const batch = input.match(/Current batch for playbook_progress: ([a-f0-9-]+)/)?.[1]
   assert.ok(batch)
   if (input.includes('new assignment')) {
     const id = input.match(/Your latest progress: board_read.*?([a-f0-9-]{36})/)?.[1]
@@ -71,7 +73,7 @@ async function handle(method, params) {
     assert.match(input, /You are developer@api\./)
     assert.doesNotMatch(input, /fail this turn|Inspecting input/)
   } else assert.doesNotMatch(input, /Fresh session for/)
-  const { post } = await call('team_progress', { batch, text: 'Inspecting input' })
+  const { post } = await call('playbook_progress', { batch, text: 'Inspecting input' })
   assert.equal(post.kind, 'progress')
   assert.match(post.by, new RegExp('^' + role))
   if (input.includes('fail this turn')) return { stopReason: 'cancelled' }
@@ -81,7 +83,7 @@ async function handle(method, params) {
   }
   if (role === 'developer') {
     if (!revision && !input.includes('Leader answer')) {
-      await call('team_ask', { question: 'Which format?' })
+      await call('playbook_ask', { question: 'Which format?' })
       return { stopReason: 'end_turn' }
     }
     assert.match(input, revision ? /reviews.changes_requested/ : /Leader answer.*CSV/)

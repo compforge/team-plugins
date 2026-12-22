@@ -1,6 +1,6 @@
-import { TeamError } from '../errors.js'
+import { PlaybookError } from '../errors.js'
 import { randomUUID } from 'node:crypto'
-import { required, type Team, type Role } from '../loader/index.js'
+import { required, type Playbook, type Role } from '../loader/index.js'
 
 import type { Observation } from '../observation/events.js'
 
@@ -47,14 +47,14 @@ export interface Post {
  * @case id=invalid-post,desc=`missing required field`,expect=`no entry and no wakeup`
  * @link docs/architecture.md#board-contract
  */
-export class TeamBoard {
+export class Board {
   readonly maxGoals: number
   private readonly openGoals: Goal[] = []
   private lastGoalTime = -1
   private readonly posts = new Map<string, Post>()
   private readonly topics = new Map<string, Set<Role>>()
   constructor(
-    team: Team,
+    playbook: Playbook,
     signal: AbortSignal,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
@@ -69,8 +69,8 @@ export class TeamBoard {
       time?: string,
     ) => void,
   ) {
-    this.maxGoals = team.config.maxGoals ?? 5
-    const roles = [team.leader, ...team.roles.values()]
+    this.maxGoals = playbook.config.maxGoals ?? 5
+    const roles = [playbook.leader, ...playbook.roles.values()]
     for (const role of roles)
       for (const writer of role.writers.values()) this.topics.set(writer.topic, new Set())
     for (const role of roles) for (const topic of role.subscribe) this.topics.get(topic)!.add(role)
@@ -101,7 +101,7 @@ export class TeamBoard {
     this.role(id)
     if (id !== 'main') throw new Error('Only the Leader can add Board goals')
     required(text, 'goal')
-    if (this.openGoals.length >= this.maxGoals) throw TeamError.goalQuota(this.maxGoals)
+    if (this.openGoals.length >= this.maxGoals) throw PlaybookError.goalQuota(this.maxGoals)
     // A completion references text and createdAt. Never reuse a timestamp, even after removal.
     this.lastGoalTime = Math.max(Date.now(), this.lastGoalTime + 1)
     const goal = { text, createdAt: new Date(this.lastGoalTime).toISOString() }
@@ -114,7 +114,7 @@ export class TeamBoard {
     this.role(id)
     if (id !== 'main') throw new Error('Only the Leader can complete Board goals')
     const index = this.openGoals.findIndex((g) => g.createdAt === goal.createdAt && g.text === goal.text)
-    if (index < 0) throw TeamError.unknownGoal()
+    if (index < 0) throw PlaybookError.unknownGoal()
     const [completed] = this.openGoals.splice(index, 1)
     this.record({ type: 'board.goal_completed', role: id, index })
     return completed!

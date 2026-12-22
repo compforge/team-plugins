@@ -2,11 +2,14 @@
 
 # Teamwork
 
-> Teams define collaboration. Teamwork makes it happen.
+> Delegate a goal, not a sequence of prompts.
 
-Give a goal to one Leader in a Codex or DeepSeek Harness (DSH) conversation. The Leader
-can start members, answer questions and check delivery. Members publish selected
-work to a shared Board. Teamwork reuses their sessions when possible.
+Teamwork brings [Playbooks](https://github.com/compforge/playbooks) to Codex and
+DeepSeek Harness (DSH). A Playbook describes how to carry a kind of work
+through to completion. The agent you talk to stays responsible for the result.
+It can handle the work itself or bring in members when useful.
+
+Members publish selected work to a shared Board. Teamwork reuses their sessions when possible.
 The current session joins as the Main Member (`main`) and normally acts as Leader.
 A collaboration post can wake a subscriber directly. Progress reports are
 visible to everyone without waking subscribers. [Heartbeat](docs/architecture.md#heartbeat)
@@ -14,31 +17,36 @@ prompts active members to share updates and the Leader to review outstanding wor
 [Loop Guard](docs/architecture.md#loop-guard) lets the Leader inspect and resolve a
 repeating subscription chain while unrelated work continues.
 
-[Teams](https://github.com/compforge/teams) defines the portable format.
+The [Playbook Spec](https://github.com/compforge/playbooks) defines the portable format.
 Teamwork follows draft 0.3 for local collaboration, including the
-[Board contract](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board). [See the example](examples/patch-review/TEAM.md) ·
+[Board contract](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.md#board). [See the example](examples/patch-review/PLAYBOOK.md) ·
 [Read the architecture](docs/architecture.md)
 
-## Choose a Team
+## Choose a Playbook
 
-Team definitions are separate. Copy the entire
-[shipyard directory](https://github.com/compforge/teams/tree/main/teams/shipyard)
-to `.agents/teams/shipyard` in a trusted project. Open a conversation there and
+Copy the entire
+[shipyard directory](https://github.com/compforge/playbooks/tree/main/playbooks/shipyard)
+to `.agents/playbooks/shipyard` in a trusted project. Open a conversation there and
 ask “Use shipyard to fix the CSV date filter and verify the change.”
+
+Teamwork discovers `.agents/playbooks/<name>/PLAYBOOK.md` in the project
+and in your home directory. Each activation gives the current conversation
+its own Board and member sessions. For existing installations, [move the definitions](docs/sessions.md#upgrading-to-draft-03)
+when upgrading both the plugin and CLI.
 
 ## Configure a role
 
 The Leader normally names one member per role and reuses that name for
 follow-ups. Independent tasks can go to separate members. For example, use
 `researcher@acme` and `researcher@contoso` to analyze two annual reports.
-Set `{"maxMembers":10}` in `config.json` beside `TEAM.md` to allow ten
+Set `{"maxMembers":10}` in `config.json` beside `PLAYBOOK.md` to allow ten
 members across all roles per activation, excluding the Leader. A separate
 `{"maxMembers":1}` in `roles/researcher/config.json` allows one researcher
 within that total. Omit either limit to leave that scope uncapped. Zero
 disables members in that scope. The Leader can [cover a role temporarily](docs/architecture.md#from-an-inbox-to-a-turn)
 as work arises.
 
-Use `maxGoals` in the Team configuration to limit open goals. The default
+Use `maxGoals` in the Playbook configuration to limit open goals. The default
 is five, including the initial goal. At capacity the Leader must finish
 an existing goal before adding another.
 
@@ -63,13 +71,13 @@ codex plugin marketplace add compforge/teamwork
 codex plugin add teamwork@teamwork
 ```
 
-Keep using Codex normally. Try “List my Teams”, then “Use shipyard to fix
+Keep using Codex normally. Try “List my Playbooks”, then “Use shipyard to fix
 the CSV filter and verify it.” The current conversation becomes the Leader.
 It starts native Codex subagents on demand and shares a Board with them. A second
-conversation in the same project gets its own Board. Use trusted Teams.
+conversation in the same project gets its own Board. Use trusted Playbooks.
 
 The Leader can leave optional work running. After a finished turn, new input
-is needed to run the Leader and collect buffered notices with `team_wait` (zero seconds). See [how waiting works](docs/architecture.md#codex-leader).
+is needed to run the Leader and collect buffered notices with `playbook_wait` (zero seconds). See [how waiting works](docs/architecture.md#codex-leader).
 
 For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
 then replace the first command with `codex plugin marketplace add "$PWD/dist/codex"`.
@@ -91,18 +99,22 @@ teamwork view
 
 ## Inspect Codex teamwork
 
-With the Codex plugin running, activate a Team. Run `teamwork view` from
+With the Codex plugin running, activate a Playbook. Run `teamwork view` from
 any directory to open the Inspector in your default browser. Press Ctrl+C
 to stop the server. Use `teamwork inspect` to serve it without opening a browser.
 
-Filter by Team, session, status or last activity. Select one activation and
+Filter by Playbook, session, status or last activity. Select one activation and
 open **Board** to see who joined (Members), what the Leader wants done next
 (Goals) and the original posts (Messages). You can also browse messages
 across activations. Use `teamwork board <thread-id>` to export a session's
 messages as Markdown.
 
 To include native Leader coordination, review the two optional Teamwork
-hooks in `/hooks`. They record interaction metadata only.
+hooks in `/hooks`. With these hooks enabled, the default recording includes
+your messages to the Leader while the Playbook is active, even between tasks.
+Click **Human inputs** in Overview to read them in Timeline. They stay in
+the local recording and are never posted automatically to the Board.
+Use `TEAMWORK_OBSERVATION=metadata` to keep counts without message text.
 
 The plugin records shared goals, messages, questions and results locally by default.
 See [observation](docs/observation.md) for metadata-only mode, disabling
@@ -132,8 +144,8 @@ pnpm smoke:git
 ```
 
 The [CLI](cli/src/index.ts) uses the same [Core](core/src/index.ts) loader as
-the [plugins](plugins/). After building, list project and user Teams or check
-a Team directory without starting a harness.
+the [plugins](plugins/). After building, list project and user Playbooks or check
+a Playbook directory without starting a harness.
 
 ```sh
 pnpm teamwork list
@@ -141,7 +153,7 @@ pnpm teamwork validate ./examples/patch-review
 ```
 
 Listing reads the catalog. Validation also checks role definitions, tools
-and subscriptions. Invalid Teams produce a nonzero exit code.
+and subscriptions. Invalid Playbooks produce a nonzero exit code.
 
 `pnpm smoke:git` tests the prebuilt package in a temporary Git repository.
 The [distribution workflow](.github/workflows/dsh.yml) runs this check on pull
@@ -160,14 +172,14 @@ use, skip the template command and change the name in the remaining commands.
 ```sh
 dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
 dsh plugin --profile teamwork add ./plugins/dsh
-mkdir -p .agents/teams
-cp -R examples/patch-review .agents/teams/
+mkdir -p .agents/playbooks
+cp -R examples/patch-review .agents/playbooks/
 dsh teamwork
 ```
 
-Open a conversation in the directory with `.agents/teams`. Use a trusted
+Open a conversation in the directory with `.agents/playbooks`. Use a trusted
 project and configure the usual DSH model credentials for live work. To run
-the Team in another project, copy the example there and start DSH there.
+the Playbook in another project, copy the example there and start DSH there.
 The plugin links to this checkout. Run `pnpm build` and restart DSH after edits.
 
 > Use patch-review to fix the CSV date filter. Keep existing date formats
@@ -177,7 +189,7 @@ The plugin links to this checkout. Run `pnpm build` and restart DSH after edits.
 The developer publishes `changes.ready`. The reviewer reads the patch and
 publishes `reviews.changes_requested` or `reviews.approved`. A revision request
 wakes the same developer. When work settles the Leader checks the
-result. Ask to exit the Team to stop routing subsequent messages to it.
+result. Ask to exit the Playbook to stop routing subsequent messages to it.
 
 ## Run a developer over ACP
 
@@ -203,12 +215,12 @@ checkout first.
 
 ## Scope
 
-- Each live root session can lead one active Team. Codex, DSH and ACP support
+- Each live root session can lead one active Playbook. Codex, DSH and ACP support
   [several members in one role](docs/architecture.md#from-an-inbox-to-a-turn).
   Native Codex can [recover a single member](docs/sessions.md#recovering-one-member)
   without replacing the Board.
 - The Board, bindings, questions and pending reminders live in memory. Exiting
-  the Team, disposing the root or losing the plugin process ends the activation.
+  the Playbook, disposing the root or losing the plugin process ends the activation.
 - The example is a collaboration recipe. Review quality and delivery decisions
   depend on the agents. Neither installation nor activation grants approval
   to push, merge or deploy.

@@ -4,7 +4,7 @@ import { nativeMembers } from '../dist/native.js'
 import { connect as socketConnect } from 'node:net'
 import { setImmediate as tick } from 'node:timers/promises'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { TeamRun, loadTeam, summarize } from '@compforge/teamwork'
+import { PlaybookRun, loadPlaybook, summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -24,7 +24,7 @@ function writer(dir, name, topic) {
 async function connect(t, id = 'first', acp = false, mode = 'full') {
   const cwd = mkdtempSync(join(tmpdir(), 'tw-codex-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
-  cpSync('examples/patch-review', join(cwd, '.agents/teams/patch-review'), { recursive: true })
+  cpSync('examples/patch-review', join(cwd, '.agents/playbooks/patch-review'), { recursive: true })
   const plugin = resolve('dist/codex/plugins/teamwork')
   const config = JSON.parse(readFileSync(join(plugin, '.mcp.json'), 'utf8')).mcpServers.teamwork_leader
   const client = new Client({ name: 'codex-test', version: '1.0.0' })
@@ -65,14 +65,16 @@ test(
   { timeout: 15000 },
   async (t) => {
     const { call, activate } = await connect(t)
-    const { entries } = await call('team_list', { cwd: activate.cwd })
+    const { entries } = await call('playbook_list', { cwd: activate.cwd })
     assert.equal(entries[0].name, activate.name)
-    await assert.rejects(call('board_list'), /No active Team/)
-    await assert.rejects(call('team_activate', activate, ''), /threadId/)
-    const first = await call('team_activate', activate)
-    assert.match(first.instructions, /team_wait/)
-    await assert.rejects(call('team_status', {}, 'other'), /No active Team/)
-    const second = await call('team_activate', activate, 'other')
+    await assert.rejects(call('board_list'), /No active Playbook/)
+    await assert.rejects(call('playbook_activate', activate, ''), /threadId/)
+    const first = await call('playbook_activate', activate)
+    assert.equal(first.playbook, activate.name)
+    assert.equal((await call('playbook_status')).playbook, activate.name)
+    assert.match(first.instructions, /playbook_wait/)
+    await assert.rejects(call('playbook_status', {}, 'other'), /No active Playbook/)
+    const second = await call('playbook_activate', activate, 'other')
     assert.notEqual(first.activation, second.activation)
     const child = await connect(t, 'developer')
     assert.deepEqual(first.native, [])
@@ -89,13 +91,13 @@ test(
       (await call('board_goals', {}, 'other')).goals.map((g) => g.text),
       [activate.goal],
     )
-    assert.deepEqual((await call('team_wait', { seconds: 0 })).notices, [])
-    const assignment = await call('team_delegate', {
+    assert.deepEqual((await call('playbook_wait', { seconds: 0 })).notices, [])
+    const assignment = await call('playbook_delegate', {
       role: 'developer',
       name: 'developer',
       task: 'Fix export',
     })
-    await child.call('team_join', { invitation: assignment.native[0].invitation })
+    await child.call('playbook_join', { invitation: assignment.native[0].invitation })
     const joined = (await child.call('board_members')).members
     assert.deepEqual(
       joined.map((m) => m.id),
@@ -105,36 +107,39 @@ test(
     assert.equal(joined[0].role, 'leader')
     assert.equal(joined[1].lastWakeAt, undefined)
     assert.deepEqual(await child.call('board_goals'), { goals: [initial, dates] })
-    await assert.rejects(child.call('board_add_goal', { text: 'forged' }), /No active Team/)
-    await assert.rejects(child.call('board_complete_goal', initial), /No active Team/)
+    await assert.rejects(child.call('board_add_goal', { text: 'forged' }), /No active Playbook/)
+    await assert.rejects(child.call('board_complete_goal', initial), /No active Playbook/)
     assert.deepEqual(await call('board_complete_goal', initial), initial)
     assert.deepEqual(await child.call('board_goals'), { goals: [dates] })
-    await child.call('team_next')
+    await child.call('playbook_next')
     assert.ok((await call('board_members')).members[1].lastWakeAt)
-    await child.call('team_call', { name: 'submit-change', input: { text: 'only in the first thread' } })
+    await child.call('playbook_call', {
+      name: 'submit-change',
+      input: { text: 'only in the first thread' },
+    })
     // This subscription fired before the Leader started waiting.
-    const pending = await call('team_wait')
+    const pending = await call('playbook_wait')
     assert.deepEqual(
       pending.native.filter((m) => m.invitation).map((m) => m.role),
       ['reviewer'],
     )
     assert.equal((await call('board_list', { topic: 'changes.ready' })).messages.length, 1)
     assert.deepEqual((await call('board_list', { topic: 'changes.ready' }, 'other')).messages, [])
-    assert.equal((await call('team_status')).members[2].running, true)
+    assert.equal((await call('playbook_status')).members[2].running, true)
     assert.deepEqual(
-      (await call('team_status', {}, 'other')).members.map((m) => m.id),
+      (await call('playbook_status', {}, 'other')).members.map((m) => m.id),
       ['main'],
     )
     await assert.rejects(
-      call('team_call', { name: 'approve', input: { text: 'forged' } }),
+      call('playbook_call', { name: 'approve', input: { text: 'forged' } }),
       /cannot write/,
     )
-    await assert.rejects(call('team_activate', activate), /Exit the active/)
-    await call('team_exit')
-    await assert.rejects(call('board_list'), /No active Team/)
-    assert.equal((await call('team_status', {}, 'other')).activation, second.activation)
-    assert.deepEqual((await call('team_wait', {}, 'other')).notices, [])
-    await call('team_exit', {}, 'other')
+    await assert.rejects(call('playbook_activate', activate), /Exit the active/)
+    await call('playbook_exit')
+    await assert.rejects(call('board_list'), /No active Playbook/)
+    assert.equal((await call('playbook_status', {}, 'other')).activation, second.activation)
+    assert.deepEqual((await call('playbook_wait', {}, 'other')).notices, [])
+    await call('playbook_exit', {}, 'other')
   },
 )
 
@@ -143,13 +148,13 @@ test(
   { timeout: 30000 },
   async (t) => {
     const { call, activate } = await connect(t, 'first', true)
-    await call('team_activate', activate)
-    await call('team_delegate', { role: 'developer', name: 'developer', task: 'Add export' })
-    const blocked = await call('team_wait')
+    await call('playbook_activate', activate)
+    await call('playbook_delegate', { role: 'developer', name: 'developer', task: 'Add export' })
+    const blocked = await call('playbook_wait')
     assert.match(blocked.notices.join(' '), /Which format/, JSON.stringify(blocked))
     const questionId = Object.keys(blocked.questions)[0]
-    await call('team_answer', { questionId, answer: 'CSV' })
-    const idle = await call('team_wait')
+    await call('playbook_answer', { questionId, answer: 'CSV' })
+    const idle = await call('playbook_wait')
     assert.match(idle.notices.join(' '), /idle/, JSON.stringify(idle))
     assert.deepEqual(
       idle.members.slice(1).map((m) => m.lastResult),
@@ -160,11 +165,11 @@ test(
       'reviews.approved',
       'reviews.changes_requested',
     ])
-    await call('team_exit')
-    await call('team_activate', activate)
+    await call('playbook_exit')
+    await call('playbook_activate', activate)
     assert.deepEqual((await call('board_search', { query: 'reviews.' })).messages, [])
-    await assert.rejects(call('team_answer', { questionId, answer: 'stale' }), /Unknown/)
-    await call('team_exit')
+    await assert.rejects(call('playbook_answer', { questionId, answer: 'stale' }), /Unknown/)
+    await call('playbook_exit')
   },
 )
 
@@ -173,16 +178,20 @@ test(
   { timeout: 20000 },
   async (t) => {
     const { call, activate } = await connect(t, 'first', true)
-    const first = await call('team_activate', activate)
-    await call('team_delegate', { role: 'developer', name: 'developer', task: 'wait for interruption' })
-    const pending = await call('team_wait', { seconds: 1 })
+    const first = await call('playbook_activate', activate)
+    await call('playbook_delegate', {
+      role: 'developer',
+      name: 'developer',
+      task: 'wait for interruption',
+    })
+    const pending = await call('playbook_wait', { seconds: 1 })
     assert.equal(pending.members[1].running, true, JSON.stringify(pending))
     assert.deepEqual(pending.notices, [])
-    const interrupted = assert.rejects(call('team_wait'), /Team exited/)
-    const exiting = await call('team_exit')
+    const interrupted = assert.rejects(call('playbook_wait'), /Playbook exited/)
+    const exiting = await call('playbook_exit')
     assert.equal(exiting.closed, first.activation)
     await interrupted
-    await assert.rejects(call('team_status'), /No active Team/)
+    await assert.rejects(call('playbook_status'), /No active Playbook/)
   },
 )
 
@@ -193,7 +202,7 @@ test(
     const { call, activate } = await connect(t, 'root')
     const { call: dev } = await connect(t, 'child-1')
     const { call: review } = await connect(t, 'child-2')
-    const definition = join(activate.cwd, '.agents/teams/patch-review/TEAM.md')
+    const definition = join(activate.cwd, '.agents/playbooks/patch-review/PLAYBOOK.md')
     writeFileSync(
       definition,
       readFileSync(definition, 'utf8').replace(
@@ -201,9 +210,9 @@ test(
         'roles: [developer, reviewer]\nsubscribe: [reviews.approved]',
       ),
     )
-    writer(join(activate.cwd, '.agents/teams/patch-review'), 'scope', 'changes.scope')
-    await call('team_activate', activate)
-    const { native } = await call('team_delegate', {
+    writer(join(activate.cwd, '.agents/playbooks/patch-review'), 'scope', 'changes.scope')
+    await call('playbook_activate', activate)
+    const { native } = await call('playbook_delegate', {
       role: 'developer',
       name: 'developer',
       task: 'Fix export',
@@ -213,57 +222,63 @@ test(
       ['developer'],
     )
     const developer = { invitation: native[0].invitation }
-    await assert.rejects(call('team_join', developer), /already bound/)
-    const joined = await dev('team_join', developer)
+    await assert.rejects(call('playbook_join', developer), /already bound/)
+    const joined = await dev('playbook_join', developer)
     assert.match(joined.instructions, /You are developer.*Export data/)
-    await assert.rejects(call('team_join', developer, 'intruder'), /already claimed/)
+    await assert.rejects(call('playbook_join', developer, 'intruder'), /already claimed/)
     await assert.rejects(
-      dev('team_delegate', { role: 'reviewer', name: 'reviewer', task: 'wrong' }),
-      /No active Team/,
+      dev('playbook_delegate', { role: 'reviewer', name: 'reviewer', task: 'wrong' }),
+      /No active Playbook/,
     )
-    await assert.rejects(dev('team_call', { name: 'approve', input: { text: 'wrong' } }), /cannot write/)
-    await call('team_call', { name: 'scope', input: { text: 'CSV only' } })
+    await assert.rejects(
+      dev('playbook_call', { name: 'approve', input: { text: 'wrong' } }),
+      /cannot write/,
+    )
+    await call('playbook_call', { name: 'scope', input: { text: 'CSV only' } })
     assert.equal((await dev('board_search', { query: 'CSV' })).messages[0].by, 'main')
-    const work = await dev('team_next')
+    const work = await dev('playbook_next')
     assert.match(work.input, /Fix export/)
-    const { questionId } = await dev('team_ask', { question: 'Which delimiter?' })
-    assert.ok((await call('team_wait')).questions[questionId])
-    await call('team_answer', { questionId, answer: 'comma' })
-    const answer = await dev('team_next', { batch: work.batch, result: 'asked' })
+    const { questionId } = await dev('playbook_ask', { question: 'Which delimiter?' })
+    assert.ok((await call('playbook_wait')).questions[questionId])
+    await call('playbook_answer', { questionId, answer: 'comma' })
+    const answer = await dev('playbook_next', { batch: work.batch, result: 'asked' })
     assert.match(answer.input, /comma/)
-    await assert.rejects(dev('team_next', { batch: work.batch, result: 'duplicate' }), /current batch/)
-    const waiting = call('team_wait')
-    await dev('team_call', { name: 'submit-change', input: { text: 'patch A' } })
+    await assert.rejects(
+      dev('playbook_next', { batch: work.batch, result: 'duplicate' }),
+      /current batch/,
+    )
+    const waiting = call('playbook_wait')
+    await dev('playbook_call', { name: 'submit-change', input: { text: 'patch A' } })
     const request = await waiting
     const reviewer = { invitation: request.native.find((m) => m.role === 'reviewer').invitation }
-    assert.equal((await review('team_join', reviewer)).role, 'reviewer')
-    const first = await review('team_next')
+    assert.equal((await review('playbook_join', reviewer)).role, 'reviewer')
+    const first = await review('playbook_next')
     assert.match(first.input, /changes.ready/)
-    const revision = dev('team_next', { batch: answer.batch, result: 'A' })
-    await review('team_call', { name: 'request-changes', input: { text: 'test A' } })
+    const revision = dev('playbook_next', { batch: answer.batch, result: 'A' })
+    await review('playbook_call', { name: 'request-changes', input: { text: 'test A' } })
     const fix = await revision
     assert.match(fix.input, /reviews.changes_requested/)
-    const recheck = review('team_next', { batch: first.batch, result: 'changes requested' })
-    await dev('team_call', { name: 'submit-change', input: { text: 'patch B' } })
+    const recheck = review('playbook_next', { batch: first.batch, result: 'changes requested' })
+    await dev('playbook_call', { name: 'submit-change', input: { text: 'patch B' } })
     const second = await recheck
     assert.match(second.input, /changes.ready/)
-    await review('team_call', { name: 'approve', input: { text: 'B' } })
-    assert.match((await call('team_wait')).notices.join(' '), /reviews.approved/)
+    await review('playbook_call', { name: 'approve', input: { text: 'B' } })
+    assert.match((await call('playbook_wait')).notices.join(' '), /reviews.approved/)
     const settled = await Promise.all([
-      dev('team_next', { batch: fix.batch, result: 'B' }),
-      review('team_next', { batch: second.batch, result: 'approved B' }),
+      dev('playbook_next', { batch: fix.batch, result: 'B' }),
+      review('playbook_next', { batch: second.batch, result: 'approved B' }),
     ])
     assert.ok(settled.every((s) => s.idle))
     assert.deepEqual(
-      (await call('team_status')).members.slice(1).map((m) => m.lastResult),
+      (await call('playbook_status')).members.slice(1).map((m) => m.lastResult),
       ['B', 'approved B'],
     )
-    await call('team_exit')
+    await call('playbook_exit')
     await assert.rejects(review('board_list', { topic: 'changes.ready' }))
-    await call('team_activate', activate)
+    await call('playbook_activate', activate)
     assert.deepEqual((await call('board_list', { topic: 'changes.ready' })).messages, [])
-    await assert.rejects(call('team_join', reviewer, 'late'))
-    await call('team_exit')
+    await assert.rejects(call('playbook_join', reviewer, 'late'))
+    await call('playbook_exit')
     const lines = readFileSync(join(activate.cwd, '.teamwork/sessions/codex/root/events.jsonl'), 'utf8')
     assert.ok(!lines.includes(developer.invitation) && !lines.includes(reviewer.invitation))
     const events = lines
@@ -288,18 +303,43 @@ test(
   },
 )
 
+test('Only a successful child tool receives a current answer and leaves new work queued', async (t) => {
+  const { call, activate } = await connect(t)
+  const { call: child } = await connect(t, 'child')
+  await call('playbook_activate', activate)
+  const assign = (task) => call('playbook_delegate', { role: 'developer', name: 'api', task })
+  const { native } = await assign('Build export')
+  await child('playbook_join', { invitation: native[0].invitation })
+  const { batch } = await child('playbook_next')
+  const { questionId } = await child('playbook_ask', { question: 'Which format?' })
+  await assign('Check dates')
+  await call('playbook_answer', { questionId, answer: 'CSV' })
+  assert.equal((await call('board_members')).updates, undefined)
+  await assert.rejects(child('playbook_progress', { batch: 'wrong' }))
+  const { updates } = await child('playbook_progress', { batch })
+  assert.deepEqual(updates, { batch, messages: ['Leader answer to "Which format?": CSV'] })
+  assert.equal((await child('board_members')).updates, undefined)
+  const next = await child('playbook_next', { batch, result: 'Done' })
+  assert.notEqual(next.batch, batch)
+  assert.equal(next.input, 'Leader assignment: Check dates')
+  assert.deepEqual(await child('playbook_next', { batch: next.batch, result: 'Checked' }), {
+    idle: true,
+  })
+  await call('playbook_exit')
+})
+
 test(
   'Pickup requires receipt and only explicit progress extends a received batch',
   { timeout: 10000 },
   async (t) => {
-    const team = await loadTeam({
+    const playbook = await loadPlaybook({
       source: 'project',
       name: 'patch-review',
       directory: 'examples/patch-review',
     })
     t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.now() })
     const events = []
-    const run = new TeamRun(team, 'Goal', {
+    const run = new PlaybookRun(playbook, 'Goal', {
       run: (role, input, signal, batch, id) => native.dispatch(id, input, batch),
       notify() {},
       log() {},
@@ -323,7 +363,7 @@ test(
       const client = new Client({ name: 'test', version: '1' })
       await client.connect(new StdioServerTransport(socket, socket))
       const call = (name, args = {}) => client.callTool({ name, arguments: args, _meta: { threadId } })
-      const result = await call('team_join', { invitation })
+      const result = await call('playbook_join', { invitation })
       assert.ok(!result.isError)
       return call
     }
@@ -336,7 +376,7 @@ test(
     await tick()
     const old = await joinMember('one', native.bindings()[0].invitation)
     await advance(89_999)
-    assert.ok((await old('team_progress', { batch: state().batchId })).isError)
+    assert.ok((await old('playbook_progress', { batch: state().batchId })).isError)
     await advance(1)
     assert.equal(state().fault.reason, 'pickup-timeout')
     assert.equal(state().running, false)
@@ -345,24 +385,26 @@ test(
     await tick()
     const active = await joinMember('two', native.bindings()[0].invitation)
     await advance(89_999)
-    const { batch } = JSON.parse((await active('team_next')).content[0].text)
+    const { batch } = JSON.parse((await active('playbook_next')).content[0].text)
     await advance(630_000)
     const inspect = async () => JSON.parse((await active('board_members')).content[0].text)
-    assert.match((await inspect()).reminder, /team_progress/)
+    assert.match((await inspect()).reminder, /playbook_progress/)
     assert.equal((await inspect()).reminder, undefined)
     await advance(1_169_999)
-    assert.ok(!(await active('team_progress', { batch })).isError)
+    assert.ok(!(await active('playbook_progress', { batch })).isError)
     await advance(1_799_999)
     assert.ok(state().running)
-    assert.ok(!(await active('team_next')).isError)
+    assert.ok(!(await active('playbook_next')).isError)
     await advance(1)
     assert.equal(state().fault.reason, 'stalled')
     native.recover('developer', state().fault.id)
     for (const call of [old, active]) {
-      assert.ok((await call('team_call', { name: 'submit-change', input: { text: 'stale' } })).isError)
-      assert.ok((await call('team_ask', { question: 'late' })).isError)
-      assert.ok((await call('team_next', { batch, result: 'late' })).isError)
-      assert.ok((await call('team_progress', { batch })).isError)
+      assert.ok(
+        (await call('playbook_call', { name: 'submit-change', input: { text: 'stale' } })).isError,
+      )
+      assert.ok((await call('playbook_ask', { question: 'late' })).isError)
+      assert.ok((await call('playbook_next', { batch, result: 'late' })).isError)
+      assert.ok((await call('playbook_progress', { batch })).isError)
     }
     assert.equal(run.board.list('main').messages.length, 0)
     assert.deepEqual(
@@ -376,23 +418,26 @@ test(
 
 test('Progress is scoped to the bound author and cannot dispatch a native child', async (t) => {
   const { call, activate } = await connect(t)
-  await call('team_activate', activate)
-  const { post } = await call('team_progress', { text: 'Checking requirements' })
+  await call('playbook_activate', activate)
+  const { post } = await call('playbook_progress', { text: 'Checking requirements' })
   assert.equal(post.by, 'main')
   assert.equal(post.kind, 'progress')
   assert.equal(new Date(post.createdAt).toISOString(), post.createdAt)
-  await assert.rejects(call('team_progress'))
-  await assert.rejects(call('team_progress', { batch: 'other', text: 'forged' }))
-  assert.deepEqual((await call('team_status')).native, [])
-  const { native } = await call('team_delegate', { role: 'developer', name: 'api', task: 'Build' })
+  await assert.rejects(call('playbook_progress'))
+  await assert.rejects(call('playbook_progress', { batch: 'other', text: 'forged' }))
+  assert.deepEqual((await call('playbook_status')).native, [])
+  const { native } = await call('playbook_delegate', { role: 'developer', name: 'api', task: 'Build' })
   const child = await connect(t, 'child')
-  await child.call('team_join', { invitation: native[0].invitation })
-  const { batch } = await child.call('team_next')
-  await assert.rejects(child.call('team_progress', { text: 'no batch' }))
-  await assert.rejects(child.call('team_resolve_loop', { id: 'held', action: 'stop' }), /No active Team/)
-  await assert.rejects(call('team_resolve_loop', { id: 'missing', action: 'resume' }))
-  assert.deepEqual(await child.call('team_progress', { batch }), { batch })
-  const report = await child.call('team_progress', { batch, text: 'Checking implementation' })
+  await child.call('playbook_join', { invitation: native[0].invitation })
+  const { batch } = await child.call('playbook_next')
+  await assert.rejects(child.call('playbook_progress', { text: 'no batch' }))
+  await assert.rejects(
+    child.call('playbook_resolve_loop', { id: 'held', action: 'stop' }),
+    /No active Playbook/,
+  )
+  await assert.rejects(call('playbook_resolve_loop', { id: 'missing', action: 'resume' }))
+  assert.deepEqual(await child.call('playbook_progress', { batch }), { batch })
+  const report = await child.call('playbook_progress', { batch, text: 'Checking implementation' })
   assert.equal(report.post.by, 'developer@api')
   const filters = { member: 'developer@api', kind: 'progress' }
   assert.deepEqual((await call('board_list', filters)).messages, [report.post])
@@ -400,21 +445,21 @@ test('Progress is scoped to the bound author and cannot dispatch a native child'
     report.post,
   ])
   assert.deepEqual((await call('board_list', { kind: 'collaboration' })).messages, [])
-  const status = await call('team_wait', { seconds: 0 })
+  const status = await call('playbook_wait', { seconds: 0 })
   assert.deepEqual(status.notices, [])
   assert.deepEqual(
     status.native.map((m) => m.role),
     ['developer@api'],
   )
   assert.ok(status.members[1].lastProgressAt)
-  await call('team_exit')
+  await call('playbook_exit')
 })
 
 test('Leader frees a goal slot explicitly before adding another', async (t) => {
   const { call, activate } = await connect(t)
-  writeFileSync(join(activate.cwd, '.agents/teams/patch-review/config.json'), '{"maxGoals":1}')
-  await call('team_activate', activate)
-  assert.equal((await call('team_status')).maxGoals, 1)
+  writeFileSync(join(activate.cwd, '.agents/playbooks/patch-review/config.json'), '{"maxGoals":1}')
+  await call('playbook_activate', activate)
+  assert.equal((await call('playbook_status')).maxGoals, 1)
   const [goal] = (await call('board_goals')).goals
   await assert.rejects(call('board_add_goal', { text: 'extra' }), /GOAL_QUOTA_EXCEEDED.*maxGoals=1/)
   assert.deepEqual((await call('board_goals')).goals, [goal])
@@ -422,28 +467,28 @@ test('Leader frees a goal slot explicitly before adding another', async (t) => {
   const next = await call('board_add_goal', { text: 'next' })
   await assert.rejects(call('board_complete_goal', goal), /UNKNOWN_GOAL/)
   assert.deepEqual((await call('board_goals')).goals, [next])
-  await call('team_exit')
+  await call('playbook_exit')
 })
 
 test('Zero slots keep role work, evidence and notifications in the Leader thread', async (t) => {
   const { call, activate } = await connect(t)
-  const dir = join(activate.cwd, '.agents/teams/patch-review')
+  const dir = join(activate.cwd, '.agents/playbooks/patch-review')
   writeFileSync(join(dir, 'config.json'), '{"maxMembers":0}')
   writeFileSync(join(dir, 'roles/developer/config.json'), '{"profile":"not-installed"}')
-  const team = await call('team_activate', activate)
-  assert.match(team.instructions, /Team maxMembers=0/)
-  assert.match(team.instructions, /team_cover/)
+  const playbook = await call('playbook_activate', activate)
+  assert.match(playbook.instructions, /Playbook maxMembers=0/)
+  assert.match(playbook.instructions, /playbook_cover/)
   await assert.rejects(
-    call('team_delegate', { role: 'developer', name: 'api', task: 'Fix' }),
+    call('playbook_delegate', { role: 'developer', name: 'api', task: 'Fix' }),
     /maxMembers=0/,
   )
-  const dev = await call('team_cover', { role: 'developer' })
+  const dev = await call('playbook_cover', { role: 'developer' })
   assert.match(dev.instructions, /covering developer/)
   assert.match(dev.instructions, /submit-change/)
-  const post = await call('team_call', { name: 'submit-change', input: { text: 'candidate' } })
+  const post = await call('playbook_call', { name: 'submit-change', input: { text: 'candidate' } })
   assert.equal(post.by, 'main')
   assert.equal(post.asRole, 'developer')
-  const status = await call('team_wait', { seconds: 0 })
+  const status = await call('playbook_wait', { seconds: 0 })
   assert.equal(status.maxMembers, 0)
   assert.equal(status.covering, 'developer')
   assert.ok(!('remaining' in status) && !('paused' in status))
@@ -457,77 +502,77 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
     (await call('board_members')).members.map((m) => m.id),
     ['main'],
   )
-  await call('team_cover', { role: 'leader' })
-  assert.equal((await call('team_status')).covering, undefined)
+  await call('playbook_cover', { role: 'leader' })
+  assert.equal((await call('playbook_status')).covering, undefined)
   await assert.rejects(
-    call('team_call', { name: 'submit-change', input: { text: 'stale' } }),
+    call('playbook_call', { name: 'submit-change', input: { text: 'stale' } }),
     /cannot write/,
   )
   assert.equal((await call('board_read', { id: post.id })).asRole, 'developer')
-  await call('team_exit')
+  await call('playbook_exit')
 })
 
-test('a full Team forwards an unmatched subscription without changing roles', async (t) => {
+test('a full Playbook forwards an unmatched subscription without changing roles', async (t) => {
   const { call, activate } = await connect(t)
-  writeFileSync(join(activate.cwd, '.agents/teams/patch-review/config.json'), '{"maxMembers":1}')
-  await call('team_activate', activate)
-  const job = await call('team_delegate', { role: 'developer', name: 'api', task: 'Fix' })
+  writeFileSync(join(activate.cwd, '.agents/playbooks/patch-review/config.json'), '{"maxMembers":1}')
+  await call('playbook_activate', activate)
+  const job = await call('playbook_delegate', { role: 'developer', name: 'api', task: 'Fix' })
   const child = await connect(t, 'api')
-  await child.call('team_join', { invitation: job.native[0].invitation })
-  await child.call('team_next')
-  await assert.rejects(child.call('team_cover', { role: 'reviewer' }), /No active Team/)
-  await child.call('team_call', { name: 'submit-change', input: { text: 'patch' } })
-  const status = await call('team_wait')
+  await child.call('playbook_join', { invitation: job.native[0].invitation })
+  await child.call('playbook_next')
+  await assert.rejects(child.call('playbook_cover', { role: 'reviewer' }), /No active Playbook/)
+  await child.call('playbook_call', { name: 'submit-change', input: { text: 'patch' } })
+  const status = await call('playbook_wait')
   assert.equal(status.covering, undefined)
-  assert.match(status.notices.join(' '), /MEMBER_QUOTA_EXCEEDED.*Team maxMembers=1/)
+  assert.match(status.notices.join(' '), /MEMBER_QUOTA_EXCEEDED.*Playbook maxMembers=1/)
   await assert.rejects(
-    call('team_delegate', { role: 'developer', name: 'ui', task: 'Fix UI' }),
-    /MEMBER_QUOTA_EXCEEDED.*Team maxMembers=1.*developer@api.*team_cover/,
+    call('playbook_delegate', { role: 'developer', name: 'ui', task: 'Fix UI' }),
+    /MEMBER_QUOTA_EXCEEDED.*Playbook maxMembers=1.*developer@api.*playbook_cover/,
   )
-  await call('team_cover', { role: 'developer' })
-  await call('team_cover', { role: 'leader' })
-  const restored = await call('team_status')
+  await call('playbook_cover', { role: 'developer' })
+  await call('playbook_cover', { role: 'leader' })
+  const restored = await call('playbook_status')
   assert.equal(restored.covering, undefined)
   assert.deepEqual(
     restored.members.map((m) => m.id),
     ['main', 'developer@api'],
   )
   assert.match(status.notices.join(' '), /reviewer/)
-  await call('team_exit')
+  await call('playbook_exit')
 })
 
-test('Leader names are required and the Team owns each role limit', async (t) => {
+test('Leader names are required and the Playbook owns each role limit', async (t) => {
   const { call, activate } = await connect(t)
   const settings = join(activate.cwd, '.teamwork/config.json')
   mkdirSync(join(activate.cwd, '.teamwork'), { recursive: true })
   writeFileSync(
-    join(activate.cwd, '.agents/teams/patch-review/roles/developer/config.json'),
+    join(activate.cwd, '.agents/playbooks/patch-review/roles/developer/config.json'),
     '{"maxMembers":1}',
   )
   const override = (value) =>
     writeFileSync(settings, JSON.stringify({ roles: { 'patch-review/developer': value } }))
   override({ maxMembers: 2 })
-  await assert.rejects(call('team_activate', activate), /maxMembers/)
+  await assert.rejects(call('playbook_activate', activate), /maxMembers/)
   override({ model: 'fast' })
-  await call('team_activate', activate)
+  await call('playbook_activate', activate)
   const task = { role: 'developer', task: 'Implement' }
-  await assert.rejects(call('team_delegate', task), /name/)
+  await assert.rejects(call('playbook_delegate', task), /name/)
   assert.deepEqual(
-    (await call('team_status')).members.map((m) => m.id),
+    (await call('playbook_status')).members.map((m) => m.id),
     ['main'],
   )
-  const first = await call('team_delegate', { ...task, name: 'export' })
+  const first = await call('playbook_delegate', { ...task, name: 'export' })
   assert.equal(first.queued, 'developer@export')
   assert.equal(first.native[0].model, 'fast')
-  await assert.rejects(call('team_delegate', { ...task, name: 'import' }), /developer.*maxMembers=1/)
-  const again = await call('team_delegate', { ...task, name: 'export', task: 'Continue' })
+  await assert.rejects(call('playbook_delegate', { ...task, name: 'import' }), /developer.*maxMembers=1/)
+  const again = await call('playbook_delegate', { ...task, name: 'export', task: 'Continue' })
   assert.equal(again.native.length, 1)
   assert.equal(again.native[0].invitation, first.native[0].invitation)
   assert.deepEqual(
-    (await call('team_status')).members.slice(1).map((m) => m.name),
+    (await call('playbook_status')).members.slice(1).map((m) => m.name),
     ['export'],
   )
-  await call('team_exit')
+  await call('playbook_exit')
 })
 
 test(
@@ -537,44 +582,44 @@ test(
     const { call, activate } = await connect(t, 'root', false, 'metadata')
     const api = await connect(t, 'api')
     const ui = await connect(t, 'ui')
-    await call('team_activate', activate)
-    const delegate = (name, task) => call('team_delegate', { role: 'developer', name, task })
+    await call('playbook_activate', activate)
+    const delegate = (name, task) => call('playbook_delegate', { role: 'developer', name, task })
     const a = await delegate('api', 'Build API')
     const b = await delegate('ui', 'Build UI')
     assert.equal(a.queued, 'developer@api')
     assert.equal(b.queued, 'developer@ui')
     const invitation = a.native[0].invitation
-    await api.call('team_join', { invitation })
-    await ui.call('team_join', { invitation: b.native.find((m) => m.role === b.queued).invitation })
-    const first = await api.call('team_next')
+    await api.call('playbook_join', { invitation })
+    await ui.call('playbook_join', { invitation: b.native.find((m) => m.role === b.queued).invitation })
+    const first = await api.call('playbook_next')
     const joined = (await api.call('board_members')).members.find((m) => m.id === a.queued)
-    const second = await ui.call('team_next')
+    const second = await ui.call('playbook_next')
     assert.match(first.input, /Build API/)
     assert.match(second.input, /Build UI/)
-    await assert.rejects(ui.call('team_progress', { batch: first.batch }), /current received/)
-    await ui.call('team_progress', { batch: second.batch })
-    const { post: report } = await api.call('team_progress', {
+    await assert.rejects(ui.call('playbook_progress', { batch: first.batch }), /current received/)
+    await ui.call('playbook_progress', { batch: second.batch })
+    const { post: report } = await api.call('playbook_progress', {
       batch: first.batch,
       text: 'API checkpoint',
     })
-    const { questionId } = await api.call('team_ask', { question: 'Which version?' })
-    await call('team_answer', { questionId, answer: 'v3' })
-    const post = await ui.call('team_call', { name: 'submit-change', input: { text: 'UI patch' } })
+    const { questionId } = await api.call('playbook_ask', { question: 'Which version?' })
+    await call('playbook_answer', { questionId, answer: 'v3' })
+    const post = await ui.call('playbook_call', { name: 'submit-change', input: { text: 'UI patch' } })
     assert.equal(post.by, 'developer@ui')
     const review = await connect(t, 'review')
-    const bindings = (await call('team_wait')).native
-    await review.call('team_join', {
+    const bindings = (await call('playbook_wait')).native
+    await review.call('playbook_join', {
       invitation: bindings.find((m) => m.role === 'reviewer').invitation,
     })
-    const check = await review.call('team_next')
+    const check = await review.call('playbook_next')
     assert.match(check.input, /developer@ui/)
-    const reply = await review.call('team_call', {
+    const reply = await review.call('playbook_call', {
       name: 'request-changes',
       input: { text: 'new test' },
     })
     await delegate('api', 'Continue')
     await api.close()
-    const snapshot = await call('team_status')
+    const snapshot = await call('playbook_status')
     const lost = snapshot.members.find((m) => m.id === a.queued)
     assert.equal(lost.fault.reason, 'disconnected')
     assert.equal(lost.fault.batchId, first.batch)
@@ -589,23 +634,27 @@ test(
       childStopped: true,
       effectsChecked: true,
     }
-    await assert.rejects(ui.call('team_recover', restore), /No active Team/)
-    await assert.rejects(call('team_recover', { ...restore, effectsChecked: false }))
-    await assert.rejects(call('team_recover', { ...restore, faultId: 'stale' }), /current settled/)
-    const recovered = await call('team_recover', restore)
-    await assert.rejects(call('team_recover', restore), /faulted native/)
+    await assert.rejects(ui.call('playbook_recover', restore), /No active Playbook/)
+    await assert.rejects(call('playbook_recover', { ...restore, effectsChecked: false }))
+    await assert.rejects(call('playbook_recover', { ...restore, faultId: 'stale' }), /current settled/)
+    const recovered = await call('playbook_recover', restore)
+    await assert.rejects(call('playbook_recover', restore), /faulted native/)
     const replacement = recovered.native.find((m) => m.role === a.queued)
     assert.notEqual(replacement.invitation, invitation)
     await assert.rejects(
-      call('team_join', { invitation: replacement.invitation }, 'api'),
+      call('playbook_join', { invitation: replacement.invitation }, 'api'),
       /already claimed/,
     )
-    const { instructions } = await call('team_join', { invitation: replacement.invitation }, 'new-child')
+    const { instructions } = await call(
+      'playbook_join',
+      { invitation: replacement.invitation },
+      'new-child',
+    )
     assert.ok(instructions.includes(report.id))
     assert.ok(!instructions.includes(post.id))
     assert.doesNotMatch(instructions, /API checkpoint|Build API/)
     assert.equal((await call('board_read', { id: report.id }, 'new-child')).input.text, 'API checkpoint')
-    const next = await call('team_next', {}, 'new-child')
+    const next = await call('playbook_next', {}, 'new-child')
     const active = (await call('board_members', {}, 'new-child')).members.find((m) => m.id === a.queued)
     assert.equal(active.joinedAt, joined.joinedAt)
     assert.ok(active.lastWakeAt > joined.lastWakeAt)
@@ -614,10 +663,10 @@ test(
     assert.doesNotMatch(next.input, /Build API/)
     assert.equal((await call('board_read', { id: reply.id }, 'new-child')).by, 'reviewer')
     await assert.rejects(
-      call('team_next', { batch: first.batch, result: 'late' }, 'new-child'),
+      call('playbook_next', { batch: first.batch, result: 'late' }, 'new-child'),
       /current batch/,
     )
-    await call('team_exit')
+    await call('playbook_exit')
     const raw = readFileSync(join(activate.cwd, '.teamwork/sessions/codex/root/events.jsonl'), 'utf8')
     assert.doesNotMatch(raw, /Build API|UI patch|Which version|tw-[a-zA-Z0-9]{6}\./)
     const [summary] = summarize(
@@ -644,32 +693,36 @@ test(
 test('An idle disconnect alerts the Leader and recovery is lazy', { timeout: 10000 }, async (t) => {
   const { call, activate } = await connect(t)
   const child = await connect(t, 'idle')
-  await call('team_activate', activate)
-  const { native } = await call('team_delegate', {
+  await call('playbook_activate', activate)
+  const { native } = await call('playbook_delegate', {
     role: 'developer',
     name: 'developer',
     task: 'Inspect',
   })
-  await child.call('team_join', { invitation: native[0].invitation })
-  const { batch } = await child.call('team_next')
-  assert.ok((await child.call('team_next', { batch, result: 'Done' })).idle)
-  await call('team_wait')
+  await child.call('playbook_join', { invitation: native[0].invitation })
+  const { batch } = await child.call('playbook_next')
+  assert.ok((await child.call('playbook_next', { batch, result: 'Done' })).idle)
+  await call('playbook_wait')
   await child.close()
-  const lost = await call('team_wait')
+  const lost = await call('playbook_wait')
   assert.match(lost.notices.join(' '), /developer disconnected/)
   assert.equal(lost.members[1].lastResult, 'Done')
   assert.equal(lost.native[0].state, 'faulted')
   assert.equal(lost.native[0].invitation, undefined)
-  const fixed = await call('team_recover', {
+  const fixed = await call('playbook_recover', {
     member: 'developer',
     faultId: lost.members[1].fault.id,
     childStopped: true,
     effectsChecked: true,
   })
   assert.deepEqual(fixed.native, [])
-  const follow = await call('team_delegate', { role: 'developer', name: 'developer', task: 'Continue' })
+  const follow = await call('playbook_delegate', {
+    role: 'developer',
+    name: 'developer',
+    task: 'Continue',
+  })
   assert.ok(follow.native[0].invitation)
-  await call('team_exit')
+  await call('playbook_exit')
 })
 
 test(
@@ -678,15 +731,19 @@ test(
   async (t) => {
     const { call, activate } = await connect(t, 'root')
     const child = await connect(t, 'worker')
-    await call('team_activate', activate)
-    const { native } = await call('team_delegate', { role: 'developer', name: 'developer', task: 'Fix' })
+    await call('playbook_activate', activate)
+    const { native } = await call('playbook_delegate', {
+      role: 'developer',
+      name: 'developer',
+      task: 'Fix',
+    })
     const invitation = native[0].invitation
-    await child.call('team_join', { invitation })
-    await child.call('team_next')
+    await child.call('playbook_join', { invitation })
+    await child.call('playbook_next')
     await child.close()
-    assert.match((await call('team_wait')).members[1].failure, /disconnected/)
-    await assert.rejects(call('team_join', { invitation }, 'replacement'), /already claimed/)
-    await call('team_exit')
+    assert.match((await call('playbook_wait')).members[1].failure, /disconnected/)
+    await assert.rejects(call('playbook_join', { invitation }, 'replacement'), /already claimed/)
+    await call('playbook_exit')
   },
 )
 
@@ -695,11 +752,11 @@ test(
   { timeout: 10000 },
   async (t) => {
     const { call, activate } = await connect(t, 'ordinary')
-    const path = join(activate.cwd, '.agents/teams/patch-review/roles/developer/ROLE.md')
+    const path = join(activate.cwd, '.agents/playbooks/patch-review/roles/developer/ROLE.md')
     writeFileSync(path, readFileSync(path, 'utf8').replace('subscribe: [reviews.changes_requested]', ''))
-    const { native } = await call('team_activate', activate)
+    const { native } = await call('playbook_activate', activate)
     assert.deepEqual(native, [])
-    const { native: assigned } = await call('team_delegate', {
+    const { native: assigned } = await call('playbook_delegate', {
       role: 'developer',
       name: 'developer',
       task: 'Investigate',
@@ -709,12 +766,12 @@ test(
       ['developer'],
     )
     const child = await connect(t, 'dev')
-    await child.call('team_join', {
+    await child.call('playbook_join', {
       invitation: assigned.find((m) => m.role === 'developer').invitation,
     })
-    const batch = await child.call('team_next')
-    assert.ok((await child.call('team_next', { batch: batch.batch, result: 'ready' })).idle)
-    const follow = await call('team_delegate', {
+    const batch = await child.call('playbook_next')
+    assert.ok((await child.call('playbook_next', { batch: batch.batch, result: 'ready' })).idle)
+    const follow = await call('playbook_delegate', {
       role: 'developer',
       name: 'developer',
       task: 'Implement',
@@ -723,8 +780,8 @@ test(
       follow.native.find((m) => m.role === 'developer'),
       { role: 'developer', thread: 'dev', state: 'idle' },
     )
-    assert.match((await child.call('team_next')).input, /Implement/)
-    await call('team_exit')
+    assert.match((await child.call('playbook_next')).input, /Implement/)
+    await call('playbook_exit')
   },
 )
 
@@ -733,8 +790,8 @@ test(
   { timeout: 15000 },
   async (t) => {
     const { call, activate } = await connect(t)
-    const dir = join(activate.cwd, '.agents/teams/patch-review')
-    const definition = join(dir, 'TEAM.md')
+    const dir = join(activate.cwd, '.agents/playbooks/patch-review')
+    const definition = join(dir, 'PLAYBOOK.md')
     writeFileSync(
       definition,
       readFileSync(definition, 'utf8')
@@ -753,32 +810,32 @@ test(
     writer(join(dir, 'roles/shipper'), 'open-mr', 'operations.mr_created')
     writer(join(dir, 'roles/reviewer'), 'report', 'reviews.reported')
     writeFileSync(join(dir, 'roles/shipper/config.json'), '{"model":"fast"}')
-    assert.deepEqual((await call('team_activate', activate)).native, [])
+    assert.deepEqual((await call('playbook_activate', activate)).native, [])
     const developer = await connect(t, 'developer')
     const shipper = await connect(t, 'shipper')
     for (const [member, task, child] of [
       ['developer', 'Fix a typo', developer],
       ['shipper', 'Open an MR', shipper],
     ]) {
-      const { native } = await call('team_delegate', { role: member, name: member, task })
+      const { native } = await call('playbook_delegate', { role: member, name: member, task })
       assert.deepEqual(
         native.map((m) => m.role),
         [member],
       )
       assert.equal(native[0].model, member === 'shipper' ? 'fast' : undefined)
-      await child.call('team_join', { invitation: native[0].invitation })
-      const work = await child.call('team_next')
+      await child.call('playbook_join', { invitation: native[0].invitation })
+      const work = await child.call('playbook_next')
       if (member === 'shipper') {
-        await child.call('team_call', { name: 'open-mr', input: { text: 'MR 1' } })
-        assert.match((await call('team_wait')).notices.join(' '), /operations.mr_created/)
+        await child.call('playbook_call', { name: 'open-mr', input: { text: 'MR 1' } })
+        assert.match((await call('playbook_wait')).notices.join(' '), /operations.mr_created/)
       }
-      assert.ok((await child.call('team_next', { batch: work.batch, result: 'done' })).idle)
-      const status = await call('team_wait')
+      assert.ok((await child.call('playbook_next', { batch: work.batch, result: 'done' })).idle)
+      const status = await call('playbook_wait')
       assert.deepEqual(status.native, [])
       assert.equal(status.members.length, member === 'developer' ? 2 : 3)
     }
     const review = await connect(t, 'reviewer')
-    const start = await call('team_delegate', {
+    const start = await call('playbook_delegate', {
       role: 'reviewer',
       name: 'reviewer',
       task: 'Background review of MR 1 at revision A',
@@ -787,9 +844,9 @@ test(
       start.native.map((m) => m.role),
       ['reviewer'],
     )
-    await review.call('team_join', { invitation: start.native[0].invitation })
-    const batch = await review.call('team_next')
-    const next = await call('team_delegate', {
+    await review.call('playbook_join', { invitation: start.native[0].invitation })
+    const batch = await review.call('playbook_next')
+    const next = await call('playbook_delegate', {
       role: 'developer',
       name: 'developer',
       task: 'Investigate task B',
@@ -798,28 +855,28 @@ test(
       next.native.filter((m) => m.state === 'idle').map((m) => m.role),
       ['developer'],
     )
-    const other = await developer.call('team_next')
+    const other = await developer.call('playbook_next')
     assert.match(other.input, /task B/)
-    assert.deepEqual((await call('team_wait', { seconds: 0 })).notices, [])
-    const posted = await review.call('team_call', {
+    assert.deepEqual((await call('playbook_wait', { seconds: 0 })).notices, [])
+    const posted = await review.call('playbook_call', {
       name: 'report',
       input: { text: 'MR 1, revision A: incorrect label' },
     })
-    const done = review.call('team_next', { batch: batch.batch, result: 'reported' })
-    const update = await call('team_wait', { seconds: 0 })
+    const done = review.call('playbook_next', { batch: batch.batch, result: 'reported' })
+    const update = await call('playbook_wait', { seconds: 0 })
     assert.match(update.notices.join(' '), /reviews.reported/)
     const report = await call('board_read', { id: posted.id })
     assert.match(report.input.text, /MR 1, revision A/)
-    assert.deepEqual((await call('team_wait', { seconds: 0 })).notices, [])
+    assert.deepEqual((await call('playbook_wait', { seconds: 0 })).notices, [])
     const current = update.members.find((m) => m.id === 'developer')
     assert.equal(current.running, true)
     assert.equal(current.queued, 0)
     const finished = await Promise.all([
       done,
-      developer.call('team_next', { batch: other.batch, result: 'B' }),
+      developer.call('playbook_next', { batch: other.batch, result: 'B' }),
     ])
     assert.ok(finished.every((m) => m.idle))
-    await call('team_exit')
+    await call('playbook_exit')
   },
 )
 
@@ -828,10 +885,10 @@ test(
   { timeout: 30000 },
   async (t) => {
     const { call, activate } = await connect(t)
-    const team = join(activate.cwd, '.agents/teams/patch-review')
-    const config = join(team, 'roles/developer/config.json')
+    const playbook = join(activate.cwd, '.agents/playbooks/patch-review')
+    const config = join(playbook, 'roles/developer/config.json')
     writeFileSync(config, JSON.stringify({ profile: 'external', model: 'standard' }))
-    await assert.rejects(call('team_activate', activate), /requires an available ACP profile/)
+    await assert.rejects(call('playbook_activate', activate), /requires an available ACP profile/)
     mkdirSync(join(activate.cwd, '.teamwork'), { recursive: true })
     writeFileSync(
       join(activate.cwd, '.teamwork/config.json'),
@@ -846,25 +903,25 @@ test(
         roles: { 'patch-review/developer': { model: 'quick' } },
       }),
     )
-    await call('team_activate', activate)
+    await call('playbook_activate', activate)
     await call('board_add_goal', { text: 'Export API' })
-    const job = await call('team_delegate', { role: 'developer', name: 'api', task: 'Add export' })
+    const job = await call('playbook_delegate', { role: 'developer', name: 'api', task: 'Add export' })
     assert.deepEqual(job.native, [])
     assert.equal(job.queued, 'developer@api')
-    const blocked = await call('team_wait')
+    const blocked = await call('playbook_wait')
     const questionId = Object.keys(blocked.questions)[0]
     assert.equal(blocked.questions[questionId]?.member, job.queued, JSON.stringify(blocked))
-    await call('team_answer', { questionId, answer: 'CSV' })
-    const pending = await call('team_wait')
+    await call('playbook_answer', { questionId, answer: 'CSV' })
+    const pending = await call('playbook_wait')
     assert.deepEqual(
       pending.native.map((m) => m.role),
       ['reviewer'],
     )
     const reviewer = await connect(t, 'reviewer')
-    await reviewer.call('team_join', { invitation: pending.native[0].invitation })
+    await reviewer.call('playbook_join', { invitation: pending.native[0].invitation })
     const posts = await reviewer.call('board_search', { query: 'patch 1' })
     assert.equal(posts.messages[0].by, job.queued)
-    await call('team_exit')
+    await call('playbook_exit')
   },
 )
 
@@ -873,15 +930,15 @@ test(
   { timeout: 20000 },
   async (t) => {
     const { call, activate } = await connect(t, 'leader', true)
-    await call('team_activate', activate)
-    const delegate = (task) => call('team_delegate', { role: 'developer', name: 'api', task })
+    await call('playbook_activate', activate)
+    const delegate = (task) => call('playbook_delegate', { role: 'developer', name: 'api', task })
     await delegate('fail this turn')
-    const failed = await call('team_wait')
+    const failed = await call('playbook_wait')
     assert.match(failed.notices.join(' '), /developer@api failed.*fresh ACP session/)
     assert.deepEqual(failed.questions, {})
     const before = (await call('board_members')).members
     await delegate('new assignment')
-    const next = await call('team_wait')
+    const next = await call('playbook_wait')
     assert.deepEqual(
       Object.values(next.questions).map((q) => q.member),
       ['developer@api'],
@@ -890,26 +947,26 @@ test(
     assert.equal(after.length, 2)
     assert.equal(after[1].joinedAt, before[1].joinedAt)
     assert.ok(after[1].lastWakeAt > before[1].lastWakeAt)
-    await call('team_exit')
+    await call('playbook_exit')
   },
 )
 
 test('an unavailable ACP model fails the assignment before a prompt', { timeout: 20000 }, async (t) => {
   const { call, activate } = await connect(t, 'leader', true)
   writeFileSync(
-    join(activate.cwd, '.agents/teams/patch-review/roles/developer/config.json'),
+    join(activate.cwd, '.agents/playbooks/patch-review/roles/developer/config.json'),
     '{"model":"unavailable"}',
   )
-  await call('team_activate', activate)
-  await call('team_delegate', {
+  await call('playbook_activate', activate)
+  await call('playbook_delegate', {
     role: 'developer',
     name: 'developer',
     task: 'Do not run with another model',
   })
-  const result = await call('team_wait')
+  const result = await call('playbook_wait')
   assert.match(result.members[1].failure, /could not select ACP model unavailable/)
   assert.deepEqual(result.questions, {})
-  await call('team_exit')
+  await call('playbook_exit')
 })
 
 function hooks(home, session_id) {
@@ -923,7 +980,7 @@ function hooks(home, session_id) {
     'apply_patch',
     'spawn_agent',
     'list_agents',
-    'mcp__teamwork_leader__team_call',
+    'mcp__teamwork_leader__playbook_call',
   ])
     assert.ok(!match.test(tool))
   return (event = {}) => {
@@ -946,22 +1003,56 @@ function hooks(home, session_id) {
   }
 }
 
+test('human text stays in the active local journal, including idle follow-ups', async (t) => {
+  const { call, activate } = await connect(t, 'conversation')
+  const hook = hooks(activate.cwd, 'conversation')
+  const text = '下一步？\n' + '检查📦'.repeat(12000) + ' 结束'
+  hook({ prompt: 'BEFORE' })
+  await call('playbook_activate', activate)
+  hook({ agent_id: 'worker', prompt: 'OTHER' })
+  hook({ prompt: 'go on', transcript_path: '/PRIVATE/path', tool_input: { message: 'PRIVATE' } })
+  hook({ prompt: text })
+  hook({ prompt: 'Bearer abc123 tw-abcABC.' + 'b'.repeat(36) })
+  hook({ prompt: 'api_key=PRIVATE password="PRIVATE value"' })
+  assert.deepEqual((await call('board_list')).messages, [])
+  await call('playbook_exit')
+  hook({ prompt: 'AFTER' })
+  const raw = readFileSync(
+    join(activate.cwd, '.teamwork/sessions/codex/conversation/events.jsonl'),
+    'utf8',
+  )
+  assert.doesNotMatch(raw, /PRIVATE|BEFORE|AFTER|OTHER|abc123|tw-abcABC/)
+  const events = raw
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  const inputs = events.filter((e) => e.type === 'user.input')
+  assert.deepEqual(
+    inputs.map((e) => e.input),
+    ['go on', text, 'Bearer [redacted] [invitation]', 'api_key=[redacted] password=[redacted]'],
+  )
+  const [run] = summarize(events)
+  assert.equal(run.coordination.inputs, 4)
+  assert.equal(run.dispatches, 0)
+  assert.equal(run.posts, 0)
+})
+
 test('bundled hooks retain only active Leader coordination with bound members', async (t) => {
   const { call, activate } = await connect(t, 'root', false, 'metadata')
   const hook = hooks(activate.cwd, 'root')
   const dir = join(activate.cwd, '.teamwork/sessions/codex')
   hook()
   assert.ok(!existsSync(dir))
-  await call('team_activate', activate)
+  await call('playbook_activate', activate)
   hook() // idle
   const {
     native: [binding],
-  } = await call('team_delegate', { role: 'developer', name: 'developer', task: 'Fix export' })
+  } = await call('playbook_delegate', { role: 'developer', name: 'developer', task: 'Fix export' })
   const target = binding.taskName
   const message = { tool_name: 'send_message', tool_input: { target, message: 'PRIVATE' } }
   hook(message) // not joined yet
-  await call('team_join', { invitation: binding.invitation }, 'child')
-  await call('team_next', {}, 'child')
+  await call('playbook_join', { invitation: binding.invitation }, 'child')
+  await call('playbook_next', {}, 'child')
   hook({ session_id: 'other' })
   hook({ agent_id: 'child' })
   hook({ ...message, tool_input: { target: 'unrelated' } })
@@ -970,7 +1061,7 @@ test('bundled hooks retain only active Leader coordination with bound members', 
   hook({ tool_name: 'collaborationfollowup_task', tool_input: { target: '/root/' + target } })
   hook({ tool_name: 'multi_agent_v1.send_input', tool_input: { id: 'child', interrupt: true } })
   hook({ tool_name: 'interrupt_agent', tool_input: { target: 'child' } })
-  await call('team_exit')
+  await call('playbook_exit')
   hook(message)
   assert.ok(!existsSync(join(dir, 'other')))
   const raw = readFileSync(join(dir, 'root/events.jsonl'), 'utf8')
@@ -981,7 +1072,7 @@ test('bundled hooks retain only active Leader coordination with bound members', 
     .split('\n')
     .map((s) => JSON.parse(s))
   const [run] = summarize(events)
-  assert.deepEqual(run.coordination, { inputs: 1, messages: 1, followups: 1, interrupts: 2 })
+  assert.deepEqual(run.coordination, { inputs: 2, messages: 1, followups: 1, interrupts: 2 })
   assert.equal(run.dispatches, 1)
   const actions = events.filter((e) => e.type === 'leader.action')
   assert.ok(actions.every((e) => e.role === 'developer' && e.batchId === run.batches[0].batchId))
@@ -1004,9 +1095,9 @@ test('bundled hooks retain only active Leader coordination with bound members', 
 
 test('observation off in the Leader leaves no recording even with hooks installed', async (t) => {
   const { call, activate } = await connect(t, 'root', false, 'off')
-  await call('team_activate', activate)
-  await call('team_delegate', { role: 'developer', name: 'developer', task: 'Fix export' })
+  await call('playbook_activate', activate)
+  await call('playbook_delegate', { role: 'developer', name: 'developer', task: 'Fix export' })
   hooks(activate.cwd, 'root')()
-  await call('team_exit')
+  await call('playbook_exit')
   assert.ok(!existsSync(join(activate.cwd, '.teamwork')))
 })

@@ -164,8 +164,15 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
     panel(
       'Leader coordination',
       table(
-        ['Inputs during work', 'Messages', 'Follow-ups', 'Interrupts'],
-        [[coord.inputs, coord.messages, coord.followups, coord.interrupts]],
+        ['Human inputs', 'Messages', 'Follow-ups', 'Interrupts'],
+        [
+          [
+            coord.inputs ? button(String(coord.inputs), () => openTime(r, '', 'Human')) : 0,
+            coord.messages,
+            coord.followups,
+            coord.interrupts,
+          ],
+        ],
       ),
     )
   const count = posts.filter((e) => e.input !== undefined).length
@@ -175,13 +182,13 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
       ['Runtime', 'Codex hooks', 'Board content'],
       [
         [
-          events.some((e) => e.type === 'team.activated') ? 'Recorded' : 'Incomplete history',
+          events.some((e) => e.type === 'playbook.activated') ? 'Recorded' : 'Incomplete history',
           coord ? 'Signals observed' : 'No signals · availability unknown',
           !posts.length ? 'No posts' : count + ' of ' + posts.length + ' recorded',
         ],
       ],
     ),
-    small('Inputs may be unrelated to the Team. No close event leaves liveness unknown.'),
+    small('Inputs may be unrelated to the current goal. No close event leaves liveness unknown.'),
   )
   panel(
     'Dispatch sources',
@@ -211,7 +218,7 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
   panel(
     'Recording',
     json({
-      team: r.team,
+      playbook: r.playbook,
       session: r.session,
       activation: r.activationId,
       specHash: r.specHash,
@@ -262,7 +269,12 @@ function routes(r, events, posts, board) {
       const ref = { postId: p.postId, time: p.time }
       add(p.role, p.topic, 'Published', ref)
       for (const reader of p.readers) add(p.topic, reader, 'Read', ref)
-      for (const b of p.batches) add(p.topic, b.role, 'Dispatched', { ...ref, batchId: b.batchId })
+      for (const b of p.batches)
+        add(p.topic, b.role, b.steeredAt ? 'Steered' : 'Dispatched', {
+          ...ref,
+          time: b.steeredAt ?? ref.time,
+          batchId: b.batchId,
+        })
     }
     for (const member of r.roles)
       for (const topic of member.subscribe) add(topic, member.id, 'Declared', { topic })
@@ -270,7 +282,13 @@ function routes(r, events, posts, board) {
     const main = mainId(r)
     for (const b of r.batches)
       for (const t of b.triggers)
-        add(t.by ?? main, b.role, t.kind, { ...t, batchId: b.batchId, time: b.started }, t.topic)
+        add(
+          t.by ?? main,
+          b.role,
+          t.steeredAt ? t.kind + ' (steered)' : t.kind,
+          { ...t, batchId: b.batchId, time: t.steeredAt ?? b.started },
+          t.topic,
+        )
     for (const e of events) {
       if (e.type === 'question.raised')
         add(e.role, main, 'question', { time: e.time, questionId: e.questionId })
@@ -347,7 +365,7 @@ export function graph({ run: r, events, posts, controls, openTime, openBoard }) 
     ])
     if (e.kind === 'Declared' && !declarations.has(e.from)) declarations.set(e.from, row)
     for (const t of e.traces) {
-      const links = el('div', 'row foot', small(t.time ? date(t.time) : 'Team definition'))
+      const links = el('div', 'row foot', small(t.time ? date(t.time) : 'Playbook definition'))
       const topic = t.topic ?? (mode ? (e.kind === 'Published' ? e.to : e.from) : null)
       if (t.postId || posts.some((p) => p.topic === topic))
         links.append(
@@ -397,13 +415,19 @@ export function graph({ run: r, events, posts, controls, openTime, openBoard }) 
     }
   })
 }
+function humanPreview(e) {
+  if (typeof e.input !== 'string') return 'Text not recorded'
+  const text = e.input.trim().replace(/\s+/g, ' ')
+  return text.length > 96 ? text.slice(0, 96) + '…' : text || 'Empty input'
+}
+
 function actor(e, main) {
   if (e.type === 'user.input') return 'Human'
   if (
     ['leader.action', 'question.answered', 'main.cover', 'loop.resumed', 'loop.stopped'].includes(e.type)
   )
     return main
-  return e.role ?? e.from ?? 'team'
+  return e.role ?? e.from ?? 'playbook'
 }
 // @spec An unfinished phase ends at the last observation, even after the process exits.
 // @case id=unclaimed,desc=`failure before receipt`,expect=`only the pickup interval is drawn`
@@ -581,6 +605,7 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
     ['board.published', 'point'],
     ['question.raised', 'point'],
     ['question.answered', 'point'],
+    ['member.steered', 'point'],
     ['member.failed', 'error'],
     ['member.heartbeat', 'heartbeat'],
     ['main.cover', 'point'],
@@ -606,15 +631,21 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
       r: 6,
       class: marker,
     })
-    const title = e.loopId ? e.type + ' · ' + e.topic : (e.action ?? e.topic ?? e.reason ?? e.type)
+    const title =
+      e.type === 'user.input'
+        ? humanPreview(e)
+        : e.loopId
+          ? e.type + ' · ' + e.topic
+          : (e.action ?? e.topic ?? e.reason ?? e.type)
     interactive(dot, tick(time) + ' · ' + title, () => openTime(r, e.faultId ?? e.loopId ?? e.id))
   }
   const box = panel('Event timeline')
   const related = focus?.b
   const fault = faults.get(related?.batchId)
   const references = new Set(related?.triggers.flatMap((t) => [t.postId, t.questionId]).filter(Boolean))
-  const queue =
-    events.find((e) => e.type === 'member.dispatched' && e.batchId === related?.batchId)?.queueIds ?? []
+  const queue = new Set(
+    events.flatMap((e) => (related && e.batchId === related.batchId ? (e.queueIds ?? []) : [])),
+  )
   const selected = events.filter(
     (e) =>
       (!person ||
@@ -627,23 +658,28 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
         (fault && e.faultId === fault.faultId) ||
         references.has(e.postId) ||
         references.has(e.questionId) ||
-        queue.includes(e.queueId)),
+        queue.has(e.queueId)),
   )
   if (!selected.length) box.append(small('No matching events.'))
   for (const e of selected) {
     const ids = e.postIds ?? [e.postId ?? e.trigger?.postId].filter(Boolean)
-    const label = e.loopId
-      ? [e.from + ' → ' + e.to, e.topic, e.repetitions + ' repetitions', 'depth ' + e.depth].join(' · ')
-      : e.type === 'main.cover'
-        ? e.role
-        : e.action
-          ? '→ ' + e.role + ' · ' + e.action
-          : (e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? e.reason ?? short(e.batchId) ?? '')
+    const label =
+      e.type === 'user.input'
+        ? humanPreview(e)
+        : e.loopId
+          ? [e.from + ' → ' + e.to, e.topic, e.repetitions + ' repetitions', 'depth ' + e.depth].join(
+              ' · ',
+            )
+          : e.type === 'main.cover'
+            ? e.role
+            : e.action
+              ? '→ ' + e.role + ' · ' + e.action
+              : (e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? e.reason ?? short(e.batchId) ?? '')
     const row = detail(
       e.id,
       [el('time', '', clock(e.time)), role(actor(e, main)), e.type, small(label)],
       ...ids.map((id) => button('Board · ' + short(id), () => openBoard(r, id))),
-      json(e),
+      e.type === 'user.input' && typeof e.input === 'string' ? el('pre', '', e.input) : json(e),
     )
     if (selected.length === 1) row.open = true
     box.append(row)

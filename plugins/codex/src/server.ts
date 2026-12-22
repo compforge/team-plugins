@@ -5,14 +5,14 @@ import { isAbsolute } from 'node:path'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
-  TeamRun,
+  PlaybookRun,
   journal,
   discover,
   guidance,
   delegationDisabled,
-  loadTeam,
+  loadPlaybook,
   type Role,
-  type Team,
+  type Playbook,
 } from '@compforge/teamwork'
 import {
   resolveProfiles,
@@ -26,7 +26,7 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.11.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.12.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -41,7 +41,7 @@ function thread(ctx: ServerContext) {
 
 function active(ctx: ServerContext) {
   const seat = leaders.get(thread(ctx))
-  if (!seat) throw new Error('No active Team for this thread. Use team_activate first.')
+  if (!seat) throw new Error('No active Playbook for this thread. Use playbook_activate first.')
   return seat
 }
 
@@ -52,7 +52,7 @@ function skills(role: Role) {
 }
 
 class Activation {
-  readonly run: TeamRun
+  readonly run: PlaybookRun
   native?: Awaited<ReturnType<typeof nativeMembers>>
   stopHooks?: () => void
   private notices: string[] = []
@@ -63,20 +63,20 @@ class Activation {
   private readonly history: ReturnType<typeof journal>
   constructor(
     threadId: string,
-    team: Team,
+    playbook: Playbook,
     goal: string,
     cwd: string,
     readonly commands: Map<string, string[]>,
   ) {
     this.history = journal('codex', threadId)
-    const run: TeamRun = new TeamRun(team, goal, {
+    const run: PlaybookRun = new PlaybookRun(playbook, goal, {
       observe: this.history.record,
       run: async (role, input, signal, batchId, memberId) => {
         const command = commands.get(role.id)
         if (!command) return this.native!.dispatch(memberId, input, batchId)
         const instructions =
           guidance({ run, id: memberId }, skills(role)) +
-          '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Team. Report denied permissions or missing tools.'
+          '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Playbook. Report denied permissions or missing tools.'
         try {
           return await sessions.dispatch(
             run,
@@ -108,9 +108,9 @@ class Activation {
       { run: this.run, id: 'main' },
       skills(this.run.role('main')),
       (this.native
-        ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. For a faulted member stop its old child and check side effects before team_recover. Never replay failed work automatically. '
+        ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and playbook_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call playbook_join then playbook_next. Resume only listed idle children with playbook_next. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
         : '') +
-        'Invoke your declared write tools via team_call({name, input}). Wait for required work with team_wait. Once advisory work is running, report it as pending and continue the conversation. Use team_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
+        'Invoke your declared write tools via playbook_call({name, input}). Wait for required work with playbook_wait. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
     )
   }
 
@@ -125,7 +125,7 @@ class Activation {
 
   // A notice may arrive before the Leader starts waiting. Keep it until a live wait consumes it.
   async wait(signal: AbortSignal, seconds: number) {
-    if (this.wake) throw new Error('A team_wait call is already pending for this Team')
+    if (this.wake) throw new Error('A playbook_wait call is already pending for this Playbook')
     const status = this.status()
     if (
       seconds > 0 &&
@@ -150,7 +150,7 @@ class Activation {
       }
     }
     signal.throwIfAborted()
-    if (this.run.closed) throw new Error('Team exited')
+    if (this.run.closed) throw new Error('Playbook exited')
     this.childRequested = false
     const notices = this.notices.splice(0)
     if (this.heartbeat && this.run.mainReminderDue) notices.push(this.heartbeat)
@@ -172,9 +172,10 @@ class Activation {
 const str = z.string().trim().min(1)
 const cwd = str.refine(isAbsolute, 'Pass the absolute working directory of the current Codex project')
 server.registerTool(
-  'team_list',
+  'playbook_list',
   {
-    description: 'Discover project and user Teams for the absolute project cwd. Does not start a Team.',
+    description:
+      'Discover project and user Playbooks for the absolute project cwd. Does not start a Playbook.',
     inputSchema: z.object({ cwd }),
     annotations: { readOnlyHint: true },
   },
@@ -182,10 +183,10 @@ server.registerTool(
 )
 
 server.registerTool(
-  'team_activate',
+  'playbook_activate',
   {
     description:
-      'Become Leader in this conversation. Use the current absolute project cwd and a goal safe to share with members. Follow the returned instructions.',
+      'Use a Playbook and become Leader in this conversation. Use the current absolute project cwd and a goal safe to share with members. Follow the returned instructions.',
     inputSchema: z.object({ cwd, name: str, goal: str, source: z.enum(['project', 'user']).optional() }),
   },
   async (args, ctx) => {
@@ -198,16 +199,18 @@ server.registerTool(
     )
     if (matches.length !== 1)
       throw new Error(
-        matches.length ? 'Specify project or user as source' : 'Team unavailable. See team_list.',
+        matches.length
+          ? 'Specify project or user as source'
+          : 'Playbook unavailable. See playbook_list.',
       )
-    const team = await loadTeam(matches[0]!)
-    const commands = await resolveProfiles(team)
+    const playbook = await loadPlaybook(matches[0]!)
+    const commands = await resolveProfiles(playbook)
     ctx.mcpReq.signal.throwIfAborted()
     if (stopping) throw new Error('Teamwork is shutting down')
-    if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Team before switching')
-    const seat = new Activation(id, team, args.goal, directory, commands)
-    const nativeCount = [...team.roles.values()].filter(
-      (role) => !delegationDisabled(team, role) && !commands.has(role.id),
+    if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Playbook before switching')
+    const seat = new Activation(id, playbook, args.goal, directory, commands)
+    const nativeCount = [...playbook.roles.values()].filter(
+      (role) => !delegationDisabled(playbook, role) && !commands.has(role.id),
     ).length
     if (nativeCount) {
       try {
@@ -236,7 +239,7 @@ server.registerTool(
     }
     console.error(
       'Teamwork activated',
-      team.name,
+      playbook.name,
       seat.run.id,
       'ACP roles',
       commands.size,
@@ -245,8 +248,8 @@ server.registerTool(
     )
     return output({
       activation: seat.run.id,
-      team: team.name,
-      warnings: team.warnings,
+      playbook: playbook.name,
+      warnings: playbook.warnings,
       native: seat.native?.bindings(),
       instructions: seat.instructions(),
     })
@@ -254,7 +257,7 @@ server.registerTool(
 )
 
 server.registerTool(
-  'team_cover',
+  'playbook_cover',
   {
     description:
       'Leader only. Temporarily act in one role in this conversation. Use leader to restore your own tools.',
@@ -267,7 +270,7 @@ server.registerTool(
   },
 )
 server.registerTool(
-  'team_delegate',
+  'playbook_delegate',
   {
     description:
       'Assign work to a member by role and name. Reuse the same name for follow-ups. Choose a new name only for independent work within maxMembers.',
@@ -280,7 +283,7 @@ server.registerTool(
   },
 )
 server.registerTool(
-  'team_answer',
+  'playbook_answer',
   {
     description: 'Send the answer to the member who asked the question.',
     inputSchema: z.object({ questionId: str, answer: str }),
@@ -292,10 +295,10 @@ server.registerTool(
   },
 )
 server.registerTool(
-  'team_recover',
+  'playbook_recover',
   {
     description:
-      'Leader only. After stopping the old child and checking side effects, release one faulted native member by full ID (role or role@name). Only queued work continues. Use the current members[].fault.id from team_status.',
+      'Leader only. After stopping the old child and checking side effects, release one faulted native member by full ID (role or role@name). Only queued work continues. Use the current members[].fault.id from playbook_status.',
     inputSchema: z.strictObject({
       member: str,
       faultId: str,
@@ -311,10 +314,10 @@ server.registerTool(
   },
 )
 server.registerTool(
-  'team_resolve_loop',
+  'playbook_resolve_loop',
   {
     description:
-      'Leader only. Resume or stop one held subscription chain by its ID from team_status.loops.',
+      'Leader only. Resume or stop one held subscription chain by its ID from playbook_status.loops.',
     inputSchema: z.strictObject({ id: str, action: z.enum(['resume', 'stop']) }),
   },
   ({ id, action }, ctx) => {
@@ -324,9 +327,10 @@ server.registerTool(
   },
 )
 server.registerTool(
-  'team_status',
+  'playbook_status',
   {
-    description: 'Inspect this thread’s Team, current assignments, questions, held loops and results.',
+    description:
+      'Inspect this thread’s Playbook, current assignments, questions, held loops and results.',
     annotations: { readOnlyHint: true },
     inputSchema: z.object({}),
   },
@@ -334,7 +338,7 @@ server.registerTool(
 )
 
 server.registerTool(
-  'team_wait',
+  'playbook_wait',
   {
     description:
       'Wait for native child requests, questions, failures, Board notifications or idle. Use seconds 0 to collect pending notices immediately. Handle new invitations and idle bindings.',
@@ -345,9 +349,10 @@ server.registerTool(
 )
 
 server.registerTool(
-  'team_exit',
+  'playbook_exit',
   {
-    description: 'Release the Team and Board. Close any native subagents you started using Codex tools.',
+    description:
+      'Release the Playbook and Board. Close any native subagents you started using Codex tools.',
     inputSchema: z.object({}),
   },
   async (_, ctx) => {

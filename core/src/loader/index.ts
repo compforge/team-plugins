@@ -16,7 +16,7 @@ export interface ExecutionConfig {
   profile?: string
   model?: string
 }
-export interface TeamConfig {
+export interface PlaybookConfig {
   maxGoals?: number
   maxMembers?: number
 }
@@ -39,8 +39,8 @@ export interface Entry {
   description: string
   directory: string
 }
-export interface Team extends Entry {
-  config: TeamConfig
+export interface Playbook extends Entry {
+  config: PlaybookConfig
   authority: string
   leader: Role
   roles: Map<string, Role>
@@ -73,7 +73,7 @@ async function inside(directory: string, filename: string) {
   const path = join(directory, filename)
   const file = await realpath(path)
   const rel = relative(directory, file)
-  if (rel === '..' || rel.startsWith('..' + sep)) throw new Error(`${path} escapes Team directory`)
+  if (rel === '..' || rel.startsWith('..' + sep)) throw new Error(`${path} escapes Playbook directory`)
   return file
 }
 
@@ -119,7 +119,7 @@ export async function discover(cwd: string, home = homedir()) {
   const entries: Entry[] = []
   const errors: string[] = []
   for (const source of ['project', 'user'] as const) {
-    const root = join(source === 'project' ? cwd : home, '.agents', 'teams')
+    const root = join(source === 'project' ? cwd : home, '.agents', 'playbooks')
     let files
     try {
       files = await readdir(root, { withFileTypes: true })
@@ -132,12 +132,12 @@ export async function discover(cwd: string, home = homedir()) {
       const path = join(root, item.name)
       try {
         const directory = await realpath(path)
-        const { data, description } = await definition(directory, 'TEAM.md')
+        const { data, description } = await definition(directory, 'PLAYBOOK.md')
         if (!identifier.test(item.name) || data.name !== item.name)
-          throw new Error('Team name must match directory')
+          throw new Error('Playbook name must match directory')
         entries.push({ source, name: item.name, description, directory })
       } catch (error) {
-        errors.push(`${path}/TEAM.md: ${String(error)}`)
+        errors.push(`${path}/PLAYBOOK.md: ${String(error)}`)
       }
     }
   }
@@ -217,11 +217,12 @@ function memberLimit(value: unknown) {
   return value
 }
 
-function teamConfig(value: unknown): TeamConfig {
+function playbookConfig(value: unknown): PlaybookConfig {
   const data = mapping(value)
   for (const key of Object.keys(data))
-    if (key !== 'maxMembers' && key !== 'maxGoals') throw new Error('Unknown Team config field ' + key)
-  const config: TeamConfig = {}
+    if (key !== 'maxMembers' && key !== 'maxGoals')
+      throw new Error('Unknown Playbook config field ' + key)
+  const config: PlaybookConfig = {}
   if (Object.hasOwn(data, 'maxMembers')) config.maxMembers = memberLimit(data.maxMembers)
   if (Object.hasOwn(data, 'maxGoals')) {
     const { maxGoals } = data
@@ -266,7 +267,7 @@ async function loadAuthority(directory: string) {
     : ''
 }
 
-export async function loadTeam(entry: Entry): Promise<Team> {
+export async function loadPlaybook(entry: Entry): Promise<Playbook> {
   const directory = await realpath(entry.directory)
   const warnings: string[] = []
   const topics = new Map<string, string>()
@@ -296,12 +297,13 @@ export async function loadTeam(entry: Entry): Promise<Team> {
       return { role, data }
     })
   }
-  const { role: leader, data } = await role('leader', 'TEAM.md')
+  const { role: leader, data } = await role('leader', 'PLAYBOOK.md')
   const ids = await at(leader.file, async () => {
     if (data.spec !== undefined && data.spec !== '0.3')
-      throw new Error('Unsupported Team spec (expected "0.3")')
-    if (!identifier.test(entry.name) || data.name !== entry.name) throw new Error('Invalid team name')
-    if ('members' in data) throw new Error('Unsupported Team field members. Declare roles instead.')
+      throw new Error('Unsupported Playbook spec (expected "0.3")')
+    if (!identifier.test(entry.name) || data.name !== entry.name)
+      throw new Error('Invalid playbook name')
+    if ('members' in data) throw new Error('Unsupported Playbook field members. Declare roles instead.')
     const ids = list(data.roles, 'roles')
     if (!ids.length || ids.some((id) => id === 'leader' || id === 'main' || !identifier.test(id)))
       throw new Error('Invalid roles')
@@ -314,7 +316,7 @@ export async function loadTeam(entry: Entry): Promise<Team> {
       if (!topics.has(topic)) throw new Error(role.file + ': no writer for ' + topic)
   return {
     ...entry,
-    config: await loadConfig(directory, 'TEAM.md', teamConfig),
+    config: await loadConfig(directory, 'PLAYBOOK.md', playbookConfig),
     authority: await loadAuthority(directory),
     directory,
     description: leader.description,

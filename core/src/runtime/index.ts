@@ -2,32 +2,53 @@ import {
   activationEvent,
   type FaultReason,
   type Observation,
-  type TeamEvent,
+  type PlaybookEvent,
   type Trigger,
 } from '../observation/events.js'
 import { Heartbeat, reviewReminder, progressReminder } from './heartbeat.js'
 import { LoopGuard, ancestry, type Trace } from './loop-guard.js'
-import { TeamError } from '../errors.js'
+import { PlaybookError } from '../errors.js'
 import { randomUUID } from 'node:crypto'
-import { TeamBoard, memberState, type BoardMember } from '../board/index.js'
-import { required, type Team, type Role } from '../loader/index.js'
+import { Board, memberState, type BoardMember } from '../board/index.js'
+import { required, type Playbook, type Role } from '../loader/index.js'
 
 /** One invocation covers a batch through the end of its work, not just admission. */
 export interface Host {
   run(role: Role, input: string, signal: AbortSignal, batchId: string, memberId: string): Promise<string>
-  observe?(event: TeamEvent): void
+  observe?(event: PlaybookEvent): void
   notify(input: string, kind?: 'heartbeat'): void
 
   log(event: string, detail: string): void
 }
 
-export function delegationDisabled(team: Team, role: Role) {
-  return role !== team.leader && (team.config.maxMembers === 0 || role.config.maxMembers === 0)
+export function delegationDisabled(playbook: Playbook, role: Role) {
+  return role !== playbook.leader && (playbook.config.maxMembers === 0 || role.config.maxMembers === 0)
 }
 
 interface Question {
   member: string
   question: string
+  batchId?: string
+}
+
+// A shared task reference is optional. Never infer identity from prose, role or topic.
+function taskOf(input: unknown) {
+  if (
+    input &&
+    typeof input === 'object' &&
+    'task' in input &&
+    typeof input.task === 'string' &&
+    input.task.trim()
+  )
+    return input.task
+}
+
+interface Delivery {
+  id: string
+  text: string
+  trace?: Trace
+  task?: string
+  updateFor?: string
 }
 interface Member {
   id: string
@@ -35,7 +56,8 @@ interface Member {
   role: Role
   heartbeat: Heartbeat
   trace?: Trace
-  queue: { id: string; text: string; trace?: Trace }[]
+  queue: Delivery[]
+  tasks?: Set<string>
   batchId?: string
   fault?: { id: string; reason: FaultReason; batchId?: string }
   joinedAt?: string
@@ -54,9 +76,9 @@ interface Member {
  * @case id=relay,desc=`review asks for a revision`,expect=`developer wakes without a Leader turn`
  * @link docs/architecture.md
  */
-export class TeamRun {
+export class PlaybookRun {
   readonly id = randomUUID()
-  readonly board: TeamBoard
+  readonly board: Board
   private readonly members = new Map<string, Member>()
   private readonly assigned = new Map<Role, string[]>()
   private readonly questions = new Map<string, Question>()
@@ -69,24 +91,24 @@ export class TeamRun {
     if (action === 'warning' || action === 'paused') {
       const next =
         action === 'paused'
-          ? `Notification held. Use team_resolve_loop with id ${id} and action resume or stop.`
+          ? `Notification held. Use playbook_resolve_loop with id ${id} and action resume or stop.`
           : 'Review the latest reports and intervene if needed.'
       this.notice(
-        TeamError.suspectedLoop(
+        PlaybookError.suspectedLoop(
           `${loop.from} → ${loop.topic} → ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`,
         ).message,
       )
     }
   })
   private get covering() {
-    return this.main.role === this.team.leader ? undefined : this.main.role
+    return this.main.role === this.playbook.leader ? undefined : this.main.role
   }
   private dirty = false
   private scheduled = false
   private pendingNotices: string[] = []
 
   constructor(
-    readonly team: Team,
+    readonly playbook: Playbook,
     readonly goal: string,
     private host: Host,
   ) {
@@ -95,7 +117,7 @@ export class TeamRun {
     this.main = {
       id: 'main',
       name: 'main',
-      role: team.leader,
+      role: playbook.leader,
       joinedAt,
       queue: [],
       running: false,
@@ -103,16 +125,16 @@ export class TeamRun {
     }
     this.main.heartbeat.lastActiveAt = joinedAt
     this.members.set(this.main.id, this.main)
-    this.board = new TeamBoard(
-      team,
+    this.board = new Board(
+      playbook,
       this.controller.signal,
       (id) => this.role(id),
       () => this.roster(),
       (role) => {
-        if (role === team.leader) return 'main'
+        if (role === playbook.leader) return 'main'
         const first = this.assigned.get(role)?.[0]
         if (first) return first
-        if (role === this.covering || delegationDisabled(team, role)) return 'main'
+        if (role === this.covering || delegationDisabled(playbook, role)) return 'main'
       },
       (missing) => {
         // Leave allocation to the Leader when only some new subscribers would fit.
@@ -134,7 +156,7 @@ export class TeamRun {
             topic: post.topic,
           }
           const trace = this.loops.follow(this.member(post.by).trace, id, trigger, hint)
-          if (trace) this.enqueue(id, hint, trigger, trace)
+          if (trace) this.enqueue(id, hint, trigger, { trace, task: taskOf(post.input) })
         }
       },
       (event, time = new Date().toISOString()) => {
@@ -146,7 +168,11 @@ export class TeamRun {
             m.latestProgress = event.postId
             heartbeat.lastProgressAt = time
             heartbeat.pending = false
-          } else m.latestCollaboration = event.postId
+          } else {
+            m.latestCollaboration = event.postId
+            const task = taskOf(event.input)
+            if (task) m.tasks?.add(task)
+          }
         }
         if (
           event.type === 'board.read' &&
@@ -163,7 +189,7 @@ export class TeamRun {
         )
       },
     )
-    if (host.observe) this.record(activationEvent(team), joinedAt)
+    if (host.observe) this.record(activationEvent(playbook), joinedAt)
     this.board.addGoal('main', goal)
     const timer = setInterval(() => this.tick(), 30_000)
     timer.unref?.()
@@ -238,17 +264,17 @@ export class TeamRun {
     return roster
   }
   private freeSlots() {
-    return (this.team.config.maxMembers ?? Infinity) - (this.members.size - 1)
+    return (this.playbook.config.maxMembers ?? Infinity) - (this.members.size - 1)
   }
-  private teamLimit() {
-    const max = this.team.config.maxMembers
+  private playbookLimit() {
+    const max = this.playbook.config.maxMembers
     return max === undefined ? undefined : { max, used: this.members.size - 1 }
   }
   private quota(roles: string[]) {
-    const disabled = roles.filter((id) => this.team.roles.get(id)?.config.maxMembers === 0)
-    return TeamError.memberQuota(roles.join(', '), {
+    const disabled = roles.filter((id) => this.playbook.roles.get(id)?.config.maxMembers === 0)
+    return PlaybookError.memberQuota(roles.join(', '), {
       role: disabled.length ? { id: disabled.join(', '), max: 0 } : undefined,
-      team: roles.length > disabled.length ? this.teamLimit() : undefined,
+      playbook: roles.length > disabled.length ? this.playbookLimit() : undefined,
     }).message
   }
   /**
@@ -263,11 +289,11 @@ export class TeamRun {
     const { maxMembers } = role.config
     const roleFull = maxMembers !== undefined && assigned.length >= maxMembers
     if (roleFull || !this.freeSlots())
-      throw TeamError.memberQuota(
+      throw PlaybookError.memberQuota(
         id,
         {
           role: roleFull ? { id: role.id, max: maxMembers } : undefined,
-          team: !this.freeSlots() ? this.teamLimit() : undefined,
+          playbook: !this.freeSlots() ? this.playbookLimit() : undefined,
         },
         assigned,
       )
@@ -320,12 +346,13 @@ export class TeamRun {
     m.joinedAt ??= time
     this.record({ type: 'member.bound', role, backend, session }, time)
   }
-  userInput() {
-    if (
-      !this.closed &&
-      (this.questions.size || [...this.members.values()].some((m) => m.running || m.queue.length))
-    )
-      this.record({ type: 'user.input' })
+  /**
+   * @spec Observe the root conversation for the lifetime of the activation, including idle gaps.
+   * @case id=idle-followup,desc=Human asks to continue after work drains,expect=Local observation without a Board post or a wakeup
+   * @link docs/observation.md#leader-coordination
+   */
+  userInput(input?: string) {
+    if (!this.closed) this.record({ type: 'user.input', input })
   }
   leaderAction(role: string, action: Extract<Observation, { type: 'leader.action' }>['action']) {
     const member = this.members.get(role)
@@ -371,7 +398,7 @@ export class TeamRun {
     this.record({ type: 'member.faulted', role, faultId, reason, batchId: m.batchId })
     this.host.log('member fault', role + ' ' + reason)
     // A rejected turn delivers the failure notice at settlement.
-    if (!m.running) this.notice(role + ' ' + reason + '. Inspect team_status before recovery.')
+    if (!m.running) this.notice(role + ' ' + reason + '. Inspect playbook_status before recovery.')
   }
   recover(role: string, faultId: string) {
     const m = this.member(role)
@@ -395,7 +422,7 @@ export class TeamRun {
   private member(id: string) {
     this.open()
     const member = this.members.get(id)
-    if (!member) throw TeamError.unknownMember(id)
+    if (!member) throw PlaybookError.unknownMember(id)
     return member
   }
   role(id: string) {
@@ -409,8 +436,8 @@ export class TeamRun {
    */
   cover(roleId: string) {
     this.open()
-    const role = roleId === 'leader' ? this.team.leader : this.team.roles.get(roleId)
-    if (!role) throw TeamError.unknownRole(roleId)
+    const role = roleId === 'leader' ? this.playbook.leader : this.playbook.roles.get(roleId)
+    if (!role) throw PlaybookError.unknownRole(roleId)
     this.main.role = role
     this.record({ type: 'main.cover', role: roleId })
     this.host.log('leader role', roleId)
@@ -419,8 +446,8 @@ export class TeamRun {
 
   delegate(roleId: string, task: string, name: string) {
     this.open()
-    const role = this.team.roles.get(roleId)
-    if (!role) throw TeamError.unknownRole(roleId)
+    const role = this.playbook.roles.get(roleId)
+    if (!role) throw PlaybookError.unknownRole(roleId)
     required(task, 'task')
     if (
       name !== role.id &&
@@ -438,13 +465,13 @@ export class TeamRun {
     m.heartbeat.pending = false
     m.heartbeat.lastActiveAt = new Date().toISOString()
     const key = randomUUID()
-    this.questions.set(key, { member: id, question: required(question, 'question') })
+    this.questions.set(key, { member: id, question: required(question, 'question'), batchId: m.batchId })
     this.record(
       { type: 'question.raised', questionId: key, role: id, detail: question },
       m.heartbeat.lastActiveAt,
     )
     this.notice(
-      `${id} asks [${key}]: ${question}\nResolve it or ask the user, then call team_answer with this ID.`,
+      `${id} asks [${key}]: ${question}\nResolve it or ask the user, then call playbook_answer with this ID.`,
     )
     return key
   }
@@ -454,24 +481,28 @@ export class TeamRun {
     if (!pending) throw new Error('Unknown or already answered question')
     required(text, 'answer')
     this.record({ type: 'question.answered', questionId: key, role: pending.member, detail: text })
-    this.enqueue(pending.member, `Leader answer to "${pending.question}": ${text}`, {
-      kind: 'answer',
-      questionId: key,
-    })
+    this.enqueue(
+      pending.member,
+      `Leader answer to "${pending.question}": ${text}`,
+      { kind: 'answer', questionId: key },
+      { updateFor: pending.batchId },
+    )
     this.questions.delete(key)
   }
 
   status() {
     return {
-      team: this.team.name,
+      playbook: this.playbook.name,
       activation: this.id,
       goal: this.goal,
       maxGoals: this.board.maxGoals,
-      maxMembers: this.team.config.maxMembers,
+      maxMembers: this.playbook.config.maxMembers,
       covering: this.covering?.id,
 
       loops: this.loops.pending(),
-      questions: Object.fromEntries(this.questions),
+      questions: Object.fromEntries(
+        Array.from(this.questions, ([key, { member, question }]) => [key, { member, question }]),
+      ),
       members: Array.from(this.members, ([id, m]) => ({
         id,
         name: m.name,
@@ -495,11 +526,38 @@ export class TeamRun {
     this.pendingNotices.push(text)
     this.schedule()
   }
-  private enqueue(id: string, input: string, trigger: Trigger, trace?: Trace) {
+  /**
+   * @spec Only a live member boundary can claim updates for the batch in progress.
+   * @case id=unclaimed-answer,desc=`member yields before its next step`,expect=`answer remains queued for the next turn`
+   * @link docs/architecture.md#dispatch
+   */
+  takeUpdates(id: string) {
     const m = this.member(id)
+    const batch = m.batchId
+    if (!batch || !m.receivedAt || m.fault || !m.queue.length) return
+    const updates = m.queue.filter((item) => item.updateFor === batch)
+    if (!updates.length) return
+    m.queue = m.queue.filter((item) => item.updateFor !== batch)
+    m.trace = ancestry([m, ...updates])
+    this.record({
+      type: 'member.steered',
+      role: id,
+      batchId: batch,
+      queueIds: updates.map((item) => item.id),
+    })
+    return { batch, messages: updates.map((item) => item.text) }
+  }
 
+  private enqueue(
+    id: string,
+    input: string,
+    trigger: Trigger,
+    delivery: Pick<Delivery, 'trace' | 'task' | 'updateFor'> = {},
+  ) {
+    const m = this.member(id)
     const queueId = randomUUID()
-    m.queue.push({ id: queueId, text: input, trace })
+    const updateFor = delivery.task && m.tasks?.has(delivery.task) ? m.batchId : delivery.updateFor
+    m.queue.push({ id: queueId, text: input, ...delivery, updateFor })
     this.record({ type: 'member.queued', role: id, queueId, trigger })
     this.dirty = true
     this.schedule()
@@ -520,8 +578,8 @@ export class TeamRun {
         if (!this.questions.size && !this.pendingNotices.length)
           this.pendingNotices.push(
             [...this.members.values()].some((m) => m.fault)
-              ? 'No runnable work remains. Inspect faulted members in team_status before recovery.'
-              : 'All members are idle. Check team_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
+              ? 'No runnable work remains. Inspect faulted members in playbook_status before recovery.'
+              : 'All members are idle. Check playbook_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
           )
       }
       if (this.pendingNotices.length) {
@@ -537,6 +595,7 @@ export class TeamRun {
 
   private async dispatch(m: Member, batch: Member['queue']) {
     m.trace = ancestry(batch)
+    m.tasks = new Set(batch.flatMap((item) => (item.task ? [item.task] : [])))
     const id = m.id
     const input = batch.map((item) => item.text).join('\n')
     const batchId = randomUUID()
@@ -569,9 +628,10 @@ export class TeamRun {
         m.heartbeat.lastActiveAt,
       )
       this.host.log('failed', id + ' ' + m.failure)
-      this.notice(`${id} failed: ${m.failure}. Inspect team_status before continuing.`)
+      this.notice(`${id} failed: ${m.failure}. Inspect playbook_status before continuing.`)
     } finally {
       m.trace = undefined
+      m.tasks = undefined
       m.heartbeat.pending = false
       m.receivedAt = undefined
       m.progressAt = undefined
@@ -585,7 +645,7 @@ export class TeamRun {
   }
   close(reason = 'exit') {
     if (this.closed) return
-    this.record({ type: 'team.closed', reason })
+    this.record({ type: 'playbook.closed', reason })
     this.controller.abort()
   }
 }

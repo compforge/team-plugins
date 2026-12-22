@@ -1,8 +1,8 @@
-# How a Team pursues a goal
+# How a Playbook guides work toward a goal
 
-In [patch-review](../examples/patch-review/TEAM.md), a user asks for a fix
+In [patch-review](../examples/patch-review/PLAYBOOK.md), a user asks for a fix
 and evidence that the fix works. The Leader gives the developer one assignment.
-The Team defines the review criteria and each role's subscriptions.
+The Playbook defines the review criteria and each role's subscriptions.
 Teamwork delivers each revision to the
 reviewer and routes requests for changes back to the same developer.
 
@@ -18,21 +18,21 @@ Leader     -> User         Report the result after checking B and its tests
 
 The reviewer can start before the developer finishes its turn. Both work
 from the revision named in the post. The Leader checks that the approval
-and tests refer to the latest revision. Another Team can use the same runtime
+and tests refer to the latest revision. Another Playbook can use the same runtime
 with different roles, topics and completion criteria.
 
-## From a definition to a live Team
+## From a Playbook to a live run
 
-Ordinary requests stay with the current agent. For a goal that needs several
-roles, the agent can match the request against Team descriptions.
+Ordinary requests stay with the current agent. The agent can match the
+request against Playbook descriptions even when it can do the work alone.
 [Discovery](../core/src/loader/index.ts) looks for
-`.agents/teams/<name>/TEAM.md` under the project and the user's home.
-Listing Teams creates neither a TeamRun nor a Board. Equal names require an
-explicit source. Activation loads the selected Team and all declared roles,
-validates their tools and subscriptions and binds a new [TeamRun](../core/src/runtime/index.ts)
+`.agents/playbooks/<name>/PLAYBOOK.md` under the project and the user's home.
+Listing Playbooks creates neither a PlaybookRun nor a Board. Equal names require an
+explicit source. Activation loads the selected Playbook and all declared roles,
+validates their tools and subscriptions and binds a new [PlaybookRun](../core/src/runtime/index.ts)
 to the conversation. A definition can serve many conversations. Each activation
 owns its goal, Board, questions, queues, timers and subscription history. Two conversations
-using the same Team in the same checkout have independent Boards. A post in
+using the same Playbook in the same checkout have independent Boards. A post in
 one conversation cannot wake a subscriber in the other.
 
 The original request stays with the Leader. The Leader chooses a goal safe to
@@ -40,6 +40,11 @@ share. Each member receives [role guidance](../core/src/runtime/guidance.ts),
 the goal and its own incoming work. Its harness resolves referenced skills.
 A [session binding](sessions.md) lets the host preserve private working
 context when possible. The member's address survives a session replacement.
+
+A Playbook is a reusable definition. Use `playbook_list` to discover one and
+`playbook_activate` to start a run by name and source. Other `playbook_*`
+tools operate on that run. Status and observation identify the definition
+by `playbook` and the journal distinguishes runs by `activationId`.
 
 ## Board contract
 
@@ -55,7 +60,7 @@ operations. It consumes no member slots. Every member can read three zones.
 - **Goals** — `board_goals` lists open goals in creation order, starting
   with the activation goal. Each has only `text` and `createdAt`. Only the
   Leader can use `board_add_goal({text: "Verify the CSV fix"})` and pass
-  an exact entry to `board_complete_goal` when finished. Team `maxGoals`
+  an exact entry to `board_complete_goal` when finished. Playbook `maxGoals`
   is a positive safe integer, default 5. When full, adding a goal fails
   without removing an older one. Goals can coexist. Participants decide
   from context which still apply.
@@ -86,7 +91,7 @@ The loader rejects legacy grants, duplicate writers and unknown subscriptions.
 
 1. Activation binds the exact topics in each role's `subscribe` list before
    any child starts. An omitted list means no Board wakeups.
-2. [TeamBoard](../core/src/board/index.ts) saves each post in the activation's
+2. [Board](../core/src/board/index.ts) saves each post in the activation's
    in-memory history, then sends its ID, author and topic once to each
    matching subscriber except the author in the publishing role. An unsubscribed role can still
    look up the post later.
@@ -94,7 +99,7 @@ The loader rejects legacy grants, duplicate writers and unknown subscriptions.
    becomes a host notice. Direct assignments, questions, answers, failures
    and idle notices have separate delivery paths.
 
-Every role receives the Team's nonempty `authority/{act,inform,consult}.md`
+Every role receives the Playbook's nonempty `authority/{act,inform,consult}.md`
 instructions before working, including on subscription wakeups. These are
 model instructions. The harness still enforces its own permissions. A post
 cannot substitute for human approval.
@@ -108,9 +113,9 @@ tasks can proceed independently. For example, two reports can use separate
 researchers. A follow-up on the first report goes back to the first researcher.
 
 ```js
-team_delegate({role: "researcher", name: "acme", task: "Read Acme's annual report"})
-team_delegate({role: "researcher", name: "contoso", task: "Read Contoso's annual report"})
-team_delegate({role: "researcher", name: "acme", task: "Check Acme's revenue figures"})
+playbook_delegate({role: "researcher", name: "acme", task: "Read Acme's annual report"})
+playbook_delegate({role: "researcher", name: "contoso", task: "Read Contoso's annual report"})
+playbook_delegate({role: "researcher", name: "acme", task: "Check Acme's revenue figures"})
 ```
 
 The address combines the role and name, such as `researcher@acme`. A name
@@ -118,7 +123,7 @@ matching the role uses its short address, such as `researcher`. Other names
 use up to 32 lowercase letters or digits with single hyphens between groups.
 Use non-sensitive names because addresses appear in the Board and local history.
 
-An optional `config.json` beside `TEAM.md` sets `maxMembers` for the whole
+An optional `config.json` beside `PLAYBOOK.md` sets `maxMembers` for the whole
 activation, excluding the Leader. Each role can set its own limit in its
 [configuration](sessions.md#role-profiles). Both apply to direct work and
 subscriptions. Neither limit reserves places for particular roles.
@@ -137,18 +142,18 @@ remaining places. A quota error identifies the limit and any existing members
 of the requested role. Queue work for one of them, wait for availability or
 cover the task. Idle members still count. A notice never changes the active role.
 
-Use `team_cover({role:"developer"})` for a particular task and
-`team_cover({role:"leader"})` to return. The same conversation takes on
+Use `playbook_cover({role:"developer"})` for a particular task and
+`playbook_cover({role:"leader"})` to return. The same conversation takes on
 one role’s instructions and Board writers at a time. Switching leaves
 member assignments intact and has no effect on future routing after
 returning. Human approvals and independent checks still apply. Check
-`team_status` for assigned names, including queued work, and `board_members`
+`playbook_status` for assigned names, including queued work, and `board_members`
 for the members who have joined. To direct a post to another member, include
 its ID when assigning work to that member.
 
 ### Runtime errors
 
-[TeamError](../core/src/errors.ts) defines errors a caller can act on.
+[PlaybookError](../core/src/errors.ts) defines errors a caller can act on.
 Core exposes `error.code`. Tool failures and Leader notices include the
 same code in brackets so text-only hosts preserve it.
 
@@ -156,28 +161,49 @@ same code in brackets so text-only hosts preserve it.
 | --- | --- |
 | `GOAL_QUOTA_EXCEEDED` | Finish an existing goal before adding another. |
 | `UNKNOWN_GOAL` | Read the exact open entry from `board_goals`. |
-| `MEMBER_QUOTA_EXCEEDED` | Check the Team or role limit, reuse a member in that role or cover the task. |
-| `SUSPECTED_LOOP` | Read the cited post and check `team_status.loops` for held notifications. |
+| `MEMBER_QUOTA_EXCEEDED` | Check the Playbook or role limit, reuse a member in that role or cover the task. |
+| `SUSPECTED_LOOP` | Read the cited post and check `playbook_status.loops` for held notifications. |
 | `UNKNOWN_LOOP` | Refresh the list before resolving a hold. |
-| `UNKNOWN_ROLE` | Choose a role declared by the active Team. |
-| `UNKNOWN_MEMBER` | Look up the assigned address with `team_status`. |
+| `UNKNOWN_ROLE` | Choose a role declared by the active Playbook. |
+| `UNKNOWN_MEMBER` | Look up the assigned address with `playbook_status`. |
 
 ### Dispatch
 
-Assignments, hints and answers all enter the same per-member queue.
-`team_delegate` acknowledges queueing. An idle member takes the pending batch.
-Work that arrives during that turn waits for the next batch. Different members
-can run concurrently within host capacity. This lets a fast reviewer request
-changes while the developer is still finishing, without starting a competing
-developer turn.
+Each member has one queue and runs one batch at a time. Different members can
+work in parallel. An idle member takes pending inputs together. During a
+batch, Teamwork chooses when to deliver each new input. Neither the Playbook
+nor the caller selects a delivery mode.
 
-A member blocked on a decision calls `team_ask` and can yield. The Leader
+- **Follow-up.** A new assignment waits for the next batch, even when the
+  Leader reuses a member name. An unrelated subscription waits too.
+- **Steering.** An answer to a question from the current batch can reach the
+  member while it works. So can a subscription hint when the post carries
+  the same nonblank string in `input.task` as a post that started this
+  batch or that the member published during it. The hint points to the
+  original Board post. Topic or member identity alone cannot establish
+  this connection. Without a matching reference the hint stays queued.
+- **Reminders.** A heartbeat can add context to the next member interaction.
+  Publishing progress never schedules work.
+
+For example, a reviewer checking export changes can see a revised patch for
+the same task before finishing. The next patch for an unrelated import task
+waits. Reusing one task reference for unrelated changes prevents Teamwork
+from distinguishing them.
+
+The [host adapter](sessions.md#turn-completion) takes eligible updates in
+arrival order at the next available delivery point. Only then do they leave
+the queue. If the member yields first, unclaimed inputs remain available
+for the next batch. Steering never starts a competing turn, cancels a tool
+or changes approval requirements. Subscription updates retain their
+[loop history](#loop-guard).
+
+A member blocked on a decision calls `playbook_ask` and can yield. The Leader
 uses project evidence or asks the user in the original conversation.
-`team_answer` consumes the question ID once and queues the reply for the
-asking member. Other members can keep working. An open question suppresses the
-generic idle reminder.
+`playbook_answer` consumes a question ID once. An answer for a previous
+batch goes to the original member as a follow-up. An open question
+suppresses the generic idle reminder.
 
-A failed turn records a failure and alerts the Leader. Inspect `team_status`
+A failed turn records a failure and alerts the Leader. Inspect `playbook_status`
 and any side effects before retrying. The failed batch is never replayed
 automatically.
 
@@ -185,7 +211,7 @@ automatically.
 
 Time is a first-class trigger for agent behavior. One timer per activation
 checks members every 30 seconds and stops on exit. These intervals belong
-to Teamwork. Team authors do not configure a schedule.
+to Teamwork. Playbook authors do not configure a schedule.
 
 - A member that received a batch gets a reminder after ten minutes without
   a progress report. Idle, faulted and waiting-for-answer members are skipped.
@@ -196,7 +222,7 @@ to Teamwork. Team authors do not configure a schedule.
   Reading Members, Goals or listing or searching Messages counts as review.
   After ten minutes without a review or reminder, the host gets a review
   prompt. Ordinary chat does not defer it.
-- `team_progress` with `text` publishes a progress report. Members supply their
+- `playbook_progress` with `text` publishes a progress report. Members supply their
   current batch. The Main Member supplies text alone. A textless batch update
   only maintains liveness. Board activity, transport liveness, a progress
   report and the timer firing are distinct signals.
@@ -204,7 +230,7 @@ to Teamwork. Team authors do not configure a schedule.
 Timer checks run without model calls. DSH can steer the root and deliver
 a member prompt before a step. Native Codex and ACP members receive pending
 prompts on a subsequent Teamwork tool response. Codex buffers a Leader
-prompt for `team_wait` and drops it after review. A timer never assigns
+prompt for `playbook_wait` and drops it after review. A timer never assigns
 a new batch or starts a stopped Codex turn.
 
 ## Loop Guard
@@ -218,7 +244,7 @@ requests do not add up to a cycle.
 The third occurrence warns the Leader. The fifth occurrence or hop 20
 holds that notification before dispatch. This is a heuristic. The Leader
 judges progress from the original posts. Other recipients and independent
-assignments continue. Inspect `team_status.loops` and call `team_resolve_loop`
+assignments continue. Inspect `playbook_status.loops` and call `playbook_resolve_loop`
 with the hold ID and action `resume` to enqueue it once with a fresh trace,
 or `stop` to discard just the notification. The Board retains the post.
 
@@ -237,24 +263,24 @@ end its turn while waiting. Subscribed members continue running independently.
 ### Codex Leader
 
 The [Leader Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) keeps
-the turn open with `team_wait`. The server buffers notices even if they arrive
+the turn open with `playbook_wait`. The server buffers notices even if they arrive
 before the call. A wait returns current status and drains notices on a
 notification, open question, idle state or timeout (up to 45 seconds).
-Wait again for required work. After an interrupted wait, inspect `team_status`.
+Wait again for required work. After an interrupted wait, inspect `playbook_status`.
 For advisory work, start the assigned child and continue the conversation.
-On the next turn or member update, `team_wait` with `seconds: 0` drains
+On the next turn or member update, `playbook_wait` with `seconds: 0` drains
 buffered notices immediately even while unrelated work is still running.
 Use the referenced Board post to identify the original assignment.
 A finished Codex turn requires new input to run the Leader again. Native
-children waiting in `team_next` can receive Board events independently.
+children waiting in `playbook_next` can receive Board events independently.
 For a new or idle subscriber, the first matching post wakes the Leader to
 start or resume that child. The child receives the queued hint directly.
 
 ### Ending an activation
 
-Delivering a result leaves the Team available for follow-ups. `team_exit`
+Delivering a result leaves the Playbook available for follow-ups. `playbook_exit`
 cancels routing and closes the Board. The Leader also closes or interrupts
-native Codex children through Codex. Switching Teams
+native Codex children through Codex. Switching Playbooks
 requires exiting first. A fresh activation has a fresh identity. Losing the
 host process also loses the activation, even when the harness retains a
 transcript.

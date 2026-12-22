@@ -6,8 +6,28 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { journal } from '@compforge/teamwork'
+import { journal, summarize } from '@compforge/teamwork'
+import { boardPosts } from '../dist/board.js'
 import { timing } from '../web/views.js'
+
+test('an in-flight subscription links its Board post to the existing batch', () => {
+  const role = 'editor'
+  const time = '2026-01-01T00:00:00Z'
+  const steeredAt = '2026-01-01T00:00:01Z'
+  const trigger = { kind: 'subscription', topic: 'exhibit.ready', postId: 'p', by: 'main' }
+  const events = [
+    { type: 'member.queued', queueId: 'q1', trigger: { kind: 'assignment' } },
+    { type: 'member.dispatched', batchId: 'b', queueIds: ['q1'] },
+    { type: 'member.received', batchId: 'b' },
+    { type: 'board.published', postId: 'p', topic: trigger.topic, role: 'main', kind: 'collaboration' },
+    { type: 'member.queued', queueId: 'q2', trigger },
+    { type: 'member.steered', batchId: 'b', queueIds: ['q2'], time: steeredAt },
+  ].map((e, id) => ({ id: String(id), role, activationId: 'a', time, ...e }))
+  const runs = summarize(events)
+  assert.equal(runs[0].queued, 0)
+  assert.deepEqual(runs[0].bySource, { assignment: 1 })
+  assert.deepEqual(boardPosts('thread', events, runs)[0].batches, [{ role, batchId: 'b', steeredAt }])
+})
 
 test('Timeline separates time waiting for pickup from observed work', () => {
   const started = '2026-01-01T00:00:00Z'
@@ -37,8 +57,8 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   log.record({
     ...base,
     id: 'one',
-    type: 'team.activated',
-    team: 'example',
+    type: 'playbook.activated',
+    playbook: 'example',
     roles: [{ id: 'main', subscribe: [] }],
   })
   await log.flush()
@@ -93,8 +113,8 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const launch = {
     ...second,
     id: 'launch',
-    type: 'team.activated',
-    team: 'gallery',
+    type: 'playbook.activated',
+    playbook: 'gallery',
     roles: [
       { id: 'main', subscribe: [] },
       { id: 'editor', subscribe: [] },
@@ -127,6 +147,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   for (const writer of [reading, metadata]) {
     writer.record(launch)
     writer.record(goals)
+    writer.record({ ...second, id: 'human', type: 'user.input', input: 'Only for the Leader' })
     writer.record(post)
     writer.record({
       ...second,
@@ -155,7 +176,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     await writer.flush()
   }
   const summaries = (await catalog()).flatMap((s) => s.runs)
-  assert.deepEqual(summaries.map((r) => r.team).sort(), ['example', 'gallery', 'gallery'])
+  assert.deepEqual(summaries.map((r) => r.playbook).sort(), ['example', 'gallery', 'gallery'])
   assert.ok(summaries.every((r) => r.members === 1)) // Dispatch alone does not establish membership.
   assert.ok(!JSON.stringify(summaries).includes('Check lighting'))
   const [legacy, omitted] = (await current()).runs
@@ -165,7 +186,11 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const open = [{ text: goals.input, createdAt: goals.time }]
   assert.deepEqual((await recorded()).goals, open)
   assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, open)
-  assert.doesNotMatch(run('board', 'reading').stdout, /Check lighting/)
+  assert.doesNotMatch(run('board', 'reading').stdout, /Check lighting|Only for the Leader/)
+  assert.doesNotMatch(run('board', 'reading', '--format', 'json').stdout, /Only for the Leader/)
+  const stats = run('stats', 'reading').stdout
+  assert.doesNotMatch(stats, /Only for the Leader/)
+  assert.equal(JSON.parse(stats).runs[0].coordination.inputs, 1)
   reading.record({ ...second, type: 'board.goal_completed', role: 'main', id: 'done', index: 0 })
   await reading.flush()
   assert.deepEqual((await recorded()).goals, [])
@@ -201,7 +226,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   )
   assert.equal(posts[1].input, undefined)
   assert.equal(posts[1].session, 'thread')
-  assert.equal(posts[1].team, 'gallery')
+  assert.equal(posts[1].playbook, 'gallery')
   assert.deepEqual(JSON.parse(run('board', 'thread', '--format', 'json').stdout), posts)
   assert.match(run('board', 'thread', '--activation', 'second').stdout, /Content omitted/)
   assert.doesNotMatch(run('board', 'thread', '--activation', 'second').stdout, /abc|exhibit\*\*/)

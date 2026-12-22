@@ -13,10 +13,10 @@ const opt = str.optional()
 export function output(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] }
 }
-/** @why MCP cannot interrupt a running agent. Deliver a pending reminder on its own connection. */
+/** @spec Claim updates only after a member tool succeeds on its own connection. */
 export function memberOutput({ run, id }: Seat, value: object) {
-  const reminder = id === 'main' ? undefined : run.takeReminder(id)
-  return output(reminder ? { ...value, reminder } : value)
+  if (id === 'main') return output(value)
+  return output({ ...value, updates: run.takeUpdates(id), reminder: run.takeReminder(id) })
 }
 type Forward = (tool: string, args: Record<string, unknown>) => Promise<CallToolResult>
 export function boardTools(
@@ -25,7 +25,7 @@ export function boardTools(
   bound?: Seat,
   onProgress?: () => void,
 ) {
-  // The same tool schemas serve local roles and native children connected to a Team over MCP.
+  // The same tool schemas serve local roles and native children connected to a Playbook over MCP.
   function call(
     ctx: ServerContext,
     name: string,
@@ -36,14 +36,14 @@ export function boardTools(
     return typeof seat === 'function' ? seat(name, args) : memberOutput(seat, local(seat))
   }
   mcp.registerTool(
-    'team_progress',
+    'playbook_progress',
     {
       description:
         'Share a short Board update without waking subscribers. Members must pass their current batch and can omit text for liveness only. The Leader supplies text without a batch.',
       inputSchema: z.strictObject({ batch: opt, text: opt }),
     },
     (args, ctx) =>
-      call(ctx, 'team_progress', args, ({ run, id }) => {
+      call(ctx, 'playbook_progress', args, ({ run, id }) => {
         const post = run.progress(id, args.batch, args.text)
         onProgress?.()
         return { batch: args.batch, post }
@@ -115,13 +115,13 @@ export function boardTools(
   } else {
     // Codex shares a static MCP catalog across threads. Resolve the writer on the bound seat.
     mcp.registerTool(
-      'team_call',
+      'playbook_call',
       {
         description: 'Invoke one named write tool from your role instructions with its declared input.',
         inputSchema: z.strictObject({ name: str, input: z.record(z.string(), z.unknown()) }),
       },
       (args, ctx) =>
-        call(ctx, 'team_call', args, ({ run, id }) => run.board.publish(id, args.name, args.input)),
+        call(ctx, 'playbook_call', args, ({ run, id }) => run.board.publish(id, args.name, args.input)),
     )
   }
 }
@@ -129,7 +129,7 @@ function tools({ run, id }: Seat) {
   const mcp = new McpServer({ name: 'teamwork', version: '0.1.0' })
   boardTools(mcp, () => ({ run, id }), { run, id })
   mcp.registerTool(
-    'team_ask',
+    'playbook_ask',
     {
       description: 'Ask the Leader a question, then yield if blocked.',
       inputSchema: z.object({ question: str }),

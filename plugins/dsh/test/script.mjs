@@ -48,17 +48,17 @@ export class Script extends LlmAdapter {
 export const reviewScript = ({ turn, text, call }) => {
   if (!text.includes('You are developer') && !text.includes('You are reviewer')) {
     if (turn === 1)
-      return call('team_activate', { name: 'patch-review', goal: 'Add dates', source: 'project' })
+      return call('playbook_activate', { name: 'patch-review', goal: 'Add dates', source: 'project' })
     if (turn === 2)
-      return call('team_delegate', {
+      return call('playbook_delegate', {
         role: 'developer',
         name: 'developer',
         task: 'Implement date filter',
       })
-    if (turn === 4) return call('team_status', {})
+    if (turn === 4) return call('playbook_status', {})
     if (turn === 5 && text.includes('All members are idle'))
       return { type: 'text', text: 'Returned to Leader' }
-    if (turn === 6) return call('team_exit', {})
+    if (turn === 6) return call('playbook_exit', {})
   } else if (text.includes('You are developer')) {
     if (turn === 1 || turn === 3)
       return call('submit-change', { text: turn === 1 ? 'patch A' : 'patch B' })

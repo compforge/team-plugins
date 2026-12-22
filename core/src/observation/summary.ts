@@ -1,7 +1,7 @@
 import { memberState, type BoardMember } from '../board/index.js'
-import type { FaultReason, Observation, TeamEvent, Trigger } from './events.js'
+import type { FaultReason, Observation, PlaybookEvent, Trigger } from './events.js'
 
-type Queued = Extract<TeamEvent, { type: 'member.queued' }>
+type Queued = Extract<PlaybookEvent, { type: 'member.queued' }>
 type Loop = Omit<Extract<Observation, { loopId: string }>, 'type' | 'loopId'> & { id: string }
 type RecordedMember = BoardMember & { latestProgress?: string }
 type Membership = Omit<RecordedMember, 'id' | 'name' | 'role' | 'state'>
@@ -18,7 +18,7 @@ interface Batch {
   pickupMs?: number
   workMs?: number
   outcome?: 'completed' | 'failed'
-  triggers: Trigger[]
+  triggers: (Trigger & { steeredAt?: string })[]
   source: Trigger['kind'] | 'mixed' | 'unknown'
 }
 const elapsed = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from))
@@ -27,15 +27,15 @@ const elapsed = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.
  * @case id=fan-in,desc=`two posts in one batch`,expect=`two causes and one dispatch`
  * @link docs/observation.md
  */
-export function summarize(events: TeamEvent[]) {
-  const groups = new Map<string, TeamEvent[]>()
+export function summarize(events: PlaybookEvent[]) {
+  const groups = new Map<string, PlaybookEvent[]>()
   for (const e of events) {
     const list = groups.get(e.activationId) ?? []
     list.push(e)
     groups.set(e.activationId, list)
   }
   return [...groups.values()].map((group) => {
-    const activation = group.find((e) => e.type === 'team.activated')
+    const activation = group.find((e) => e.type === 'playbook.activated')
     const definitions = new Map(activation?.roles.map((p) => [p.id, p]))
     const participants = new Map(definitions)
     const membership = new Map<string, Membership>()
@@ -129,10 +129,18 @@ export function summarize(events: TeamEvent[]) {
         case 'member.queued':
           pending.set(e.queueId, e)
           break
+        case 'member.steered':
         case 'member.dispatched': {
           const inputs = e.queueIds.map((id) => pending.get(id)).filter((x) => x !== undefined)
           for (const id of e.queueIds) pending.delete(id)
           const triggers = inputs.map((i) => i.trigger)
+          if (e.type === 'member.steered') {
+            // Late inputs belong to the open batch and leave its original source and latency intact.
+            const batch = byId.get(e.batchId)
+            if (batch)
+              for (const trigger of triggers) batch.triggers.push({ ...trigger, steeredAt: e.time })
+            break
+          }
           const kinds = new Set(triggers.map((t) => t.kind))
           const source =
             inputs.length !== e.queueIds.length
@@ -195,7 +203,7 @@ export function summarize(events: TeamEvent[]) {
         case 'loop.stopped':
           loops.delete(e.loopId)
           break
-        case 'team.closed':
+        case 'playbook.closed':
           closed = e.reason
           break
       }
@@ -235,7 +243,7 @@ export function summarize(events: TeamEvent[]) {
     const first = group[0]!
     return {
       activationId: first.activationId,
-      team: activation?.team,
+      playbook: activation?.playbook,
       specHash: activation?.specHash,
       started: first.time,
       updated: group.at(-1)!.time,

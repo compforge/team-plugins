@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { RoleConfig, Team } from '../loader/index.js'
+import type { RoleConfig, Playbook } from '../loader/index.js'
 
 export type Trigger =
   | { kind: 'assignment' }
@@ -17,16 +17,16 @@ export type FaultReason = 'disconnected' | 'pickup-timeout' | 'stalled'
 
 export type Observation =
   | {
-      type: 'team.activated'
-      team: string
+      type: 'playbook.activated'
+      playbook: string
       specHash: string
       roles: Participant[]
       maxMembers?: number
     }
   | { type: 'board.goal_completed'; role: 'main'; index: number }
   | { type: 'board.goal_added'; role: 'main'; input?: string }
-  | { type: 'team.closed'; reason: string }
-  | { type: 'user.input' }
+  | { type: 'playbook.closed'; reason: string }
+  | { type: 'user.input'; input?: string }
   | {
       type: 'leader.action'
       action: 'message' | 'followup' | 'interrupt'
@@ -59,7 +59,7 @@ export type Observation =
   | { type: 'member.heartbeat'; role: string; batchId?: string }
   | { type: 'member.progress'; role: string; batchId: string }
   | { type: 'member.queued'; role: string; queueId: string; trigger: Trigger }
-  | { type: 'member.dispatched'; role: string; batchId: string; queueIds: string[] }
+  | { type: 'member.dispatched' | 'member.steered'; role: string; batchId: string; queueIds: string[] }
   | {
       type: 'member.received' | 'member.completed' | 'member.failed'
       role: string
@@ -80,10 +80,14 @@ export type Observation =
 
 // Older journals recorded a snapshot each time the Leader replaced the goals.
 type GoalSnapshot = { type: 'board.goals'; role: 'leader'; input?: string[] }
-export type TeamEvent = (Observation | GoalSnapshot) & { time: string; activationId: string; id: string }
+export type PlaybookEvent = (Observation | GoalSnapshot) & {
+  time: string
+  activationId: string
+  id: string
+}
 
-export function activationEvent(team: Team): Observation {
-  const roles = [team.leader, ...team.roles.values()]
+export function activationEvent(playbook: Playbook): Observation {
+  const roles = [playbook.leader, ...playbook.roles.values()]
   const definition = roles.map(
     ({ id, description, instructions, skills, subscribe, config, writers }) => ({
       id,
@@ -101,14 +105,14 @@ export function activationEvent(team: Team): Observation {
     }),
   )
   const specHash = createHash('sha256')
-    .update(JSON.stringify([team.authority, definition]))
-    .update(JSON.stringify(team.config))
+    .update(JSON.stringify([playbook.authority, definition]))
+    .update(JSON.stringify(playbook.config))
     .digest('hex')
   return {
-    type: 'team.activated',
-    team: team.name,
+    type: 'playbook.activated',
+    playbook: playbook.name,
     specHash,
-    maxMembers: team.config.maxMembers,
+    maxMembers: playbook.config.maxMembers,
     roles: roles.map(({ id, subscribe, config }) => ({
       id: id === 'leader' ? 'main' : id,
       subscribe,

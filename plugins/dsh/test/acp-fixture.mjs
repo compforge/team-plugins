@@ -39,10 +39,10 @@ async function handle(method, params) {
       })
       assert.match(JSON.stringify(answer), /Missing case/)
     }
-    const batch = text.match(/Current batch for team_progress: ([a-f0-9-]+)/)?.[1]
+    const batch = text.match(/Current batch for playbook_progress: ([a-f0-9-]+)/)?.[1]
     assert.ok(batch)
     const progress = await client.callTool({
-      name: 'team_progress',
+      name: 'playbook_progress',
       arguments: { batch, text: 'Checking revision' },
     })
     assert.ok(!progress.isError)
