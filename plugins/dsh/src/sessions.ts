@@ -213,9 +213,9 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'idle') settling.delete(agent)
   })
-  ctx.on('agent/pre-step', async ({ agent }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()
-    if (decision.kind === 'reject') return decision
+    if (decision.kind === 'reject' || signal.aborted) return decision
     const sessions = owned.get(agent)
 
     const run = leaders.get(agent)
@@ -231,14 +231,19 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     })
     // Attach context only to the current batch's next model step. Steering could start a new turn.
     const child = children.get(agent.id)
-    const reminder = child?.run.takeReminder(child.id)
-    if (child && reminder)
-      messages.push(
-        createUserMessage({
-          content: [{ type: 'text', text: reminder }],
-          source: { kind: 'teamwork', activation: child.run.id },
-        }),
-      )
+    if (child) {
+      const updates = child.run.takeUpdates(child.id)
+      const reminder = child.run.takeReminder(child.id)
+      const text = updates && `Updates for batch ${updates.batch}\n${updates.messages.join('\n\n')}`
+      for (const item of [text, reminder])
+        if (item)
+          messages.push(
+            createUserMessage({
+              content: [{ type: 'text', text: item }],
+              source: { kind: 'teamwork', activation: child.run.id },
+            }),
+          )
+    }
     return { ...decision, messages }
   })
   ctx.effect(() => () => {

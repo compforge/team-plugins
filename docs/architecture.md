@@ -169,18 +169,39 @@ same code in brackets so text-only hosts preserve it.
 
 ### Dispatch
 
-Assignments, hints and answers all enter the same per-member queue.
-`playbook_delegate` acknowledges queueing. An idle member takes the pending batch.
-Work that arrives during that turn waits for the next batch. Different members
-can run concurrently within host capacity. This lets a fast reviewer request
-changes while the developer is still finishing, without starting a competing
-developer turn.
+Each member has one queue and runs one batch at a time. Different members can
+work in parallel. An idle member takes pending inputs together. During a
+batch, Teamwork chooses when to deliver each new input. Neither the Playbook
+nor the caller selects a delivery mode.
+
+- **Follow-up.** A new assignment waits for the next batch, even when the
+  Leader reuses a member name. An unrelated subscription waits too.
+- **Steering.** An answer to a question from the current batch can reach the
+  member while it works. So can a subscription hint when the post carries
+  the same nonblank string in `input.task` as a post that started this
+  batch or that the member published during it. The hint points to the
+  original Board post. Topic or member identity alone cannot establish
+  this connection. Without a matching reference the hint stays queued.
+- **Reminders.** A heartbeat can add context to the next member interaction.
+  Publishing progress never schedules work.
+
+For example, a reviewer checking export changes can see a revised patch for
+the same task before finishing. The next patch for an unrelated import task
+waits. Reusing one task reference for unrelated changes prevents Teamwork
+from distinguishing them.
+
+The [host adapter](sessions.md#turn-completion) takes eligible updates in
+arrival order at the next available delivery point. Only then do they leave
+the queue. If the member yields first, unclaimed inputs remain available
+for the next batch. Steering never starts a competing turn, cancels a tool
+or changes approval requirements. Subscription updates retain their
+[loop history](#loop-guard).
 
 A member blocked on a decision calls `playbook_ask` and can yield. The Leader
 uses project evidence or asks the user in the original conversation.
-`playbook_answer` consumes the question ID once and queues the reply for the
-asking member. Other members can keep working. An open question suppresses the
-generic idle reminder.
+`playbook_answer` consumes a question ID once. An answer for a previous
+batch goes to the original member as a follow-up. An open question
+suppresses the generic idle reminder.
 
 A failed turn records a failure and alerts the Leader. Inspect `playbook_status`
 and any side effects before retrying. The failed batch is never replayed

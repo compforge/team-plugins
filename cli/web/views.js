@@ -269,7 +269,12 @@ function routes(r, events, posts, board) {
       const ref = { postId: p.postId, time: p.time }
       add(p.role, p.topic, 'Published', ref)
       for (const reader of p.readers) add(p.topic, reader, 'Read', ref)
-      for (const b of p.batches) add(p.topic, b.role, 'Dispatched', { ...ref, batchId: b.batchId })
+      for (const b of p.batches)
+        add(p.topic, b.role, b.steeredAt ? 'Steered' : 'Dispatched', {
+          ...ref,
+          time: b.steeredAt ?? ref.time,
+          batchId: b.batchId,
+        })
     }
     for (const member of r.roles)
       for (const topic of member.subscribe) add(topic, member.id, 'Declared', { topic })
@@ -277,7 +282,13 @@ function routes(r, events, posts, board) {
     const main = mainId(r)
     for (const b of r.batches)
       for (const t of b.triggers)
-        add(t.by ?? main, b.role, t.kind, { ...t, batchId: b.batchId, time: b.started }, t.topic)
+        add(
+          t.by ?? main,
+          b.role,
+          t.steeredAt ? t.kind + ' (steered)' : t.kind,
+          { ...t, batchId: b.batchId, time: t.steeredAt ?? b.started },
+          t.topic,
+        )
     for (const e of events) {
       if (e.type === 'question.raised')
         add(e.role, main, 'question', { time: e.time, questionId: e.questionId })
@@ -594,6 +605,7 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
     ['board.published', 'point'],
     ['question.raised', 'point'],
     ['question.answered', 'point'],
+    ['member.steered', 'point'],
     ['member.failed', 'error'],
     ['member.heartbeat', 'heartbeat'],
     ['main.cover', 'point'],
@@ -631,8 +643,9 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
   const related = focus?.b
   const fault = faults.get(related?.batchId)
   const references = new Set(related?.triggers.flatMap((t) => [t.postId, t.questionId]).filter(Boolean))
-  const queue =
-    events.find((e) => e.type === 'member.dispatched' && e.batchId === related?.batchId)?.queueIds ?? []
+  const queue = new Set(
+    events.flatMap((e) => (related && e.batchId === related.batchId ? (e.queueIds ?? []) : [])),
+  )
   const selected = events.filter(
     (e) =>
       (!person ||
@@ -645,7 +658,7 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
         (fault && e.faultId === fault.faultId) ||
         references.has(e.postId) ||
         references.has(e.questionId) ||
-        queue.includes(e.queueId)),
+        queue.has(e.queueId)),
   )
   if (!selected.length) box.append(small('No matching events.'))
   for (const e of selected) {

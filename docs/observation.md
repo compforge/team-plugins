@@ -165,10 +165,12 @@ record `main` as author and `asRole` as the role used to publish. Progress
 posts have kind `progress` and carry text in `input.text` in full mode.
 They trigger no subscriptions. Other posts have kind `collaboration`.
 
-A subscription ties a post ID to a queue ID. A dispatch records every queue ID
-in its batch. A mixed batch contributes once to dispatch counts and once per
-trigger to the graph. The same batch ID follows native delivery, completion
-and failure. A question and its answer share an ID. Observation records the
+A subscription ties a post ID to a queue ID. `member.dispatched` records the
+initial queue IDs of a batch. `member.steered` associates later inputs with
+that same batch when an adapter takes them. These triggers carry `steeredAt`
+in the summary and appear separately on the graph and timeline. They leave
+the queue without adding a dispatch or changing the original source and
+pickup time. The same batch ID follows native delivery, completion and failure. A question and its answer share an ID. Observation records the
 Leader's answer without assuming who provided it.
 
 The recorder serializes appends off the scheduling path and drains on normal

@@ -59,7 +59,7 @@ export type Observation =
   | { type: 'member.heartbeat'; role: string; batchId?: string }
   | { type: 'member.progress'; role: string; batchId: string }
   | { type: 'member.queued'; role: string; queueId: string; trigger: Trigger }
-  | { type: 'member.dispatched'; role: string; batchId: string; queueIds: string[] }
+  | { type: 'member.dispatched' | 'member.steered'; role: string; batchId: string; queueIds: string[] }
   | {
       type: 'member.received' | 'member.completed' | 'member.failed'
       role: string

@@ -6,8 +6,28 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { journal } from '@compforge/teamwork'
+import { journal, summarize } from '@compforge/teamwork'
+import { boardPosts } from '../dist/board.js'
 import { timing } from '../web/views.js'
+
+test('an in-flight subscription links its Board post to the existing batch', () => {
+  const role = 'editor'
+  const time = '2026-01-01T00:00:00Z'
+  const steeredAt = '2026-01-01T00:00:01Z'
+  const trigger = { kind: 'subscription', topic: 'exhibit.ready', postId: 'p', by: 'main' }
+  const events = [
+    { type: 'member.queued', queueId: 'q1', trigger: { kind: 'assignment' } },
+    { type: 'member.dispatched', batchId: 'b', queueIds: ['q1'] },
+    { type: 'member.received', batchId: 'b' },
+    { type: 'board.published', postId: 'p', topic: trigger.topic, role: 'main', kind: 'collaboration' },
+    { type: 'member.queued', queueId: 'q2', trigger },
+    { type: 'member.steered', batchId: 'b', queueIds: ['q2'], time: steeredAt },
+  ].map((e, id) => ({ id: String(id), role, activationId: 'a', time, ...e }))
+  const runs = summarize(events)
+  assert.equal(runs[0].queued, 0)
+  assert.deepEqual(runs[0].bySource, { assignment: 1 })
+  assert.deepEqual(boardPosts('thread', events, runs)[0].batches, [{ role, batchId: 'b', steeredAt }])
+})
 
 test('Timeline separates time waiting for pickup from observed work', () => {
   const started = '2026-01-01T00:00:00Z'

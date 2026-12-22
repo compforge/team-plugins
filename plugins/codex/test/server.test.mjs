@@ -303,6 +303,31 @@ test(
   },
 )
 
+test('Only a successful child tool receives a current answer and leaves new work queued', async (t) => {
+  const { call, activate } = await connect(t)
+  const { call: child } = await connect(t, 'child')
+  await call('playbook_activate', activate)
+  const assign = (task) => call('playbook_delegate', { role: 'developer', name: 'api', task })
+  const { native } = await assign('Build export')
+  await child('playbook_join', { invitation: native[0].invitation })
+  const { batch } = await child('playbook_next')
+  const { questionId } = await child('playbook_ask', { question: 'Which format?' })
+  await assign('Check dates')
+  await call('playbook_answer', { questionId, answer: 'CSV' })
+  assert.equal((await call('board_members')).updates, undefined)
+  await assert.rejects(child('playbook_progress', { batch: 'wrong' }))
+  const { updates } = await child('playbook_progress', { batch })
+  assert.deepEqual(updates, { batch, messages: ['Leader answer to "Which format?": CSV'] })
+  assert.equal((await child('board_members')).updates, undefined)
+  const next = await child('playbook_next', { batch, result: 'Done' })
+  assert.notEqual(next.batch, batch)
+  assert.equal(next.input, 'Leader assignment: Check dates')
+  assert.deepEqual(await child('playbook_next', { batch: next.batch, result: 'Checked' }), {
+    idle: true,
+  })
+  await call('playbook_exit')
+})
+
 test(
   'Pickup requires receipt and only explicit progress extends a received batch',
   { timeout: 10000 },

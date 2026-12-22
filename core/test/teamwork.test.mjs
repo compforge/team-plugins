@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, cp, rm, mkdir, writeFile, symlink } from 'node:fs/promises'
+import { mkdtemp, cp, rm, mkdir, writeFile, readFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -717,6 +717,136 @@ test('one serial inbox per member, parallel roles and a single idle notice', asy
   assert.equal(notices.length, 1)
   assert.match(notices[0], /idle/)
 })
+test('busy members claim only their current answers once, without dispatching queued work', async (t) => {
+  const gate = Promise.withResolvers()
+  const { run, calls, events } = await setup(t, () => gate.promise)
+  const api = run.delegate('developer', 'first', 'api')
+  const ui = run.delegate('developer', 'other', 'ui')
+  await tick()
+  const batch = run.status().members.find((m) => m.id === api).batchId
+  run.received(ui)
+  run.delegate('developer', 'later', 'api')
+  const question = run.ask(api, 'Scope?')
+  run.answer(question, 'CSV only')
+  assert.equal(run.takeUpdates(ui), undefined)
+  assert.equal(run.takeUpdates(api), undefined)
+  run.received(api)
+  assert.deepEqual(run.takeUpdates(api), { batch, messages: ['Leader answer to "Scope?": CSV only'] })
+  assert.equal(run.takeUpdates(api), undefined)
+  assert.throws(() => run.answer(question, 'again'), /already answered/)
+  const [view] = summarize(events)
+  assert.equal(view.dispatches, 2)
+  assert.equal(view.queued, 1)
+  const active = view.batches.find((b) => b.batchId === batch)
+  assert.equal(active.source, 'assignment')
+  assert.equal(active.triggers[1].questionId, question)
+  assert.equal(active.triggers[1].steeredAt, events.find((e) => e.type === 'member.steered').time)
+  gate.resolve('ok')
+  await tick()
+  assert.deepEqual(
+    calls.map((c) => c.input),
+    ['Leader assignment: first', 'Leader assignment: other', 'Leader assignment: later'],
+  )
+  assert.equal(summarize(events)[0].queued, 0)
+})
+
+test('missed updates and answers to earlier questions follow up instead of steering a later batch', async (t) => {
+  const turns = []
+  const { run, calls, events } = await setup(t, () => {
+    const turn = Promise.withResolvers()
+    turns.push(turn)
+    return turn.promise
+  })
+  const id = run.delegate('developer', 'start', 'api')
+  await tick()
+  run.received(id)
+  const first = run.ask(id, 'first?')
+  const late = run.ask(id, 'late?')
+  run.answer(first, 'unread')
+  turns[0].resolve('yield')
+  await tick()
+  assert.match(calls[1].input, /unread/)
+  run.received(id)
+  run.answer(late, 'earlier work')
+  assert.equal(run.takeUpdates(id), undefined)
+  turns[1].resolve('end')
+  await tick()
+  assert.match(calls[2].input, /earlier work/)
+  turns[2].resolve('done')
+  await tick()
+  assert.deepEqual(summarize(events)[0].bySource, { assignment: 1, answer: 2 })
+})
+
+async function taskExample(t) {
+  const directory = await folder(t)
+  await cp(example.directory, directory, { recursive: true })
+  for (const path of ['developer/tools/submit-change.md', 'reviewer/tools/request-changes.md']) {
+    const file = join(directory, 'roles', path)
+    await writeFile(
+      file,
+      (await readFile(file, 'utf8')).replace('  properties:', '  properties:\n    task: {type: string}'),
+    )
+  }
+  return loadPlaybook({ ...example, directory })
+}
+
+test('a matching subscription steers by Board reference, independent and unkeyed posts follow up', async (t) => {
+  const gate = Promise.withResolvers()
+  const { run, calls, events } = await setup(
+    t,
+    (role) => (role.id === 'reviewer' ? gate.promise : 'ready'),
+    await taskExample(t),
+  )
+  run.delegate('developer', 'write', 'developer')
+  await tick()
+  const post = (input) => run.board.publish('developer', 'submit-change', { text: 'change', ...input })
+  post({ task: 'export' })
+  await tick()
+  run.received('reviewer')
+  const other = post({ task: 'import' })
+  const a = post({ task: 'export' })
+  const unkeyed = post({})
+  const b = post({ task: 'export' })
+  const updates = run.takeUpdates('reviewer')
+  assert.equal(updates.messages.length, 2)
+  assert.ok(updates.messages[0].includes(a.id))
+  assert.ok(updates.messages[1].includes(b.id))
+  assert.equal(run.takeUpdates('reviewer'), undefined)
+  assert.equal(summarize(events)[0].queued, 2)
+  gate.resolve('ok')
+  await tick()
+  assert.equal(calls.length, 3)
+  assert.ok(calls[2].input.includes(other.id))
+  assert.ok(calls[2].input.includes(unkeyed.id))
+  assert.ok(!calls[2].input.includes(a.id))
+  const [stats] = summarize(events)
+  assert.equal(stats.queued, 0)
+  assert.equal(stats.batches[1].triggers.length, 3)
+  assert.equal(stats.batches[2].triggers.length, 2)
+})
+
+test('in-flight handoffs keep their automatic ancestry and still trip loop protection', async (t) => {
+  const gate = Promise.withResolvers()
+  const { run, calls } = await setup(t, () => gate.promise, await taskExample(t))
+  run.delegate('developer', 'start', 'developer')
+  await tick()
+  run.received('developer')
+  const submit = () => run.board.publish('developer', 'submit-change', { task: 'api', text: 'ready' })
+  submit()
+  await tick()
+  run.received('reviewer')
+  for (let i = 1; i <= 4; i++) {
+    run.board.publish('reviewer', 'request-changes', { task: 'api', text: 'revise' })
+    assert.ok(run.takeUpdates('developer'))
+    submit()
+    assert.equal(!!run.takeUpdates('reviewer'), i < 4)
+  }
+  assert.equal(run.status().loops[0].repetitions, 5)
+  assert.equal(calls.length, 2)
+  gate.resolve('ok')
+  await tick()
+})
+
 test('a question is scoped to one run, delivered once and answered once', async (t) => {
   const { run, calls, notices, assign } = await setup(t)
   await assign('reviewer')

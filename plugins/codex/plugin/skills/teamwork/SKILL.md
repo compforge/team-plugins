@@ -9,6 +9,8 @@ If you received a Teamwork invitation, call playbook_join with it once and follo
 the returned role instructions. Check referenced skills in your own catalog.
 Call playbook_next for the assignment or Board reference. Check board_members
 and board_goals on demand. Use playbook_ask for questions.
+Tool results may include updates for the current batch. Apply their answers
+and read referenced Board posts as needed. Do not poll for updates.
 On a heartbeat reminder, check your assignment and share meaningful progress
 with playbook_progress using the received batch ID and text. This posts to the
 Board without waking anyone. Omit text only to renew liveness. During long

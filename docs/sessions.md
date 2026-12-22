@@ -52,8 +52,9 @@ acts once per invitation. The queued work stays in the member's inbox.
 
 A child calls `playbook_next` for a batch, then reports its ID and result or
 failure in the next call. One Codex turn can handle multiple batches.
-A waiting call receives new work directly from PlaybookRun. A busy member's
-inbox retains the next batch. A repeated report cannot settle another batch.
+A waiting call receives new work directly from PlaybookRun. A busy member
+can receive updates for the same batch on its next tool call. A repeated
+report cannot settle another batch.
 
 On a wait timeout the child checks the returned state. While work continues
 it waits again. On idle it ends its Codex turn. To start another round, the
@@ -147,6 +148,18 @@ the returned native bindings for any child that now needs a turn. Stopping
 discards the held delivery and preserves the Board post.
 
 ### Turn completion
+
+The core keeps [in-flight updates](architecture.md#dispatch) queued until
+the adapter calls `run.takeUpdates(memberId)` for a member that has picked
+up its batch. Native DSH children get this context in an accepted pre-step.
+Codex and ACP members receive an optional `updates` object with `batch` and
+`messages` on a successful Teamwork MCP tool response. No additional poll
+is needed. MCP cannot interrupt a running model or tool. A member with no
+further interaction receives the queued input as follow-up work.
+
+The handoff records delivery to the adapter. It cannot establish that the
+model read the message. After a disconnect, check the Board and any side
+effects before retrying.
 
 `Host.run` covers one batch through the end of the member turn. Returning
 when a message is accepted would let the scheduler report idle or send the

@@ -6,7 +6,7 @@ type Entry = Post & {
   playbook?: string
   session: string
   readers: string[]
-  batches: { role: string; batchId: string }[]
+  batches: { role: string; batchId: string; steeredAt?: string }[]
 }
 
 /**
@@ -42,7 +42,8 @@ export function boardPosts(session: string, events: PlaybookEvent[], runs: Run[]
   for (const { run, posts } of index.values()) {
     for (const { batchId, role, triggers } of run.batches) {
       for (const t of triggers) {
-        if (t.kind === 'subscription') posts.get(t.postId)?.batches.push({ role, batchId })
+        if (t.kind === 'subscription')
+          posts.get(t.postId)?.batches.push({ role, batchId, steeredAt: t.steeredAt })
       }
     }
   }

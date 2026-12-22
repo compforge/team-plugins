@@ -172,7 +172,7 @@ export async function nativeMembers(
           run.newSessionPrompt(inbox.id, instructions(inbox.id, inbox.role)) +
           '\nInvoke your declared write tools via playbook_call({name, input}).' +
           '\nDuring long work call playbook_progress with the received batch ID before 30 minutes without progress. Include text to share an update. Stop if rejected.' +
-          '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. After playbook_ask report the blocker as a result. Repeat on wait. End the Codex turn on idle or disconnection.',
+          '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. If blocked waiting for an answer, report the blocker as a result. Repeat on wait. End the Codex turn on idle or disconnection.',
       })
     })
     const seat = () => ({ run, id: member().id })
@@ -292,7 +292,7 @@ export function childTools(
   server.registerTool(
     'playbook_ask',
     {
-      description: 'Member question for the Leader. Yield the batch with playbook_next.',
+      description: 'Ask the Leader a question. Yield the batch with playbook_next if blocked.',
       inputSchema: ask,
     },
     (args, ctx) => active(ctx)('playbook_ask', args),

@@ -28,6 +28,27 @@ export function delegationDisabled(playbook: Playbook, role: Role) {
 interface Question {
   member: string
   question: string
+  batchId?: string
+}
+
+// A shared task reference is optional. Never infer identity from prose, role or topic.
+function taskOf(input: unknown) {
+  if (
+    input &&
+    typeof input === 'object' &&
+    'task' in input &&
+    typeof input.task === 'string' &&
+    input.task.trim()
+  )
+    return input.task
+}
+
+interface Delivery {
+  id: string
+  text: string
+  trace?: Trace
+  task?: string
+  updateFor?: string
 }
 interface Member {
   id: string
@@ -35,7 +56,8 @@ interface Member {
   role: Role
   heartbeat: Heartbeat
   trace?: Trace
-  queue: { id: string; text: string; trace?: Trace }[]
+  queue: Delivery[]
+  tasks?: Set<string>
   batchId?: string
   fault?: { id: string; reason: FaultReason; batchId?: string }
   joinedAt?: string
@@ -134,7 +156,7 @@ export class PlaybookRun {
             topic: post.topic,
           }
           const trace = this.loops.follow(this.member(post.by).trace, id, trigger, hint)
-          if (trace) this.enqueue(id, hint, trigger, trace)
+          if (trace) this.enqueue(id, hint, trigger, { trace, task: taskOf(post.input) })
         }
       },
       (event, time = new Date().toISOString()) => {
@@ -146,7 +168,11 @@ export class PlaybookRun {
             m.latestProgress = event.postId
             heartbeat.lastProgressAt = time
             heartbeat.pending = false
-          } else m.latestCollaboration = event.postId
+          } else {
+            m.latestCollaboration = event.postId
+            const task = taskOf(event.input)
+            if (task) m.tasks?.add(task)
+          }
         }
         if (
           event.type === 'board.read' &&
@@ -439,7 +465,7 @@ export class PlaybookRun {
     m.heartbeat.pending = false
     m.heartbeat.lastActiveAt = new Date().toISOString()
     const key = randomUUID()
-    this.questions.set(key, { member: id, question: required(question, 'question') })
+    this.questions.set(key, { member: id, question: required(question, 'question'), batchId: m.batchId })
     this.record(
       { type: 'question.raised', questionId: key, role: id, detail: question },
       m.heartbeat.lastActiveAt,
@@ -455,10 +481,12 @@ export class PlaybookRun {
     if (!pending) throw new Error('Unknown or already answered question')
     required(text, 'answer')
     this.record({ type: 'question.answered', questionId: key, role: pending.member, detail: text })
-    this.enqueue(pending.member, `Leader answer to "${pending.question}": ${text}`, {
-      kind: 'answer',
-      questionId: key,
-    })
+    this.enqueue(
+      pending.member,
+      `Leader answer to "${pending.question}": ${text}`,
+      { kind: 'answer', questionId: key },
+      { updateFor: pending.batchId },
+    )
     this.questions.delete(key)
   }
 
@@ -472,7 +500,9 @@ export class PlaybookRun {
       covering: this.covering?.id,
 
       loops: this.loops.pending(),
-      questions: Object.fromEntries(this.questions),
+      questions: Object.fromEntries(
+        Array.from(this.questions, ([key, { member, question }]) => [key, { member, question }]),
+      ),
       members: Array.from(this.members, ([id, m]) => ({
         id,
         name: m.name,
@@ -496,11 +526,38 @@ export class PlaybookRun {
     this.pendingNotices.push(text)
     this.schedule()
   }
-  private enqueue(id: string, input: string, trigger: Trigger, trace?: Trace) {
+  /**
+   * @spec Only a live member boundary can claim updates for the batch in progress.
+   * @case id=unclaimed-answer,desc=`member yields before its next step`,expect=`answer remains queued for the next turn`
+   * @link docs/architecture.md#dispatch
+   */
+  takeUpdates(id: string) {
     const m = this.member(id)
+    const batch = m.batchId
+    if (!batch || !m.receivedAt || m.fault || !m.queue.length) return
+    const updates = m.queue.filter((item) => item.updateFor === batch)
+    if (!updates.length) return
+    m.queue = m.queue.filter((item) => item.updateFor !== batch)
+    m.trace = ancestry([m, ...updates])
+    this.record({
+      type: 'member.steered',
+      role: id,
+      batchId: batch,
+      queueIds: updates.map((item) => item.id),
+    })
+    return { batch, messages: updates.map((item) => item.text) }
+  }
 
+  private enqueue(
+    id: string,
+    input: string,
+    trigger: Trigger,
+    delivery: Pick<Delivery, 'trace' | 'task' | 'updateFor'> = {},
+  ) {
+    const m = this.member(id)
     const queueId = randomUUID()
-    m.queue.push({ id: queueId, text: input, trace })
+    const updateFor = delivery.task && m.tasks?.has(delivery.task) ? m.batchId : delivery.updateFor
+    m.queue.push({ id: queueId, text: input, ...delivery, updateFor })
     this.record({ type: 'member.queued', role: id, queueId, trigger })
     this.dirty = true
     this.schedule()
@@ -538,6 +595,7 @@ export class PlaybookRun {
 
   private async dispatch(m: Member, batch: Member['queue']) {
     m.trace = ancestry(batch)
+    m.tasks = new Set(batch.flatMap((item) => (item.task ? [item.task] : [])))
     const id = m.id
     const input = batch.map((item) => item.text).join('\n')
     const batchId = randomUUID()
@@ -573,6 +631,7 @@ export class PlaybookRun {
       this.notice(`${id} failed: ${m.failure}. Inspect playbook_status before continuing.`)
     } finally {
       m.trace = undefined
+      m.tasks = undefined
       m.heartbeat.pending = false
       m.receivedAt = undefined
       m.progressAt = undefined

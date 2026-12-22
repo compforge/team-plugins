@@ -267,6 +267,35 @@ test(
   },
 )
 
+test('DSH delivers an answer once before the next child step without another turn', async (t) => {
+  const { leader, model, settle, ids, ctx } = await fixture(t, (req) => {
+    if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined
+    if (req.turn === 1) return req.call('playbook_ask', { question: 'Which time zone?' })
+    if (req.turn === 2) return req.call('board_members', {})
+  })
+  ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
+    if (agent !== leader && step === 2) {
+      const exec = { agent: leader, signal }
+      const status = JSON.parse(await ctx.tools.get('playbook_status', leader).execute({}, exec))
+      const questionId = Object.keys(status.questions)[0]
+      await ctx.tools.get('playbook_answer', leader).execute({ questionId, answer: 'Use UTC' }, exec)
+    }
+    return next()
+  })
+  prompt(leader, 'Use patch-review')
+  await settle()
+  assert.equal(ids.length, 1)
+  const child = model.requests.filter((r) => r.sessionId === ids[0])
+  assert.equal(child.length, 3)
+  const updates = (request) =>
+    request.messages.filter(
+      (m) => m.source?.kind === 'teamwork' && JSON.stringify(m).includes('Use UTC'),
+    )
+  assert.equal(updates(child[0]).length, 0)
+  assert.equal(updates(child[1]).length, 1)
+  assert.equal(updates(child[2]).length, 1)
+})
+
 test('The DSH Leader can resume one held handoff exactly once', { timeout: 15000 }, async (t) => {
   const { leader, ids, settle, ctx } = await fixture(t, (req) => {
     if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined

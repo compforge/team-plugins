@@ -13,10 +13,10 @@ const opt = str.optional()
 export function output(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] }
 }
-/** @why MCP cannot interrupt a running agent. Deliver a pending reminder on its own connection. */
+/** @spec Claim updates only after a member tool succeeds on its own connection. */
 export function memberOutput({ run, id }: Seat, value: object) {
-  const reminder = id === 'main' ? undefined : run.takeReminder(id)
-  return output(reminder ? { ...value, reminder } : value)
+  if (id === 'main') return output(value)
+  return output({ ...value, updates: run.takeUpdates(id), reminder: run.takeReminder(id) })
 }
 type Forward = (tool: string, args: Record<string, unknown>) => Promise<CallToolResult>
 export function boardTools(
