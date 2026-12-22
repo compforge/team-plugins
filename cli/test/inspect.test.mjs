@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { journal, loadPlaybook, PlaybookRun, summarize } from '@compforge/teamwork'
-import { boardPosts } from '../dist/board.js'
+import { journal, loadPlaybook, PlaybookRun, readBoard, summarize } from '@compforge/teamwork'
+import { project, totals, playbooks } from '../web/session.js'
 import { timing } from '../web/views.js'
 
 test('an in-flight subscription links its Board post to the existing batch', () => {
@@ -26,7 +26,9 @@ test('an in-flight subscription links its Board post to the existing batch', () 
   const runs = summarize(events)
   assert.equal(runs[0].queued, 0)
   assert.deepEqual(runs[0].bySource, { assignment: 1 })
-  assert.deepEqual(boardPosts('thread', events, runs)[0].batches, [{ role, batchId: 'b', steeredAt }])
+  assert.deepEqual(project({ events, runs, boards: [] }).groups[0].posts[0].batches, [
+    { role, batchId: 'b', steeredAt },
+  ])
 })
 
 test('Timeline separates time waiting for pickup from observed work', () => {
@@ -104,7 +106,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.equal(before[0].runs[0].posts, 1)
   assert.ok(!JSON.stringify(before).includes('abc'))
   assert.equal((await get('posts/..%2Fthread')).status, 404)
-  for (const file of ['board.js', 'feed.js', 'views.js', 'ui.js', 'marked.js']) {
+  for (const file of ['board.js', 'session.js', 'feed.js', 'views.js', 'ui.js', 'marked.js']) {
     assert.match((await get(file)).headers.get('content-type'), /javascript/)
   }
   const reading = journal('codex', 'reading', 'full')
@@ -177,7 +179,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   }
   const summaries = (await catalog()).flatMap((s) => s.runs)
   assert.deepEqual(summaries.map((r) => r.playbook).sort(), ['example', 'gallery', 'gallery'])
-  assert.ok(summaries.every((r) => r.members === 1)) // Dispatch alone does not establish membership.
+  assert.ok(summaries.every((r) => r.members.length === 1)) // Dispatch alone does not establish membership.
   assert.ok(!JSON.stringify(summaries).includes('Check lighting'))
   const [legacy, omitted] = (await current()).runs
   assert.deepEqual(legacy.goals, [])
@@ -201,8 +203,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   }
   await parallel.flush()
   const [row] = (await catalog()).find((entry) => entry.session === 'parallel').runs
-  assert.equal(row.members, 3)
-  assert.equal(row.declared, 1)
+  assert.deepEqual(row.members, ['main', 'editor@api', 'editor@ui'])
   const [parallelRun] = (await (await get('events/parallel')).json()).runs
   assert.deepEqual(
     parallelRun.roster.slice(1),
@@ -216,7 +217,13 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     })),
   )
   const snapshot = await current()
-  const posts = boardPosts('thread', snapshot.events, snapshot.runs)
+  const aggregate = project({ ...snapshot, boards: [] })
+  const posts = aggregate.groups.flatMap((g) => g.posts)
+  assert.deepEqual(
+    aggregate.groups.map((g) => g.playbook),
+    ['example', 'gallery'],
+  )
+  assert.deepEqual(project({ ...snapshot, boards: [] }, 'gallery').groups[0].posts, [posts[1]])
   assert.deepEqual(
     posts.map((p) => p.readers),
     [[], ['editor']],
@@ -226,8 +233,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     [[], [{ role: 'editor', batchId: 'b', steeredAt: undefined }]],
   )
   assert.equal(posts[1].input, undefined)
-  assert.equal(posts[1].session, 'thread')
-  assert.equal(posts[1].playbook, 'gallery')
+  assert.equal(posts[1].activationId, 'second')
   reading.record({
     ...second,
     id: 'report',
@@ -335,8 +341,12 @@ test(
     const url = String(out).match(/http:\/\/127\.0\.0\.1:\d+\/\S+/)[0]
     const get = (path) => fetch(new URL(path, url))
     const catalog = await (await get('sessions')).json()
-    assert.deepEqual(catalog.sessions, [])
-    assert.equal(catalog.boards.length, 2)
+    assert.equal(catalog.sessions.length, 1)
+    const [row] = catalog.sessions
+    assert.equal(row.session, 'thread')
+    assert.equal(row.recorded, false)
+    assert.deepEqual(playbooks(row), ['gallery', 'patch-review'])
+    assert.deepEqual(totals(row), { members: 2, goals: 2, messages: 2 })
     assert.doesNotMatch(JSON.stringify(catalog), /Check lighting|Second Board/)
     const board = await (await get('boards/thread/patch-review')).json()
     assert.deepEqual(board, { ...current, history })
@@ -370,3 +380,109 @@ test(
     assert.match(await (await fetch(url)).text(), /Teamwork Inspector/)
   },
 )
+
+test('Main Session joins Board actions to their journal entries once, even with observation gaps', async (t) => {
+  const home = process.env.HOME
+  const cwd = await mkdtemp(join(tmpdir(), 'inspector-projection-'))
+  process.env.HOME = cwd
+  t.after(async () => {
+    process.env.HOME = home
+    await rm(cwd, { recursive: true, force: true })
+  })
+  const pb = await loadPlaybook({
+    source: 'project',
+    name: 'patch-review',
+    directory: fileURLToPath(new URL('../../examples/patch-review', import.meta.url)),
+  })
+  const scope = { session: 'work', harness: 'codex' }
+  const events = []
+  const host = { observe: (e) => events.push(e), notify() {}, log() {}, run: async () => '' }
+  const first = new PlaybookRun(pb, 'First goal', host, scope)
+  first.board.completeGoal('main', first.board.goals('main')[0])
+  first.cover('developer')
+  const post = first.board.report('main', 'Evidence')
+  first.close()
+  const second = new PlaybookRun(pb, 'Next goal', host, scope)
+  const api = second.delegate('developer', 'Continue', 'api')
+  second.bound(api, 'test')
+  second.board.read(api, post.id)
+  second.board.read(api, post.id)
+  second.close()
+  const other = new PlaybookRun(
+    { ...pb, name: 'other' },
+    'Separate',
+    { ...host, observe: undefined },
+    scope,
+  )
+  other.board.report('main', 'Other evidence')
+  other.close()
+  const boards = [pb.name, 'other'].map((p) => readBoard('codex', 'work', p))
+  // Exercise the cover commit clock boundary deterministically.
+  const cover = events.find((e) => e.type === 'main.cover')
+  cover.time = new Date(Date.parse(cover.time) + 1).toISOString()
+  const reads = events.filter((e) => e.via === 'read')
+  const readOps = boards[0].history.filter((op) => op.zone === 'messages' && op.action === 'read')
+  reads[1].time = readOps[1].time = reads[0].time
+  const data = { boards, events, runs: summarize(events) }
+  const { groups, events: merged, label } = project(data)
+  assert.equal(groups.length, 2)
+  assert.notEqual(label(groups[0], 'main'), label(groups[1], 'main'))
+  assert.equal(merged.filter((e) => e.type === 'board.published').length, 2)
+  assert.equal(merged.filter((e) => e.type === 'main.cover').length, 1)
+  assert.equal(merged.filter((e) => e.via === 'read').length, 2)
+  assert.equal(merged.filter((e) => e.operation).length, boards.flatMap((b) => b.history).length)
+  assert.equal(merged.find((e) => e.type === 'board.goal_completed').operation.detail.text, 'First goal')
+  assert.deepEqual(groups[0].posts[0].readers, [api])
+  assert.deepEqual(groups[1].posts[0].readers, [])
+  assert.equal(groups[0].runs.length, 2)
+  assert.deepEqual(
+    groups[0].roles.map((p) => p.id),
+    ['main', api],
+  )
+  assert.deepEqual(
+    merged.filter((e) => e.via === 'read').map((e) => e.id),
+    reads.map((e) => e.id),
+  )
+  const scoped = project(data, 'other')
+  assert.equal(scoped.groups.length, 1)
+  assert.ok(scoped.events.every((e) => e.playbook === 'other'))
+  assert.equal(scoped.groups[0].posts[0].input.text, 'Other evidence')
+  assert.deepEqual(
+    totals({
+      boards: boards.map((b) => ({
+        playbook: b.playbook,
+        goals: b.goals.length,
+        messages: b.messages.length,
+        members: b.members.length,
+      })),
+      runs: data.runs,
+    }),
+    { members: 3, goals: 2, messages: 2 },
+  )
+})
+
+test('An unfinished batch stops at its own last observation across activations', () => {
+  const role = 'developer'
+  const start = '2026-01-01T00:00:00Z'
+  const end = '2026-01-01T00:00:02Z'
+  const events = [
+    {
+      type: 'playbook.activated',
+      roles: [
+        { id: 'main', subscribe: [] },
+        { id: role, subscribe: [] },
+      ],
+    },
+    { type: 'member.dispatched', role, batchId: 'first', queueIds: [] },
+    { type: 'member.received', role, batchId: 'first' },
+    { type: 'member.heartbeat', role, time: end },
+    {
+      type: 'playbook.activated',
+      roles: [{ id: 'main', subscribe: [] }],
+      time: '2026-01-02T00:00:01Z',
+      activationId: 'b',
+    },
+  ].map((e, i) => ({ id: String(i), activationId: 'a', time: start, playbook: 'patch-review', ...e }))
+  const { batches } = project({ events, boards: [], runs: summarize(events) })
+  assert.equal(timing(batches[0], batches[0].updated).work, 2000)
+})

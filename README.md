@@ -103,9 +103,11 @@ With the Codex plugin running, activate a Playbook. Run `teamwork view` from
 any directory to open the Inspector in your default browser. Press Ctrl+C
 to stop the server. Use `teamwork inspect` to serve it without opening a browser.
 
-Select a Playbook and Main Session in **Boards**. **Current** shows Members,
-open Goals and original Messages. **History** traces operations by member
-across activations, including completed goals. For example, `developer@api`
+Select a **Main Session** or run `teamwork view <thread-id>` to open
+**Overview**. Explore relationships in **Graph** and follow events and
+Board operations in **Timeline**. These views span activations and support
+filtering by Playbook. Open **Board** for one Playbook's Members, open
+Goals and original Messages. For example, `developer@api`
 in Shipyard has the identity `shipyard/developer/api`. The same identity
 can participate in two conversations with separate histories.
 

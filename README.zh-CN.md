@@ -86,9 +86,11 @@ teamwork view
 用 Codex 插件激活 Playbook 后，在任意目录执行 `teamwork view`，默认浏览器会自动打开
 Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可用 `teamwork inspect`。
 
-在 **Boards** 中按 Playbook 和主会话选择一块 Board。**Current** 展示成员（Members）、
-未完成的目标（Goals）和交流原文（Messages）。**History** 可以跨多次激活查看成员的操作，
-包括已完成的目标。比如 Shipyard 中的 `developer@api`，全局身份是 `shipyard/developer/api`。
+在首页选择主会话，或运行 `teamwork view <thread-id>` 直接进入 **Overview**。
+**Graph** 展示协作关系，**Timeline** 按时间展示运行事件和 Board 操作。
+这三个视图涵盖该会话中的多次激活，可以按 Playbook 筛选。
+**Board** 每次展示一个 Playbook 的成员、未完成的目标和消息原文。
+比如 Shipyard 中的 `developer@api`，全局身份是 `shipyard/developer/api`。
 同一个身份可以参与多个主会话，各自保留独立的协作记录。
 
 ```sh

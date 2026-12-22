@@ -1,21 +1,23 @@
-import { $, button, el, metrics, panel, small, short, date, table, unique, options } from './ui.js'
-import { boardPosts } from './board.js'
-import { current, history } from './feed.js'
+import { $, button, el, small, date, table, unique, options, panel } from './ui.js'
+import { playbooks, totals, project } from './session.js'
+import { current } from './feed.js'
 import { overview, graph, timeline } from './views.js'
 
 const playbook = $('#playbook'),
-  session = $('#session'),
-  search = $('input'),
+  scope = $('#scope'),
+  query = $('#session'),
+  search = $('#tools input'),
   participant = $('#participant'),
   category = $('#category'),
   live = $('#live'),
   content = $('#content')
-let boards = [],
-  runs = [],
+let catalog = [],
   harness,
   selected,
   detail,
-  page = 'Boards',
+  page = 'Overview',
+  filter = '',
+  boardName = '',
   mode = 0,
   pending,
   stamp,
@@ -29,108 +31,64 @@ async function get(path) {
   return response.json()
 }
 
-function go(tab, row, filter = '', filters) {
+function go(tab, text = '', filters) {
   page = tab
-  selected = row
   mode = 0
   pending = filters
-  search.value = filter
+  search.value = text
   for (const node of document.querySelectorAll('#tools select')) node.value = ''
   $('#download').disabled = true
   void refresh(true)
 }
-const sameBoard = (a, b) => a.session === b.session && a.playbook === b.playbook
-const isBoard = () => page === 'Current' || page === 'History'
-function openTime(r, id, person) {
-  go('Timeline', r, id, { participant: person })
+function enter(id) {
+  selected = id
+  filter = playbook.value
+  boardName = filter
+  detail = undefined
+  go('Overview')
 }
-function openBoard(r, id, publisher, topic) {
-  const board = boards.find((b) => sameBoard(b, r))
-  if (board) go('Current', board, id, { participant: publisher, category: topic })
-  else openTime(r, id || topic || '', publisher)
+function openTime(group, id = '', person) {
+  if (group) filter = boardName = group.playbook
+  go('Timeline', id, { participant: person })
 }
-function openHistory(id, actor) {
-  go('History', selected, id, { participant: actor })
+function openBoard(group, id = '', publisher, topic) {
+  if (!group.board) return openTime(group, id || topic || '', publisher)
+  filter = boardName = group.playbook
+  go('Board', id, { participant: publisher, category: topic })
 }
-function tabs(names) {
-  $('nav').replaceChildren(
-    ...names.map((name) => {
-      const b = button(name, () => go(name, selected), '')
-      b.setAttribute('aria-current', String(name === page))
-      return b
-    }),
-  )
-}
-function activations(list) {
-  const rows = list.map((r) => [
-    button(r.playbook ?? 'Unknown', () => go('Overview', r), 'link playbook'),
-    el('code', '', short(r.activationId)),
-    el('code', '', short(r.session)),
-    el('span', r.status === 'Closed' ? 'badge quiet' : 'badge', r.status),
-    r.members,
-    r.declared,
-    r.dispatches,
-    r.posts,
-    date(r.updated),
-  ])
-  const box = panel(
-    'Recorded activations · ' + rows.length,
-    rows.length
-      ? table(
-          [
-            'Playbook',
-            'Activation',
-            'Session',
-            'Status',
-            'Members',
-            'Declared roles',
-            'Batches',
-            'Posts',
-            'Last event',
-          ],
-          rows,
-        )
-      : small('No matching recordings. Boards are available even when observation is off.'),
-  )
-  box.querySelectorAll('tbody tr').forEach((tr, i) => {
-    tr.children[1].title = list[i].activationId
-    tr.children[2].title = list[i].session
-    tr.onclick = (e) => {
-      if (!e.target.closest('button')) go('Overview', list[i])
-    }
-  })
-}
+
 function listing() {
   const cutoff = Date.now() - Number($('#range').value) * 86400000
-  const match = (r) =>
-    (!playbook.value || r.playbook === playbook.value) &&
-    (!session.value || r.session === session.value) &&
-    ($('#range').value === '0' || Date.parse(r.updated) >= cutoff)
-  if (page === 'Activations') {
-    activations(runs.filter((r) => match(r) && (!$('#status').value || r.status === $('#status').value)))
-    return
-  }
-  const items = boards.filter(match)
-  const rows = items.map((b) => [
-    button(b.playbook, () => openBoard(b), 'link playbook'),
-    el('code', '', b.session),
-    date(b.updated),
-    button('History →', () => go('History', b)),
-    button('Current →', () => openBoard(b)),
-  ])
+  const items = catalog.filter(
+    (r) =>
+      (!playbook.value || playbooks(r).includes(playbook.value)) &&
+      r.session.toLowerCase().includes(query.value.trim().toLowerCase()) &&
+      ($('#range').value === '0' || Date.parse(r.updated) >= cutoff),
+  )
+  const rows = items.map((r) => {
+    const { members, goals, messages } = totals(r)
+    return [
+      button(r.session, () => enter(r.session), 'link session-id'),
+      el('div', 'row', ...playbooks(r).map((p) => el('span', 'badge', p))),
+      members,
+      goals,
+      messages,
+      date(r.updated),
+    ]
+  })
   const box = panel(
-    'Boards · ' + items.length,
+    'Main Sessions · ' + items.length,
     rows.length
-      ? table(['Playbook', 'Main Session', 'Last update', '', ''], rows)
+      ? table(['Main Session', 'Playbooks', 'Members', 'Open goals', 'Messages', 'Last activity'], rows)
       : small(
-          boards.length
-            ? 'No matching Boards.'
-            : 'Activate a Playbook to start a Board. Open Activations for existing recordings.',
+          catalog.length
+            ? 'No matching sessions.'
+            : 'No sessions yet. Activate a Playbook to start collaborating.',
         ),
   )
   box.querySelectorAll('tbody tr').forEach((tr, i) => {
     tr.onclick = (e) => {
-      if (!e.target.closest('button')) openBoard(items[i])
+      if (!e.target.closest('button')) enter(items[i].session)
     }
   })
 }
@@ -185,95 +143,76 @@ function render() {
   $('#board').replaceChildren()
   const title = $('#title')
   title.replaceChildren()
-  $('.pick').hidden = Boolean(selected)
-  $('#status').parentElement.hidden = page !== 'Activations'
-  $('#metrics').hidden = page !== 'Overview'
-  $('#tools').hidden = !selected || page === 'Overview' || page === 'Recordings'
-  $('#kind').hidden = $('#download').hidden = page !== 'Current'
-  $('#zone').hidden = page !== 'History'
-  search.placeholder =
-    page === 'Current'
-      ? 'Search messages, topics or IDs…'
-      : page === 'History'
-        ? 'Search operations or details…'
-        : 'Filter by role, topic or ID…'
-  const ctx = { ...detail, controls, openTime, openBoard, openHistory }
+  $('.pick').hidden = !!selected
+  $('.navigation').hidden = !selected
+  $('#metrics').hidden = !selected || page !== 'Overview'
+  $('#tools').hidden = !selected || page === 'Overview'
+  $('#kind').hidden = $('#download').hidden = page !== 'Board'
+  $('#zone').hidden = page !== 'Timeline'
   if (!selected) {
     title.append(
-      el('h1', '', page === 'Boards' ? 'Session Boards' : 'Activation diagnostics'),
+      el('h1', '', 'Teamwork'),
       el('span', 'badge', harness),
-      small(
-        page === 'Boards'
-          ? 'Select a Playbook and Main Session to open a Board.'
-          : 'Select a recording to explore one activation.',
-      ),
+      small('Select a Main Session to explore its work.'),
     )
-    tabs(['Boards', 'Activations'])
     listing()
-  } else if (isBoard() || page === 'Recordings') {
-    const related = runs.filter((r) => sameBoard(r, selected))
-    title.append(
-      button('← Boards', () => go('Boards'), 'back'),
-      el('h1', '', selected.playbook),
-      el('span', 'badge', 'Board'),
-      small(harness + ' · Main Session ' + selected.session),
-    )
-    tabs(['Current', 'History'])
-    if (page === 'Recordings') title.append(small('Recordings'))
-    else if (related.length) title.append(button('Recordings', () => go('Recordings', selected)))
-    if (page === 'Current') current({ ...ctx, runs: related })
-    if (page === 'History') history({ ...ctx, runs: related })
-    if (page === 'Recordings') activations(related)
-  } else {
-    title.append(
-      button('← Activations', () => go('Activations'), 'back'),
-      el('h1', '', selected.playbook ?? 'Unknown'),
-      el('span', 'badge', selected.status),
-    )
-    if (boards.some((b) => sameBoard(b, selected)))
-      title.append(button('Open Board →', () => openBoard(selected)))
-    title.append(
-      small(
-        'Session ' +
-          short(selected.session) +
-          ' · Activation ' +
-          short(selected.activationId) +
-          ' · ' +
-          date(selected.started),
-      ),
-    )
-    tabs(['Overview', 'Graph', 'Timeline'])
-    const r = detail.run
-    metrics(
-      ['Dispatches', r.dispatches, (r.bySource.subscription ?? 0) + ' subscription-only'],
-      ['Board posts', r.posts, unique(detail.posts.map((p) => p.topic)).length + ' topics'],
-      [
-        'Questions',
-        detail.events.filter((e) => e.type === 'question.raised').length,
-        r.openQuestions + ' unanswered',
-      ],
-      ['Paused chains', r.loops.length, r.queued + ' queued inputs across all members'],
-    )
-    if (page === 'Overview') overview(ctx)
-    if (page === 'Graph') graph(ctx)
-    if (page === 'Timeline') timeline(ctx)
+    return
   }
+  title.append(
+    button('← Main Sessions', () => enter(undefined), 'back'),
+    el('h1', 'session-title', selected),
+    el('span', 'badge', harness),
+  )
+  $('nav').replaceChildren(
+    ...['Overview', 'Graph', 'Timeline', 'Board'].map((name) => {
+      const b = button(name, () => go(name), '')
+      b.setAttribute('aria-current', String(name === page))
+      return b
+    }),
+  )
+  const isBoard = page === 'Board'
+  const names = playbooks(detail)
+  const choices = names.map((p) => [p, p])
+  if (!isBoard) choices.unshift(['', 'All Playbooks'])
+  if (isBoard && !names.includes(boardName)) boardName = detail.boards[0]?.playbook ?? names[0] ?? ''
+  if (!isBoard && !names.includes(filter)) filter = ''
+  scope.hidden = !names.length
+  options(scope, choices, isBoard ? boardName : filter)
+  search.placeholder = isBoard ? 'Search messages, topics or IDs…' : 'Filter by member, topic or ID…'
+  if (isBoard) {
+    const board = detail.boards.find((b) => b.playbook === boardName)
+    if (board) current({ board, controls, openTime })
+    else {
+      $('#tools').hidden = true
+      panel(
+        'Board',
+        small('No saved Board for this Playbook. Recorded events are available in Timeline.'),
+      )
+    }
+    return
+  }
+  if (detail.filter !== filter) {
+    detail.view = project(detail, filter)
+    detail.filter = filter
+  }
+  const ctx = { ...detail.view, controls, openTime, openBoard, harness }
+  if (page === 'Overview') overview(ctx)
+  if (page === 'Graph') graph(ctx)
+  if (page === 'Timeline') timeline(ctx)
   for (const n of content.querySelectorAll('details')) if (expanded.has(n.dataset.id)) n.open = true
 }
 
-function updatePickers(initial) {
-  const items = [...boards, ...runs]
-  const names = unique(items.map((r) => r.playbook).filter(Boolean)).sort()
-  if (playbook.value && !names.includes(playbook.value)) names.push(playbook.value)
-  options(playbook, [['', 'All Playbooks'], ...names.map((t) => [t, t])], playbook.value)
-  const ids = unique(
-    items.filter((r) => !playbook.value || playbook.value === r.playbook).map((r) => r.session),
-  )
-  const choice = initialized ? session.value : initial
-  if (choice && !ids.includes(choice)) ids.push(choice)
-  options(session, [['', 'All sessions'], ...ids.map((id) => [id, id])], choice)
+async function load(row) {
+  const session = encodeURIComponent(row.session)
+  const journal = row.recorded && !row.unavailable ? get('events/' + session) : { events: [], runs: [] }
+  const [recording, ...boards] = await Promise.all([
+    journal,
+    ...row.boards
+      .filter((b) => !b.unavailable)
+      .map((b) => get('boards/' + session + '/' + encodeURIComponent(b.playbook))),
+  ])
+  return { ...recording, boards }
 }
-
 async function refresh(navigate = false) {
   if (loading && !navigate) return
   loading = true
@@ -281,63 +220,32 @@ async function refresh(navigate = false) {
   try {
     const data = await get('sessions')
     if (id !== revision) return
-    const catalog = data.sessions
-    const version = JSON.stringify([
-      data.boards,
-      catalog.map((s) => [s.session, s.updated, s.unavailable]),
-    ])
-    if (!navigate && stamp === version && $('#range').value === '0') return
+    catalog = data.sessions
     harness = data.harness
-    boards = data.boards
-    runs = catalog.flatMap((c) => c.runs).sort((a, b) => b.updated.localeCompare(a.updated))
-    updatePickers(data.selected)
-    if (!initialized && data.selected) {
-      selected = boards.find((b) => b.session === data.selected)
-      if (selected) page = 'Current'
-      else if (runs.some((r) => r.session === data.selected)) page = 'Activations'
-    }
+    if (!initialized && data.selected) selected = data.selected
     initialized = true
-    let next
-    if (selected && (isBoard() || page === 'Recordings')) {
-      selected = boards.find((b) => sameBoard(b, selected))
-      if (!selected) page = 'Boards'
-      else if (isBoard())
-        next = {
-          board: await get(
-            'boards/' +
-              encodeURIComponent(selected.session) +
-              '/' +
-              encodeURIComponent(selected.playbook),
-          ),
-        }
-    } else if (selected) {
-      selected = runs.find(
-        (r) => r.session === selected.session && r.activationId === selected.activationId,
-      )
-      if (!selected) page = 'Activations'
-      else {
-        const snapshot = await get('events/' + selected.session)
-        if (id !== revision) return
-        const run = snapshot.runs.find((r) => r.activationId === selected.activationId)
-        if (!run) throw new Error('Activation unavailable')
-        const events = snapshot.events.filter((e) => e.activationId === run.activationId)
-        next = {
-          run: { ...run, session: selected.session },
-          events,
-          posts: boardPosts(selected.session, events, [run]),
-        }
-      }
+    const row = catalog.find((r) => r.session === selected)
+    const missing = selected && !row
+    if (missing) selected = undefined
+    const version = JSON.stringify(row ?? catalog)
+    if (!navigate && stamp === version && (row || $('#range').value === '0')) return
+    const names = unique(catalog.flatMap(playbooks)).sort()
+    options(playbook, [['', 'All Playbooks'], ...names.map((p) => [p, p])], playbook.value)
+    if (row && (version !== stamp || !detail)) {
+      const next = await load(row)
+      if (id !== revision) return
+      detail = next
     }
-    if (id !== revision) return
-    detail = next
-    const skipped = catalog.reduce((n, s) => n + (s.skipped ?? 0), 0)
-    const missing = catalog.filter((s) => s.unavailable).length
+    const rows = row ? [row] : catalog
+    const skipped = rows.reduce((n, r) => n + r.skipped, 0)
+    const unavailable = rows.filter((r) => r.unavailable || r.boards.some((b) => b.unavailable)).length
     $('#notice').textContent = [
+      missing ? 'The requested Main Session is unavailable.' : '',
       skipped ? 'Skipped ' + skipped + ' malformed records.' : '',
-      missing ? missing + ' unavailable sessions.' : '',
+      unavailable ? 'Some Boards or recordings could not be read.' : '',
     ]
+      .filter(Boolean)
       .join(' ')
-      .trim()
     const anchor =
       !navigate &&
       [...content.querySelectorAll('article')].find((n) => n.getBoundingClientRect().bottom > 0)
@@ -356,9 +264,9 @@ async function refresh(navigate = false) {
       stamp = undefined
       $('#notice').textContent = String(e)
       if (navigate) {
-        for (const node of [$('#board'), content, $('#title'), $('nav'), $('#metrics')])
-          node.replaceChildren()
+        for (const n of [$('#board'), content, $('#title'), $('nav'), $('#metrics')]) n.replaceChildren()
         $('#tools').hidden = true
+        $('#title').append(button('← Main Sessions', () => enter(undefined), 'back'))
       }
     }
   } finally {
@@ -366,11 +274,11 @@ async function refresh(navigate = false) {
   }
 }
 
-for (const picker of document.querySelectorAll('.pick select'))
-  picker.onchange = () => {
-    if (picker === playbook) session.value = ''
-    go(page)
-  }
+scope.onchange = () => {
+  filter = boardName = scope.value
+  go(page)
+}
+query.oninput = playbook.onchange = $('#range').onchange = () => render()
 search.oninput =
   participant.onchange =
   $('#kind').onchange =

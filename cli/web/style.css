@@ -392,16 +392,10 @@ button:disabled {
 .count:hover {
   text-decoration: underline;
 }
-.playbook {
-  font-size: 16px;
-}
 .count {
   padding: 3px 9px;
   background: #eff6ef;
   border-radius: 6px;
-}
-tbody tr:has(.playbook) {
-  cursor: pointer;
 }
 tbody tr:hover {
   background: #f6faf8;
@@ -657,34 +651,57 @@ pre {
     overflow-wrap: anywhere;
   }
 }
-.history td {
-  vertical-align: top;
-}
-.history td:last-child {
-  white-space: normal;
-  min-width: 220px;
-  width: 100%;
-}
-.history summary {
-  padding: 0;
-  flex-wrap: nowrap;
-}
-.preview {
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-.history details[open] .preview {
-  display: none;
-}
-.history details[open] summary:after {
-  content: 'Hide detail';
-}
-.history pre {
-  max-height: 48vh;
-  overflow: auto;
-}
 #title small {
   overflow-wrap: anywhere;
+}
+.navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.navigation nav {
+  flex: 1;
+  border: 0;
+  margin: 0;
+}
+#scope {
+  width: auto;
+  max-width: 100%;
+  margin: 0 0 6px;
+}
+#session {
+  line-height: 1.55;
+  margin-bottom: 0;
+  max-width: none;
+}
+#metrics {
+  margin-bottom: 18px;
+}
+.session-title {
+  font-size: 21px;
+}
+.session-id {
+  font:
+    600 14px ui-monospace,
+    monospace;
+}
+tbody tr:has(.session-id) {
+  cursor: pointer;
+}
+@media (max-width: 740px) {
+  .navigation nav {
+    min-width: 100%;
+    overflow: auto;
+  }
+  #scope {
+    flex: 1;
+  }
+  .session-id {
+    white-space: normal;
+    min-width: 132px;
+    text-align: left;
+  }
 }
