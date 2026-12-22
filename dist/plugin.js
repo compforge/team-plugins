@@ -166,20 +166,29 @@ async function writersFor(directory, filename, topics) {
   }
   return writers;
 }
-function memberConfig(value) {
+function executionConfig(value) {
   const data = mapping(value);
   for (const key of Object.keys(data)) {
     if (key !== "model" && key !== "profile")
-      throw new Error("Unknown member config field " + key);
+      throw new Error("Unknown execution config field " + key);
     required(data[key], key);
   }
   return data;
+}
+function roleConfig(value) {
+  const data = mapping(value);
+  if (!Object.hasOwn(data, "maxMembers"))
+    return executionConfig(data);
+  const { maxMembers, ...execution } = data;
+  if (typeof maxMembers !== "number" || !Number.isSafeInteger(maxMembers) || maxMembers < 1)
+    throw new Error("Expected a positive safe integer for maxMembers");
+  return { ...executionConfig(execution), maxMembers };
 }
 async function loadConfig(directory, filename) {
   const config2 = join(dirname(filename), "config.json");
   return at(join(directory, config2), async () => {
     const path = await optionalPath(directory, config2);
-    return path ? memberConfig(JSON.parse(await contents(path))) : {};
+    return path ? roleConfig(JSON.parse(await contents(path))) : {};
   });
 }
 async function loadAuthority(directory) {
@@ -211,7 +220,7 @@ async function loadTeam(entry) {
         "description",
         "skills",
         "subscribe",
-        ...id === "leader" ? ["name", "spec", "members"] : []
+        ...id === "leader" ? ["name", "spec", "roles"] : []
       ];
       for (const key of Object.keys(data2))
         if (!allowed.includes(key))
@@ -233,19 +242,21 @@ async function loadTeam(entry) {
   }
   const { role: leader, data } = await role("leader", "TEAM.md");
   const ids = await at(leader.file, async () => {
-    if (data.spec !== void 0 && data.spec !== "0.2")
-      throw new Error('Unsupported Team spec (expected "0.2")');
+    if (data.spec !== void 0 && data.spec !== "0.3")
+      throw new Error('Unsupported Team spec (expected "0.3")');
     if (!identifier.test(entry.name) || data.name !== entry.name)
       throw new Error("Invalid team name");
-    const ids2 = list(data.members, "members");
+    if ("members" in data)
+      throw new Error("Unsupported Team field members. Declare roles instead.");
+    const ids2 = list(data.roles, "roles");
     if (!ids2.length || ids2.some((id) => id === "leader" || !identifier.test(id)))
-      throw new Error("Invalid members");
+      throw new Error("Invalid roles");
     return ids2;
   });
-  const members = /* @__PURE__ */ new Map();
+  const roles = /* @__PURE__ */ new Map();
   for (const id of ids)
-    members.set(id, (await role(id, `members/${id}/MEMBER.md`)).role);
-  for (const role2 of [leader, ...members.values()])
+    roles.set(id, (await role(id, `roles/${id}/ROLE.md`)).role);
+  for (const role2 of [leader, ...roles.values()])
     for (const topic of role2.subscribe)
       if (!topics.has(topic))
         throw new Error(role2.file + ": no writer for " + topic);
@@ -255,7 +266,7 @@ async function loadTeam(entry) {
     directory,
     description: leader.description,
     leader,
-    members,
+    roles,
     warnings
   };
 }
@@ -263,7 +274,7 @@ async function loadTeam(entry) {
 // ../../core/dist/observation/events.js
 import { createHash } from "node:crypto";
 function activationEvent(team, limit) {
-  const roles = [team.leader, ...team.members.values()];
+  const roles = [team.leader, ...team.roles.values()];
   const definition2 = roles.map(({ id, description, instructions, skills, subscribe, config: config2, writers }) => ({
     id,
     description,
@@ -303,23 +314,25 @@ function memberState(member) {
 var TeamBoard = class {
   role;
   roster;
+  subscriber;
   deliver;
   record;
   recentGoals = [];
   posts = /* @__PURE__ */ new Map();
   topics = /* @__PURE__ */ new Map();
-  constructor(team, signal, role, roster, deliver, record) {
+  constructor(team, signal, role, roster, subscriber, deliver, record) {
     this.role = role;
     this.roster = roster;
+    this.subscriber = subscriber;
     this.deliver = deliver;
     this.record = record;
-    const roles = [team.leader, ...team.members.values()];
+    const roles = [team.leader, ...team.roles.values()];
     for (const role2 of roles)
       for (const writer of role2.writers.values())
         this.topics.set(writer.topic, /* @__PURE__ */ new Set());
     for (const role2 of roles)
       for (const topic of role2.subscribe)
-        this.topics.get(topic).add(role2.id);
+        this.topics.get(topic).add(role2);
     signal.addEventListener("abort", () => this.posts.clear(), { once: true });
   }
   members(id) {
@@ -353,7 +366,7 @@ var TeamBoard = class {
     }
     const post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) };
     this.posts.set(post.id, post);
-    const subscribers = [...this.topics.get(post.topic)].filter((subscriber) => subscriber !== role.id);
+    const subscribers = [...this.topics.get(post.topic)].map(this.subscriber).filter((subscriber) => subscriber !== id);
     this.record({
       type: "board.published",
       role: id,
@@ -362,8 +375,8 @@ var TeamBoard = class {
       input: post.input,
       subscribers
     });
-    for (const role2 of subscribers)
-      this.deliver(role2, post);
+    for (const recipient of subscribers)
+      this.deliver(recipient, post);
     return structuredClone(post);
   }
   read(id, message) {
@@ -374,8 +387,12 @@ var TeamBoard = class {
     this.record({ type: "board.read", role: id, via: "read", postIds: [message] });
     return structuredClone(post);
   }
-  list(id, topic, after, query) {
+  subscriptions(id) {
     const role = this.role(id);
+    return this.subscriber(role) === id ? [...role.subscribe] : [];
+  }
+  list(id, topic, after, query) {
+    const subscriptions = this.subscriptions(id);
     if (topic !== void 0 && !this.topics.has(topic))
       throw new Error("Unknown Board topic");
     if (after !== void 0 && !this.posts.has(after))
@@ -408,7 +425,7 @@ var TeamBoard = class {
     });
     return {
       topics: [...this.topics.keys()],
-      subscriptions: role.id === id ? [...role.subscribe] : [],
+      subscriptions,
       messages: structuredClone(messages),
       cursor
     };
@@ -423,6 +440,7 @@ var TeamRun = class {
   id = randomUUID2();
   board;
   members = /* @__PURE__ */ new Map();
+  assigned = /* @__PURE__ */ new Map();
   questions = /* @__PURE__ */ new Map();
   controller = new AbortController();
   budget;
@@ -438,9 +456,7 @@ var TeamRun = class {
     if (!Number.isSafeInteger(limit) || limit < 1)
       throw new Error("Invalid dispatch budget");
     this.budget = limit;
-    for (const role of team.members.values())
-      this.addMember(role, role.id);
-    this.board = new TeamBoard(team, this.controller.signal, (id) => this.role(id), () => this.roster(), (id, post) => {
+    this.board = new TeamBoard(team, this.controller.signal, (id) => this.role(id), () => this.roster(), (role) => role === team.leader ? "leader" : this.assigned.get(role)?.[0] ?? this.reserve(role, role.id), (id, post) => {
       const hint = `${post.by} published ${post.topic}. Read it via board_read(id="${post.id}").`;
       if (id === "leader")
         this.notice(hint);
@@ -468,6 +484,7 @@ var TeamRun = class {
         continue;
       roster.push({
         id: m.id,
+        name: m.name,
         role: m.role.id,
         state: memberState(m),
         joinedAt: m.joinedAt,
@@ -476,10 +493,30 @@ var TeamRun = class {
     }
     return roster;
   }
-  addMember(role, id) {
-    this.members.set(id, { id, role, queue: [], running: false });
-    if (role.id !== id)
-      this.record({ type: "member.created", role: id, definition: role.id });
+  /**
+   * @spec The first assignment owns subscriptions. Queued, idle and faulted members retain their slots for this activation.
+   * @case id=queued-limit,desc=`two names before dispatch with maxMembers=1`,expect=`only the first enters the queue`
+   * @link docs/architecture.md#from-an-inbox-to-a-turn
+   */
+  reserve(role, name2) {
+    const id = name2 === role.id ? name2 : role.id + "@" + name2;
+    if (this.members.has(id))
+      return id;
+    const assigned = this.assigned.get(role) ?? [];
+    const { maxMembers } = role.config;
+    if (maxMembers !== void 0 && assigned.length >= maxMembers)
+      throw new Error(`Cannot assign ${id}: role ${role.id} reached maxMembers=${maxMembers}. Reuse ${assigned.join(", ")}.`);
+    assigned.push(id);
+    this.assigned.set(role, assigned);
+    this.members.set(id, { id, name: name2, role, queue: [], running: false });
+    this.record({
+      type: "member.created",
+      role: id,
+      name: name2,
+      definition: role.id,
+      first: assigned.length === 1
+    });
+    return id;
   }
   record(event, time) {
     try {
@@ -573,27 +610,17 @@ var TeamRun = class {
     this.open();
     return id === "leader" ? this.team.leader : this.member(id).role;
   }
-  /**
-   * @spec A named member keeps the declared role's permissions and a distinct serial queue. Only the default member subscribes.
-   * @case id=parallel,desc=`two assignments share one role`,expect=`independent inboxes and one subscription target`
-   * @link docs/architecture.md#from-an-inbox-to-a-turn
-   */
-  delegate(name2, task, instance) {
+  delegate(roleId, task, name2) {
     this.open();
     if (this.paused)
       throw new Error("Dispatch budget exhausted");
-    const role = this.team.members.get(name2);
+    const role = this.team.roles.get(roleId);
     if (!role)
-      throw new Error("Unknown member " + name2);
+      throw new Error("Unknown role " + roleId);
     required(task, "task");
-    let id = name2;
-    if (instance !== void 0) {
-      if (typeof instance !== "string" || instance.length > 32 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(instance))
-        throw new Error("Expected a member instance of up to 32 lowercase letters, digits and single hyphens");
-      id += "@" + instance;
-      if (!this.members.has(id))
-        this.addMember(role, id);
-    }
+    if (name2 !== role.id && (typeof name2 !== "string" || name2.length > 32 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name2)))
+      throw new Error("Expected a member name of up to 32 lowercase letters, digits and single hyphens");
+    const id = this.reserve(role, name2);
     this.enqueue(id, "Leader assignment: " + task, { kind: "assignment" });
     return id;
   }
@@ -631,6 +658,7 @@ Resolve it or ask the user, then call team_answer with this ID.`);
       questions: Object.fromEntries(this.questions),
       members: Array.from(this.members, ([id, m]) => ({
         id,
+        name: m.name,
         role: m.role.id,
         config: { ...m.role.config },
         state: memberState(m),
@@ -746,14 +774,18 @@ Resolve it or ask the user, then call team_answer with this ID.`);
 // ../../core/dist/runtime/guidance.js
 function guidance({ run, id }, skills, waiting = "When only waiting remains, end your turn without polling. You will be notified.") {
   const role = run.role(id);
-  const summary = [...run.team.members.values()].map((m) => {
-    const topics = m.subscribe.join(", ");
-    return `${m.id}: ${m.description}` + (topics ? ` (subscribes to ${topics})` : "");
+  const subscriptions = run.board.subscriptions(id);
+  const summary = [...run.team.roles.values()].map(({ id: id2, description, subscribe, config: config2 }) => {
+    const topics = subscribe.join(", ");
+    const limit = config2.maxMembers ? ` (maxMembers=${config2.maxMembers})` : "";
+    return `${id2}${limit}: ${description}` + (topics ? ` (subscribes to ${topics})` : "");
   });
   return [
     `Active Team ${run.team.name}. You are ${id}. Shared goal: ${run.goal}`,
     id === "leader" ? [
-      "Own the goal and the original user request. Continue handling follow-ups. Use team_delegate for assignments.",
+      "Own the goal and the original user request. Continue handling follow-ups. Use team_delegate with role, name and task.",
+      "Reuse one member per role by default. Add a different name only for independent parallel work within maxMembers. Each name keeps its slot for this activation.",
+      "Role subscriptions wake the first assigned member. A subscription arriving first creates a member named after the role. Check team_status for names.",
       "Check team_status for results and questions. Answer with team_answer, asking the user only when needed. Keep independent work moving.",
       "Use board_update_goals to replace near-term goals as the request evolves. Share only what all members may see. Updates do not wake anyone.",
       waiting,
@@ -765,7 +797,7 @@ function guidance({ run, id }, skills, waiting = "When only waiting remains, end
     run.team.authority,
     "Use board_members for joined members and board_goals for current priorities.",
     "Use board_list and board_search to find original evidence from any role. Use board_read with the message ID. Reading does not wake anyone.",
-    role.id === id && role.subscribe.length && "Board wakeups: " + role.subscribe.join(", "),
+    subscriptions.length && "Board wakeups: " + subscriptions.join(", "),
     ...Array.from(role.writers.values(), ({ name: name2, topic, description, input }) => JSON.stringify({ name: name2, topic, description, input })),
     skills,
     role.instructions
@@ -898,7 +930,7 @@ import { join as join3 } from "node:path";
 import { z as z2 } from "zod";
 var config = z2.strictObject({
   profiles: z2.record(z2.string().min(1), z2.array(z2.string().min(1)).min(1)).default({}),
-  members: z2.record(z2.string(), z2.unknown()).default({})
+  roles: z2.record(z2.string(), z2.unknown()).default({})
 });
 async function resolveProfiles(team, file = join3(homedir2(), ".teamwork", "config.json")) {
   let source = "{}";
@@ -914,13 +946,13 @@ async function resolveProfiles(team, file = join3(homedir2(), ".teamwork", "conf
   } catch (error) {
     throw new Error("Invalid host profiles in " + file, { cause: error });
   }
-  const { profiles, members } = parsed;
+  const { profiles, roles } = parsed;
   if (Object.hasOwn(profiles, "native"))
     throw new Error(file + ": native is reserved for host subagents");
   const commands = /* @__PURE__ */ new Map();
-  for (const role of team.members.values()) {
+  for (const role of team.roles.values()) {
     const key = team.name + "/" + role.id;
-    const override = Object.hasOwn(members, key) ? memberConfig(members[key]) : {};
+    const override = Object.hasOwn(roles, key) ? executionConfig(roles[key]) : {};
     role.config = { ...role.config, ...override };
     const profile = role.config.profile;
     if (profile === void 0 || profile === "native")
@@ -1193,7 +1225,7 @@ function nativeSessions(ctx, guidance2) {
     if (seat(parent)) throw new Error("Exit the current Team before activating another");
     const spawn = ctx.subagents.getProvider("spawn");
     const reusable = Boolean(ctx.get("sessionPersistence") && ctx.get("sessionQuery"));
-    for (const role of team.members.values()) {
+    for (const role of team.roles.values()) {
       if (commands.has(role.id)) continue;
       if (!spawn?.continuable)
         throw new Error(
@@ -1470,9 +1502,9 @@ function apply(ctx) {
   );
   tool(
     "team_delegate",
-    "Assign a role. Optional instance selects a parallel member. Reuse the label for follow-ups. Only default members subscribe.",
-    { member: str2, task: str2, instance: optional },
-    (agent, args) => "Queued for " + leader(agent).delegate(args.member, args.task, args.instance)
+    "Assign work to a member by role and name. Reuse the same name for follow-ups. Choose a new name only for independent work within maxMembers.",
+    { role: str2, name: str2, task: str2 },
+    (agent, args) => "Queued for " + leader(agent).delegate(args.role, args.task, args.name)
   );
   tool(
     "team_ask",
