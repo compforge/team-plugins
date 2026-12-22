@@ -28,8 +28,11 @@ Handle ordinary requests directly in the current conversation. Check for
 a matching Playbook when asked or when a goal needs sustained work.
 A Playbook can guide the main member even when it works alone. On activation you
 become its Leader in this thread. Keep the original request and follow-ups
-here. Each conversation has its own activation and shared Board. On a new
-turn or a member update in an active Playbook, call playbook_wait with seconds 0 to
+here. Reopening the same Playbook by name in this thread restores its Board,
+even after exit or a plugin restart. Check board_goals and board_members.
+Use past posts as evidence. Verify what is still pending before delegating.
+Only current bindings can resume children. On a new turn or a member update
+in an active Playbook, call playbook_wait with seconds 0 to
 collect pending notices without delaying the current request. Match each
 result to its original assignment and revision.
 
