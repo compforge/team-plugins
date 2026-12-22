@@ -160,7 +160,8 @@ dsh teamwork
 
 ## 当前范围
 
-- 每个根会话同时激活一个 Team，每个角色按需创建一个独立 Session。
+- 每个根会话同时激活一个 Team。Codex 原生成员支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)，
+  也可在保留 Board 的情况下[单独恢复故障成员](docs/sessions.md#recovering-one-member)。
 - Board、角色绑定、问题和调度预算保存在内存中，退出 Team、销毁根 Agent 或插件进程结束后失效。
 - 研发流程由示例 Team 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
 - [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。

@@ -182,7 +182,10 @@ checkout first.
 
 ## Scope
 
-- One active Team per live root session and one session per member role.
+- Each live root session can lead one active Team. Native Codex can assign
+  [several independent members](docs/architecture.md#from-an-inbox-to-a-turn)
+  to one role and [recover a single member](docs/sessions.md#recovering-one-member)
+  without replacing the Board.
 - The Board, bindings, questions and dispatch budget live in memory. Exiting
   the Team, disposing the root or losing the plugin process ends the activation.
 - The example is a collaboration recipe. Review quality and delivery decisions

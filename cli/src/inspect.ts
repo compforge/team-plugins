@@ -16,7 +16,7 @@ async function describe(session: string) {
     posts: run.posts,
     dispatches: run.dispatches,
     members: run.roles.filter((r) => r.id !== 'leader' && (r.backend || r.dispatched)).length,
-    declared: run.roles.filter((r) => r.id !== 'leader').length,
+    declared: run.roles.filter((r) => r.id !== 'leader' && !r.role).length,
   }))
   return { runs, skipped }
 }

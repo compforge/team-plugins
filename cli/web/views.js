@@ -23,17 +23,15 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
     const written = posts.filter((e) => e.role === p.id).length
     const label = button(p.id, () => openTime(r, '', p.id))
     label.title = p.session ?? 'No member session recorded'
-    const state = leader
-      ? 'Leader'
-      : p.inFlight
-        ? r.closed
-          ? 'Unfinished'
-          : 'In flight'
-        : p.queued
-          ? 'Queued'
-          : p.dispatched
-            ? 'Settled'
-            : 'Unused'
+    const state = p.inFlight
+      ? r.closed
+        ? 'Unfinished'
+        : 'In flight'
+      : p.queued
+        ? 'Queued'
+        : p.dispatched
+          ? 'Settled'
+          : 'Unused'
     return [
       label,
       leader ? 'codex' : (p.backend ?? '—'),
@@ -44,14 +42,14 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
       written ? button(String(written), () => openBoard(r, '', p.id), 'count') : 0,
       posts.filter((e) => e.readers.includes(p.id)).length,
       work.length ? duration(work.reduce((a, b) => a + b.workMs, 0)) : '—',
-      state,
+      leader ? 'Leader' : (p.fault ?? state),
     ]
   })
   panel(
     'Participants',
     table(
       [
-        'Role',
+        'Member',
         'Harness',
         'Requested model',
         'Batches',
@@ -113,7 +111,7 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
           duration(b.waitMs),
           duration(b.pickupMs),
           duration(b.workMs),
-          b.outcome ?? (r.closed ? 'Unfinished' : 'Awaiting result'),
+          b.fault ?? b.outcome ?? (r.closed ? 'Unfinished' : 'Awaiting result'),
         ]),
     ),
   )
@@ -310,6 +308,60 @@ function actor(e) {
   if (e.type === 'leader.action' || e.type === 'question.answered') return 'leader'
   return e.role ?? 'team'
 }
+// @spec An unfinished phase ends at the last observation, even after the process exits.
+// @case id=unclaimed,desc=`failure before receipt`,expect=`only the pickup interval is drawn`
+// @link docs/observation.md#reading-the-timeline
+export function timing(b, updated) {
+  const sent = Date.parse(b.started)
+  const end = Math.max(sent, Date.parse(b.finished ?? updated))
+  const received = b.received ? Math.min(end, Math.max(sent, Date.parse(b.received))) : end
+  return {
+    start: sent - (b.waitMs ?? 0),
+    sent,
+    received,
+    end,
+    queue: b.waitMs,
+    pickup: received - sent,
+    work: b.received ? end - received : undefined,
+  }
+}
+
+function batchControls(run, batches, selected, openTime) {
+  const picker = el('select', '')
+  picker.setAttribute('aria-label', 'Focus batch')
+  picker.add(new Option('All batches · ' + batches.length, ''))
+  for (const { b } of batches) {
+    picker.add(
+      new Option(
+        [clock(b.started), b.role, short(b.batchId), b.fault ?? b.outcome ?? 'Unfinished'].join(' · '),
+        b.batchId,
+      ),
+    )
+  }
+  picker.value = selected?.b.batchId ?? ''
+  picker.onchange = () => openTime(run, picker.value)
+  const row = el('div', 'row timing', picker)
+  if (selected) row.append(button('Show all', () => openTime(run, ''), 'secondary'))
+  else row.append(el('strong', '', 'Longest'))
+  for (const phase of ['queue', 'pickup', 'work']) {
+    const max =
+      selected ??
+      batches.reduce(
+        (best, item) => ((item[phase] ?? -1) > (best?.[phase] ?? -1) ? item : best),
+        undefined,
+      )
+    const label = phase[0].toUpperCase() + phase.slice(1) + ' · ' + duration(max?.[phase])
+    if (selected || !max) row.append(el('span', phase, label))
+    else {
+      const focus = button(label, () => openTime(run, max.b.batchId), 'secondary ' + phase)
+      focus.title = max.b.role + ' · ' + short(max.b.batchId)
+      focus.setAttribute('aria-label', 'Longest ' + label + ' · ' + focus.title)
+      row.append(focus)
+    }
+  }
+  return row
+}
+
 export function timeline({ run: r, events, controls, openTime, openBoard }) {
   const names = ['Human', 'leader', ...r.roles.map((p) => p.id).filter((id) => id !== 'leader')]
   const { person, kind, match } = controls(
@@ -318,16 +370,39 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
     events.map((e) => e.type),
     'All event types',
   )
-  const start = Date.parse(r.started),
-    end = Date.parse(r.updated)
+  const batches = r.batches.map((b) => ({ b, ...timing(b, r.updated) }))
+  const focus = batches.find(({ b }) => b.batchId === $('input').value)
+  const start = focus?.start ?? Date.parse(r.started)
+  const end = focus?.end ?? Date.parse(r.updated)
+  const tick = (t) =>
+    clock(t) + (end - start < 10000 ? '.' + String(new Date(t).getMilliseconds()).padStart(3, '0') : '')
   const { svg, draw } = chart(names.length * 45 + 48)
   svg.classList.add('lanes')
-  const scale = (t) => 155 + (725 * (Date.parse(t) - start)) / Math.max(end - start, 1)
+  const scale = (t) => 155 + 725 * Math.min(1, Math.max(0, (t - start) / Math.max(end - start, 1)))
   const y = (id) => 50 + names.indexOf(id) * 45
-  draw('text', { x: 155, y: 18 }, clock(r.started))
-  draw('text', { x: 880, y: 18, 'text-anchor': 'end' }, clock(r.updated))
+  const divisions = end - start >= 4 ? 4 : 1
+  for (let i = 0; i <= divisions; i++) {
+    const time = start + ((end - start) * i) / divisions
+    const x = scale(time)
+    const anchor = i === 0 ? 'start' : i === divisions ? 'end' : 'middle'
+    draw('text', { x, y: 18, 'text-anchor': anchor, class: 'axis' }, tick(time))
+    draw('line', {
+      x1: x,
+      x2: x,
+      y1: 30,
+      y2: y(names.at(-1)) + 17,
+      stroke: '#e7ebe9',
+      'stroke-dasharray': '3 4',
+    })
+    if (end <= start) break
+  }
   for (const name of names) {
-    draw('text', { x: 6, y: y(name) + 5 }, cut(name, 18))
+    const label = draw('text', { x: 6, y: y(name) + 5 }, name.length > 18 ? short(name) : name)
+    if (name.length > 18) {
+      const title = document.createElementNS(svg.namespaceURI, 'title')
+      title.textContent = name
+      label.append(title)
+    }
     draw('line', { x1: 155, x2: 880, y1: y(name), y2: y(name), stroke: '#dbe3de' })
   }
   const phases = [
@@ -337,26 +412,33 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
     ['failed', 'Failed'],
     ['pending', 'Pending'],
     ['point', 'Event'],
+    ['progress', 'Progress'],
+    ['recovered', 'Recovered'],
   ]
   const legend = el('div', 'row legend', ...phases.map(([cls, label]) => el('span', cls, label)))
   panel(
     'Activity',
+    ...(batches.length ? [batchControls(r, batches, focus, openTime)] : []),
     legend,
     svg,
-    small('Select a batch or marker to filter events. Durations end at the last observation.'),
+    small(
+      'Select a batch to zoom or a marker to inspect events. Unfinished intervals stop at the last observation.',
+    ),
   )
-  for (const b of r.batches) {
-    if (!names.includes(b.role)) continue
-    const x = scale(b.started),
-      stop = scale(b.finished ?? r.updated)
-    const pickup = b.received ? scale(b.received) : stop
-    const queued = x - (725 * (b.waitMs ?? 0)) / Math.max(end - start, 1)
+  for (const item of batches) {
+    const { b } = item
+    if (!names.includes(b.role) || (focus && item !== focus && (item.end <= start || item.start >= end)))
+      continue
+    const x = scale(item.sent),
+      stop = scale(item.end),
+      pickup = scale(item.received),
+      queued = scale(item.start)
     const spans = [
       [queued, x, 'queue'],
       [x, pickup, 'pickup'],
       [pickup, stop, b.outcome === 'completed' ? 'work' : (b.outcome ?? 'pending')],
     ]
-    const bars = draw('g', {})
+    const bars = draw('g', { class: focus === item ? 'focused' : '' })
     for (const [a, z, cls] of spans) {
       if (z <= a) continue
       bars.append(
@@ -386,37 +468,46 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
         short(b.batchId),
         b.source,
         'Queue ' + duration(b.waitMs),
-        'Pickup ' + duration(b.pickupMs),
-        'Work ' + duration(b.workMs),
-        b.outcome ?? 'Pending',
+        'Pickup ' + duration(item.pickup),
+        'Work ' + duration(item.work),
+        b.fault ?? b.outcome ?? 'Pending',
       ].join(' · '),
       () => openTime(r, b.batchId),
     )
   }
+  const markers = new Map([
+    ['user.input', 'point'],
+    ['leader.action', 'point'],
+    ['board.published', 'point'],
+    ['question.raised', 'point'],
+    ['question.answered', 'point'],
+    ['member.failed', 'error'],
+    ['member.progress', 'progress'],
+    ['member.faulted', 'error'],
+    ['member.recovered', 'recovered'],
+  ])
+  const faults = new Map(
+    events.filter((e) => e.type === 'member.faulted' && e.batchId).map((e) => [e.batchId, e]),
+  )
   for (const e of events) {
-    if (
-      ![
-        'user.input',
-        'leader.action',
-        'board.published',
-        'question.raised',
-        'question.answered',
-        'member.failed',
-      ].includes(e.type)
-    )
-      continue
+    const marker = markers.get(e.type)
+    if (!marker || (e.type === 'member.failed' && faults.has(e.batchId))) continue
     const name = actor(e)
-    if (!names.includes(name)) continue
+    const time = Date.parse(e.time)
+    if (!names.includes(name) || time < start || time > end) continue
     const dot = draw('circle', {
-      cx: scale(e.time),
+      cx: scale(time),
       cy: y(name) - (name === 'leader' || name === 'Human' ? 0 : 11),
       r: 6,
-      class: e.type === 'member.failed' ? 'error' : '',
+      class: marker,
     })
-    interactive(dot, clock(e.time) + ' · ' + (e.action ?? e.topic ?? e.type), () => openTime(r, e.id))
+    interactive(dot, tick(time) + ' · ' + (e.action ?? e.topic ?? e.reason ?? e.type), () =>
+      openTime(r, e.faultId ?? e.id),
+    )
   }
   const box = panel('Event timeline')
-  const related = r.batches.find((b) => b.batchId === $('input').value)
+  const related = focus?.b
+  const fault = faults.get(related?.batchId)
   const references = new Set(related?.triggers.flatMap((t) => [t.postId, t.questionId]).filter(Boolean))
   const queue =
     events.find((e) => e.type === 'member.dispatched' && e.batchId === related?.batchId)?.queueIds ?? []
@@ -425,6 +516,7 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
       (!person || actor(e) === person || e.role === person) &&
       (!kind || e.type === kind) &&
       (match(e) ||
+        (fault && e.faultId === fault.faultId) ||
         references.has(e.postId) ||
         references.has(e.questionId) ||
         queue.includes(e.queueId)),
@@ -434,7 +526,7 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
     const ids = e.postIds ?? [e.postId ?? e.trigger?.postId].filter(Boolean)
     const label = e.action
       ? '→ ' + e.role + ' · ' + e.action
-      : (e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? short(e.batchId) ?? e.reason ?? '')
+      : (e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? e.reason ?? short(e.batchId) ?? '')
     const row = detail(
       e.id,
       [el('time', '', clock(e.time)), role(actor(e)), e.type, small(label)],

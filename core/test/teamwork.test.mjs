@@ -39,6 +39,66 @@ async function setup(t, execute = async () => 'done', budget = 8, definition) {
   return { run, calls, notices }
 }
 
+test('named members reuse their declaration, serialize independently and retain blocked inputs', async (t) => {
+  const events = [],
+    notices = [],
+    calls = [],
+    turns = []
+  const team = await loadTeam(example)
+  const run = new TeamRun(team, 'Goal', {
+    run(role, input, signal, batchId, id) {
+      const turn = Promise.withResolvers()
+      calls.push({ id, role, input, batchId })
+      turns.push(turn)
+      return turn.promise
+    },
+    notify(text) {
+      notices.push(text)
+    },
+    log() {},
+    observe(event) {
+      events.push(event)
+    },
+  })
+  t.after(() => run.close())
+  for (const label of ['', 'bad@label', 'x'.repeat(33), '../other', '-invalid'])
+    assert.throws(() => run.delegate('developer', 'test', label), /instance/)
+  assert.throws(() => run.delegate('leader', 'test', 'api'), /Unknown/)
+  assert.throws(() => run.board.list('developer@api'), /Unknown/)
+  const api = run.delegate('developer', 'A', 'api')
+  const ui = run.delegate('developer', 'B', 'ui')
+  await tick()
+  assert.equal(calls[0].role, team.members.get('developer'))
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    [api, ui],
+  )
+  assert.deepEqual(run.board.list(ui).subscriptions, [])
+  assert.throws(() => run.board.publish(ui, 'approve', { text: 'x' }), /cannot write/)
+  run.delegate('developer', 'C', 'api')
+  run.fault(api, 'stalled')
+  turns[0].reject(new Error('stalled'))
+  await tick()
+  assert.match(notices.shift(), /failed/)
+  assert.ok(run.busy)
+  turns[1].resolve('ok')
+  await tick()
+  assert.match(notices.shift(), /No runnable work/)
+  assert.equal(run.busy, false)
+  assert.equal(run.status().remaining, 30)
+  const fault = run.status().members.find((m) => m.id === api).fault
+  run.recover(api, fault.id)
+  await tick()
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2].input, 'Leader assignment: C')
+  turns[2].resolve('done')
+  await tick()
+  assert.equal(events.filter((e) => e.type === 'member.created').length, 2)
+  assert.equal(events.filter((e) => e.type === 'member.failed').length, 1)
+  assert.equal(run.status().remaining, 29)
+  assert.match(notices.shift(), /All members are idle/)
+})
+
 test('catalog preserves both sources and validates members only on activation', async (t) => {
   const base = await folder(t)
   const home = join(base, 'home')

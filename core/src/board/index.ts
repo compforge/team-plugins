@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { required, type Team } from '../loader/index.js'
+import { required, type Team, type Role } from '../loader/index.js'
 
 import type { Observation } from '../observation/events.js'
 
@@ -19,8 +19,9 @@ export class TeamBoard {
   private readonly posts = new Map<string, Post>()
   private readonly topics = new Map<string, Set<string>>()
   constructor(
-    private team: Team,
-    private signal: AbortSignal,
+    team: Team,
+    signal: AbortSignal,
+    private role: (id: string) => Role,
     private deliver: (role: string, post: Post) => void,
     private record: (event: Extract<Observation, { type: 'board.published' | 'board.read' }>) => void,
   ) {
@@ -31,15 +32,9 @@ export class TeamBoard {
     signal.addEventListener('abort', () => this.posts.clear(), { once: true })
   }
 
-  private role(id: string) {
-    this.signal.throwIfAborted()
-    const role = id === 'leader' ? this.team.leader : this.team.members.get(id)
-    if (!role) throw new Error('Unknown role ' + id)
-    return role
-  }
-
   publish(id: string, name: string, input: unknown) {
-    const tool = this.role(id).writers.get(name)
+    const role = this.role(id)
+    const tool = role.writers.get(name)
     if (!tool) throw new Error(id + ' cannot write with ' + name)
     if (!tool.validate(input)) {
       const issue = tool.validate.errors?.[0]
@@ -49,7 +44,7 @@ export class TeamBoard {
     }
     const post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) }
     this.posts.set(post.id, post)
-    const subscribers = [...this.topics.get(post.topic)!].filter((role) => role !== id)
+    const subscribers = [...this.topics.get(post.topic)!].filter((subscriber) => subscriber !== role.id)
     this.record({
       type: 'board.published',
       role: id,
@@ -99,7 +94,7 @@ export class TeamBoard {
     })
     return {
       topics: [...this.topics.keys()],
-      subscriptions: [...role.subscribe],
+      subscriptions: role.id === id ? [...role.subscribe] : [],
       messages: structuredClone(messages),
       cursor,
     }

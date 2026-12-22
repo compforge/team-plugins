@@ -1,5 +1,6 @@
 import {
   activationEvent,
+  type FaultReason,
   type Observation,
   type TeamEvent,
   type Trigger,
@@ -10,7 +11,7 @@ import { required, type Team, type Role } from '../loader/index.js'
 
 /** One invocation covers a batch through the end of its work, not just admission. */
 export interface Host {
-  run(member: Role, input: string, signal: AbortSignal, batchId: string): Promise<string>
+  run(role: Role, input: string, signal: AbortSignal, batchId: string, memberId: string): Promise<string>
   observe?(event: TeamEvent): void
   notify(input: string): void
   log(event: string, detail: string): void
@@ -20,15 +21,25 @@ interface Question {
   question: string
 }
 interface Member {
+  id: string
   role: Role
   queue: { id: string; text: string }[]
   batchId?: string
+  fault?: { id: string; reason: FaultReason; batchId?: string }
+  receivedAt?: string
+  progressAt?: string
   running: boolean
   lastResult?: string
   failure?: string
 }
+function memberState(member: Member) {
+  if (member.fault) return 'faulted'
+  if (member.running) return member.receivedAt ? 'working' : 'dispatched'
+  return member.queue.length ? 'queued' : 'idle'
+}
+
 /**
- * @spec One activation owns one board and one serial inbox per role. Only the host maps roles to sessions.
+ * @spec One activation owns one board and one serial inbox per member. Only the host maps members to sessions.
  * @case id=relay,desc=`review asks for a revision`,expect=`developer wakes without a Leader turn`
  * @link docs/architecture.md
  */
@@ -53,11 +64,11 @@ export class TeamRun {
     required(goal, 'goal')
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid dispatch budget')
     this.budget = limit
-    for (const role of team.members.values())
-      this.members.set(role.id, { role, queue: [], running: false })
+    for (const role of team.members.values()) this.addMember(role, role.id)
     this.board = new TeamBoard(
       team,
       this.controller.signal,
+      (id) => this.role(id),
       (id, post) => {
         const hint = `${post.by} published ${post.topic}. Read it via board_read(id="${post.id}").`
         if (id === 'leader') this.notice(hint)
@@ -72,6 +83,10 @@ export class TeamRun {
       (event) => this.record({ ...event, batchId: this.members.get(event.role)?.batchId }),
     )
     if (host.observe) this.record(activationEvent(team, limit))
+  }
+  private addMember(role: Role, id: string) {
+    this.members.set(id, { id, role, queue: [], running: false })
+    if (role.id !== id) this.record({ type: 'member.created', role: id, definition: role.id })
   }
   private record(event: Observation) {
     try {
@@ -101,8 +116,48 @@ export class TeamRun {
       this.record({ type: 'leader.action', action, role, batchId: member.batchId })
   }
   received(role: string) {
-    const batchId = this.members.get(role)?.batchId
-    if (!this.closed && batchId) this.record({ type: 'member.received', role, batchId })
+    const m = this.members.get(role)
+    if (this.closed || !m?.batchId || m.fault || m.receivedAt) return
+    m.receivedAt = new Date().toISOString()
+    this.record({ type: 'member.received', role, batchId: m.batchId })
+  }
+  progress(role: string, batchId: string) {
+    const m = this.member(role)
+    if (m.fault || m.batchId !== batchId || !m.receivedAt)
+      throw new Error('Progress requires the current received batch')
+    m.progressAt = new Date().toISOString()
+    this.record({ type: 'member.progress', role, batchId })
+  }
+
+  /**
+   * @spec The host revokes the binding and rejects any active turn. Freeze only future dispatches for this member.
+   * @case id=lost-turn,desc=`a second input is queued during a lost turn`,expect=`only the second input runs after recovery`
+   * @link docs/sessions.md#recovering-one-member
+   */
+  fault(role: string, reason: FaultReason) {
+    const m = this.member(role)
+    if (m.fault) return
+    const faultId = randomUUID()
+    m.fault = { id: faultId, reason, batchId: m.batchId }
+    this.record({ type: 'member.faulted', role, faultId, reason, batchId: m.batchId })
+    this.host.log('member fault', role + ' ' + reason)
+    // A rejected turn delivers the failure notice at settlement.
+    if (!m.running) this.notice(role + ' ' + reason + '. Inspect team_status before recovery.')
+  }
+  recover(role: string, faultId: string) {
+    const m = this.member(role)
+    if (!m.fault || m.fault.id !== faultId || m.running)
+      throw new Error('Recovery requires the current settled member fault')
+    m.fault = undefined
+    if (m.queue.length) this.dirty = true
+    this.record({ type: 'member.recovered', role, faultId })
+    this.host.log('member recovered', role)
+    this.schedule()
+  }
+  get busy() {
+    return [...this.members.values()].some(
+      (m) => m.running || (!m.fault && !this.paused && m.queue.length),
+    )
   }
   get closed() {
     return this.controller.signal.aborted
@@ -117,12 +172,36 @@ export class TeamRun {
     return member
   }
   role(id: string) {
+    this.open()
     return id === 'leader' ? this.team.leader : this.member(id).role
   }
 
-  delegate(id: string, task: string) {
+  /**
+   * @spec A named member keeps the declared role's permissions and a distinct serial queue. Only the default member subscribes.
+   * @case id=parallel,desc=`two assignments share one role`,expect=`independent inboxes and one subscription target`
+   * @link docs/architecture.md#from-an-inbox-to-a-turn
+   */
+  delegate(name: string, task: string, instance?: string) {
+    this.open()
     if (this.paused) throw new Error('Dispatch budget exhausted')
-    this.enqueue(id, 'Leader assignment: ' + required(task, 'task'), { kind: 'assignment' })
+    const role = this.team.members.get(name)
+    if (!role) throw new Error('Unknown member ' + name)
+    required(task, 'task')
+    let id = name
+    if (instance !== undefined) {
+      if (
+        typeof instance !== 'string' ||
+        instance.length > 32 ||
+        !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(instance)
+      )
+        throw new Error(
+          'Expected a member instance of up to 32 lowercase letters, digits and single hyphens',
+        )
+      id += '@' + instance
+      if (!this.members.has(id)) this.addMember(role, id)
+    }
+    this.enqueue(id, 'Leader assignment: ' + task, { kind: 'assignment' })
+    return id
   }
 
   ask(id: string, question: string) {
@@ -159,8 +238,14 @@ export class TeamRun {
       questions: Object.fromEntries(this.questions),
       members: Array.from(this.members, ([id, m]) => ({
         id,
+        role: m.role.id,
         config: { ...m.role.config },
+        state: memberState(m),
         running: m.running,
+        batchId: m.batchId,
+        receivedAt: m.receivedAt,
+        progressAt: m.progressAt,
+        fault: m.fault && { ...m.fault },
         queued: m.queue.length,
         lastResult: m.lastResult,
         failure: m.failure,
@@ -188,14 +273,14 @@ export class TeamRun {
       this.scheduled = false
       if (this.closed) return
       for (const m of this.members.values()) {
-        if (m.running || !m.queue.length || this.paused) continue
+        if (m.fault || m.running || !m.queue.length || this.paused) continue
         if (this.budget === 0) {
           this.paused = true
           this.record({
             type: 'budget.exhausted',
             pending: [...this.members.values()]
               .filter((x) => x.queue.length)
-              .map((x) => ({ role: x.role.id, queued: x.queue.length })),
+              .map((x) => ({ role: x.id, queued: x.queue.length })),
           })
           this.pendingNotices.push(
             'Dispatch budget exhausted. Queued work is paused. Inspect team_status and report the blocker.',
@@ -206,12 +291,13 @@ export class TeamRun {
         m.running = true
         void this.dispatch(m, m.queue.splice(0))
       }
-      const idle = Array.from(this.members.values()).every((m) => !m.running && !m.queue.length)
-      if (this.dirty && idle) {
+      if (this.dirty && !this.paused && !this.busy) {
         this.dirty = false
         if (!this.questions.size && !this.pendingNotices.length)
           this.pendingNotices.push(
-            'All members are idle. Check team_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
+            [...this.members.values()].some((m) => m.fault)
+              ? 'No runnable work remains. Inspect faulted members in team_status before recovery.'
+              : 'All members are idle. Check team_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
           )
       }
       if (this.pendingNotices.length) {
@@ -226,7 +312,7 @@ export class TeamRun {
   }
 
   private async dispatch(m: Member, batch: Member['queue']) {
-    const id = m.role.id
+    const id = m.id
     const input = batch.map((item) => item.text).join('\n')
     const batchId = randomUUID()
     m.batchId = batchId
@@ -241,7 +327,7 @@ export class TeamRun {
     m.failure = undefined
     m.lastResult = undefined
     try {
-      const text = await this.host.run(m.role, input, this.controller.signal, batchId)
+      const text = await this.host.run(m.role, input, this.controller.signal, batchId, id)
       if (!this.closed) {
         m.lastResult = text
         this.record({ type: 'member.completed', role: id, batchId, detail: text })
@@ -253,6 +339,8 @@ export class TeamRun {
       this.host.log('failed', id + ' ' + m.failure)
       this.notice(`${id} failed: ${m.failure}. Inspect team_status before continuing.`)
     } finally {
+      m.receivedAt = undefined
+      m.progressAt = undefined
       m.batchId = undefined
       m.running = false
       if (!this.closed) {

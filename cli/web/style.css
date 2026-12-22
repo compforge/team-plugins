@@ -511,6 +511,21 @@ pre {
   stroke: #064536;
   opacity: 1;
 }
+.timing {
+  margin-top: 14px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.timing select {
+  flex: 1;
+  min-width: min(100%, 275px);
+  margin: 0;
+}
+.timing .secondary,
+.timing span {
+  border-left: 4px solid var(--tone, var(--line));
+  padding-left: 8px;
+}
 .legend {
   font-size: 12px;
   color: var(--muted);
@@ -526,7 +541,9 @@ pre {
   border-radius: 2px;
   background: var(--tone);
 }
-.legend .point:before {
+.legend .point:before,
+.legend .progress:before,
+.legend .recovered:before {
   border-radius: 50%;
   width: 10px;
 }
@@ -562,9 +579,18 @@ pre {
 .lanes rect.hit {
   fill: transparent;
 }
+.lanes g.focused rect.hit,
 .lanes g:hover rect.hit {
   stroke: #184639;
   stroke-width: 1;
+}
+.progress,
+.lanes circle.progress {
+  --tone: #1678aa;
+}
+.recovered,
+.lanes circle.recovered {
+  --tone: #0d7368;
 }
 .lanes circle.error {
   fill: #c14c35;

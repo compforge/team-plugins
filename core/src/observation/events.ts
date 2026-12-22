@@ -8,10 +8,13 @@ export type Trigger =
 
 export interface Participant {
   id: string
+  role?: string
   subscribe: string[]
   model?: string
   profile?: string
 }
+
+export type FaultReason = 'disconnected' | 'pickup-timeout' | 'stalled'
 
 export type Observation =
   | { type: 'team.activated'; team: string; specHash: string; roles: Participant[]; budget: number }
@@ -39,7 +42,11 @@ export type Observation =
       postIds: string[]
       batchId?: string
     }
+  | { type: 'member.created'; role: string; definition: string }
   | { type: 'member.bound'; role: string; backend: string; session?: string }
+  | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason; batchId?: string }
+  | { type: 'member.recovered'; role: string; faultId: string }
+  | { type: 'member.progress'; role: string; batchId: string }
   | { type: 'member.queued'; role: string; queueId: string; trigger: Trigger }
   | { type: 'member.dispatched'; role: string; batchId: string; queueIds: string[]; remaining: number }
   | {

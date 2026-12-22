@@ -13,8 +13,10 @@ while visible and reloads changed recordings. Use Auto-refresh to pause.
 
 The Inspector starts at **All teams**. Filter by Team name, Codex session,
 recorded status and time of the last event. The counters use this selection.
-Each row is a distinct activation. The member count compares members bound
-or dispatched with those declared, excluding the Leader. Select a row to
+Each row is a distinct activation. **Members** counts participants bound
+or dispatched. **Declared roles** counts the member definitions in the Team.
+Two developers working in parallel count as two members sharing one role.
+Both counts exclude the Leader. Select a row to
 open its details, or the post count to go straight to its Board. Use
 **Activations** to return to the list. Starting with `view <thread-id>`
 opens the most recently updated activation of that session.
@@ -54,6 +56,26 @@ does not enable the recorder in this release.
   dispatched batches. Search any recorded field or part of a post ID.
   A list or search that returned a post counts as access. Resolving feedback
   or getting human approval requires separate evidence.
+
+## Reading the timeline
+
+Each member has its own lane. Two assignments to `developer@api` reuse one
+lane, while `developer@ui` has its own. Both can read the same Board. Use
+**Longest** to jump to the largest queue, pickup or work interval across
+the activation. Parallel intervals can overlap. Adding them together would
+overstate elapsed time.
+
+Select a bar or choose a batch from **Focus batch** to zoom to its interval
+and see concurrent work. The picker includes short batches that overlap at
+the full scale. **Show all** restores the activation. An unfinished interval
+ends at the last recorded event. Failure before pickup shows time waiting
+for receipt and leaves work unmeasured.
+
+A progress marker records a member signal without its private conversation.
+Select a fault or recovery marker to see both events linked by the same fault
+ID when available. Recovery releases the member's queue. Look for a subsequent
+binding and receipt to confirm a replacement accepted work. The failed batch
+keeps its own outcome.
 
 ## Leader coordination
 
