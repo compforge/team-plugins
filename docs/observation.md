@@ -111,27 +111,39 @@ recorded. Timeline shows the individual events.
   joined member. The Leader must use the child thread ID or the invitation's
   suggested task name. The event identifies the target role and its current
   batch, if any. It does not establish delivery or completion.
-- `user.input` marks a prompt submission in the Leader thread while a batch
-  is running, work is queued or a question is open. A prompt can be unrelated.
-  These counts cannot establish human approval or the cause of an intervention.
+- `user.input` captures a text submission in the Leader thread, including
+  messages sent when everyone is idle. This makes it possible to distinguish
+  a nudge such as “go on” from a decision or a new request by reading the
+  conversation in context. The event alone cannot establish approval or intent.
 
-Codex supplies hook input on stdin. The command sends only an action and
-temporary target or an input marker over a local Unix socket. Only the live
-Leader writes events to its existing journal. Hook events omit prompt text,
-messages, raw targets, tool arguments, results and paths. The plugin never
-reads the Codex transcript. Missing trust, unsupported tool names, unknown
-targets or unavailable sockets can leave gaps. There is no backfill.
+Click **Human inputs** in Overview or filter Timeline by **Human**. Each
+marker previews the submission. Expand its row for the full text. Search
+matches recorded text. Older recordings and metadata-only events show
+**Text not recorded**. `stats` counts submissions. `tail` shows recorded
+text in the optional `input` field. Board access and exports exclude
+these events. Sharing an instruction with members requires a separate action.
+
+The hook forwards the submitted text or an action and temporary target over
+a local Unix socket. Only a live Leader writes events to its journal.
+Recording starts after activation and ends at Team exit or process shutdown.
+The prompt that caused activation usually precedes the listener and is not
+backfilled. An active Team may also see unrelated follow-ups in the same
+thread. The plugin does not read the Codex transcript, record subagent
+prompts, or copy the hook envelope, tool arguments, results or paths.
+Missing hook trust, unsupported tools, oversized hook payloads and unavailable
+sockets can leave gaps.
 
 ## Local data
 
 The default recording includes Board goals and messages, member results, failures
-and questions and answers. It omits raw assignments, model prompts, private
+and questions and answers. With Leader hooks enabled it also includes human
+submissions. It omits raw assignments, assembled model prompts, private
 transcripts, command lines and child invitations. The writer masks known
-credential fields, invitation strings and bearer tokens. Free text can still
+credential fields, invitation strings, bearer tokens and common key/value\nsecrets in submitted text. Free text can still
 contain sensitive data. Only share recordings after checking them.
 
 Set `TEAMWORK_OBSERVATION=metadata` in the **MCP server environment** to omit
-goal text, message payloads, results and question text, or `off` to disable writing.
+human input text, goals, message payloads, results and question text, or `off` to disable writing.
 An environment variable in a parent shell must reach that server to take effect.
 The CLI reads existing data in either case. Files are owner-only on creation.
 There is no automatic expiry. To discard a recording, remove that thread's

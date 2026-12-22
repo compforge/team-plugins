@@ -102,7 +102,11 @@ across activations. Use `teamwork board <thread-id>` to export a session's
 messages as Markdown.
 
 To include native Leader coordination, review the two optional Teamwork
-hooks in `/hooks`. They record interaction metadata only.
+hooks in `/hooks`. With these hooks enabled, the default recording includes
+your messages to the Leader while the Team is active, even between tasks.
+Click **Human inputs** in Overview to read them in Timeline. They stay in
+the local recording and are never posted automatically to the Board.
+Use `TEAMWORK_OBSERVATION=metadata` to keep counts without message text.
 
 The plugin records shared goals, messages, questions and results locally by default.
 See [observation](docs/observation.md) for metadata-only mode, disabling

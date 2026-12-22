@@ -164,8 +164,15 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
     panel(
       'Leader coordination',
       table(
-        ['Inputs during work', 'Messages', 'Follow-ups', 'Interrupts'],
-        [[coord.inputs, coord.messages, coord.followups, coord.interrupts]],
+        ['Human inputs', 'Messages', 'Follow-ups', 'Interrupts'],
+        [
+          [
+            coord.inputs ? button(String(coord.inputs), () => openTime(r, '', 'Human')) : 0,
+            coord.messages,
+            coord.followups,
+            coord.interrupts,
+          ],
+        ],
       ),
     )
   const count = posts.filter((e) => e.input !== undefined).length
@@ -397,6 +404,12 @@ export function graph({ run: r, events, posts, controls, openTime, openBoard }) 
     }
   })
 }
+function humanPreview(e) {
+  if (typeof e.input !== 'string') return 'Text not recorded'
+  const text = e.input.trim().replace(/\s+/g, ' ')
+  return text.length > 96 ? text.slice(0, 96) + '…' : text || 'Empty input'
+}
+
 function actor(e, main) {
   if (e.type === 'user.input') return 'Human'
   if (
@@ -606,7 +619,12 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
       r: 6,
       class: marker,
     })
-    const title = e.loopId ? e.type + ' · ' + e.topic : (e.action ?? e.topic ?? e.reason ?? e.type)
+    const title =
+      e.type === 'user.input'
+        ? humanPreview(e)
+        : e.loopId
+          ? e.type + ' · ' + e.topic
+          : (e.action ?? e.topic ?? e.reason ?? e.type)
     interactive(dot, tick(time) + ' · ' + title, () => openTime(r, e.faultId ?? e.loopId ?? e.id))
   }
   const box = panel('Event timeline')
@@ -632,18 +650,23 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
   if (!selected.length) box.append(small('No matching events.'))
   for (const e of selected) {
     const ids = e.postIds ?? [e.postId ?? e.trigger?.postId].filter(Boolean)
-    const label = e.loopId
-      ? [e.from + ' → ' + e.to, e.topic, e.repetitions + ' repetitions', 'depth ' + e.depth].join(' · ')
-      : e.type === 'main.cover'
-        ? e.role
-        : e.action
-          ? '→ ' + e.role + ' · ' + e.action
-          : (e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? e.reason ?? short(e.batchId) ?? '')
+    const label =
+      e.type === 'user.input'
+        ? humanPreview(e)
+        : e.loopId
+          ? [e.from + ' → ' + e.to, e.topic, e.repetitions + ' repetitions', 'depth ' + e.depth].join(
+              ' · ',
+            )
+          : e.type === 'main.cover'
+            ? e.role
+            : e.action
+              ? '→ ' + e.role + ' · ' + e.action
+              : (e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? e.reason ?? short(e.batchId) ?? '')
     const row = detail(
       e.id,
       [el('time', '', clock(e.time)), role(actor(e, main)), e.type, small(label)],
       ...ids.map((id) => button('Board · ' + short(id), () => openBoard(r, id))),
-      json(e),
+      e.type === 'user.input' && typeof e.input === 'string' ? el('pre', '', e.input) : json(e),
     )
     if (selected.length === 1) row.open = true
     box.append(row)

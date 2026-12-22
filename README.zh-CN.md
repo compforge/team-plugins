@@ -83,7 +83,9 @@ Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可
 也可跨多次激活浏览消息。用 `teamwork board <thread-id>` 将该会话的消息导出为 Markdown。
 
 要查看 Leader 通过 Codex 原生工具进行的协调，可在 `/hooks` 中审阅并信任
-Teamwork 的两条可选 Hook。Hook 只记录协作元数据。
+Teamwork 的两条可选 Hook。启用后，默认会在本机记录 Team 激活期间你发给 Leader 的原话，
+包括成员空闲时的追问。在 Overview 点击 **Human inputs** 可以查看发言时间线。
+发言不会自动发布到 Board。只需统计次数时，可设置 `TEAMWORK_OBSERVATION=metadata`。
 
 插件默认在本机保存共享目标、消息、问答和成员结果。如何只记录元数据、关闭记录或
 用命令行查询，见[可观测性说明](docs/observation.md)。

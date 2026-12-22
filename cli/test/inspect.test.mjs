@@ -127,6 +127,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   for (const writer of [reading, metadata]) {
     writer.record(launch)
     writer.record(goals)
+    writer.record({ ...second, id: 'human', type: 'user.input', input: 'Only for the Leader' })
     writer.record(post)
     writer.record({
       ...second,
@@ -165,7 +166,11 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const open = [{ text: goals.input, createdAt: goals.time }]
   assert.deepEqual((await recorded()).goals, open)
   assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, open)
-  assert.doesNotMatch(run('board', 'reading').stdout, /Check lighting/)
+  assert.doesNotMatch(run('board', 'reading').stdout, /Check lighting|Only for the Leader/)
+  assert.doesNotMatch(run('board', 'reading', '--format', 'json').stdout, /Only for the Leader/)
+  const stats = run('stats', 'reading').stdout
+  assert.doesNotMatch(stats, /Only for the Leader/)
+  assert.equal(JSON.parse(stats).runs[0].coordination.inputs, 1)
   reading.record({ ...second, type: 'board.goal_completed', role: 'main', id: 'done', index: 0 })
   await reading.flush()
   assert.deepEqual((await recorded()).goals, [])

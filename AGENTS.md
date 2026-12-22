@@ -44,8 +44,9 @@ scripts/distribution.mjs   Git packages and marketplace indexes
 - Plugins and the CLI consume the public Core entry point. Keep the CLI
   independent of host SDKs. Listing and validating Teams leave sessions untouched.
 - [Observation](docs/observation.md) follows the Leader thread across activations.
-  Keep queue and batch IDs intact. Record only shared goals and handoffs. Keep
-  trace writes independent of scheduling and credentials out of recorded events.
+  Preserve queue and batch IDs. Optional human input stays in the active Leader
+  journal, outside the Board. Keep trace writes independent of scheduling and
+  credentials out of recorded events.
 - Choose the Leader host and member backend separately. For a Codex member
   under DSH, start in `plugins/dsh/src/acp.ts` and `plugins/acp/src/`.
   Changes to how a Codex conversation leads belong in `plugins/codex/`.

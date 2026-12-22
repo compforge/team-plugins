@@ -42,6 +42,12 @@ export function journal(harness: string, session: string, mode = process.env.TEA
         const line =
           JSON.stringify(event, (key, value) => {
             if (mode === 'metadata' && (key === 'input' || key === 'detail')) return undefined
+            // Prompt text may contain pasted key/value pairs rather than structured fields.
+            if (event.type === 'user.input' && key === 'input' && typeof value === 'string')
+              value = value.replace(
+                /\b((?:api[-_]?key|(?:access|refresh)[-_]?token|token|password|secret)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
+                '$1[redacted]',
+              )
             return redact(key, value)
           }) + '\n'
         tail = tail

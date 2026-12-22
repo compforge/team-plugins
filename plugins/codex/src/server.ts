@@ -26,7 +26,7 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.11.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.12.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))

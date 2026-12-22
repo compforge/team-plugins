@@ -946,6 +946,40 @@ function hooks(home, session_id) {
   }
 }
 
+test('human text stays in the active local journal, including idle follow-ups', async (t) => {
+  const { call, activate } = await connect(t, 'conversation')
+  const hook = hooks(activate.cwd, 'conversation')
+  const text = '下一步？\n' + '检查📦'.repeat(12000) + ' 结束'
+  hook({ prompt: 'BEFORE' })
+  await call('team_activate', activate)
+  hook({ agent_id: 'worker', prompt: 'OTHER' })
+  hook({ prompt: 'go on', transcript_path: '/PRIVATE/path', tool_input: { message: 'PRIVATE' } })
+  hook({ prompt: text })
+  hook({ prompt: 'Bearer abc123 tw-abcABC.' + 'b'.repeat(36) })
+  hook({ prompt: 'api_key=PRIVATE password="PRIVATE value"' })
+  assert.deepEqual((await call('board_list')).messages, [])
+  await call('team_exit')
+  hook({ prompt: 'AFTER' })
+  const raw = readFileSync(
+    join(activate.cwd, '.teamwork/sessions/codex/conversation/events.jsonl'),
+    'utf8',
+  )
+  assert.doesNotMatch(raw, /PRIVATE|BEFORE|AFTER|OTHER|abc123|tw-abcABC/)
+  const events = raw
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  const inputs = events.filter((e) => e.type === 'user.input')
+  assert.deepEqual(
+    inputs.map((e) => e.input),
+    ['go on', text, 'Bearer [redacted] [invitation]', 'api_key=[redacted] password=[redacted]'],
+  )
+  const [run] = summarize(events)
+  assert.equal(run.coordination.inputs, 4)
+  assert.equal(run.dispatches, 0)
+  assert.equal(run.posts, 0)
+})
+
 test('bundled hooks retain only active Leader coordination with bound members', async (t) => {
   const { call, activate } = await connect(t, 'root', false, 'metadata')
   const hook = hooks(activate.cwd, 'root')
@@ -981,7 +1015,7 @@ test('bundled hooks retain only active Leader coordination with bound members', 
     .split('\n')
     .map((s) => JSON.parse(s))
   const [run] = summarize(events)
-  assert.deepEqual(run.coordination, { inputs: 1, messages: 1, followups: 1, interrupts: 2 })
+  assert.deepEqual(run.coordination, { inputs: 2, messages: 1, followups: 1, interrupts: 2 })
   assert.equal(run.dispatches, 1)
   const actions = events.filter((e) => e.type === 'leader.action')
   assert.ok(actions.every((e) => e.role === 'developer' && e.batchId === run.batches[0].batchId))

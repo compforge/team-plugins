@@ -26,7 +26,7 @@ export type Observation =
   | { type: 'board.goal_completed'; role: 'main'; index: number }
   | { type: 'board.goal_added'; role: 'main'; input?: string }
   | { type: 'team.closed'; reason: string }
-  | { type: 'user.input' }
+  | { type: 'user.input'; input?: string }
   | {
       type: 'leader.action'
       action: 'message' | 'followup' | 'interrupt'

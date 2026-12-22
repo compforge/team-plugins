@@ -320,12 +320,13 @@ export class TeamRun {
     m.joinedAt ??= time
     this.record({ type: 'member.bound', role, backend, session }, time)
   }
-  userInput() {
-    if (
-      !this.closed &&
-      (this.questions.size || [...this.members.values()].some((m) => m.running || m.queue.length))
-    )
-      this.record({ type: 'user.input' })
+  /**
+   * @spec Observe the root conversation for the lifetime of the activation, including idle gaps.
+   * @case id=idle-followup,desc=Human asks to continue after work drains,expect=Local observation without a Board post or a wakeup
+   * @link docs/observation.md#leader-coordination
+   */
+  userInput(input?: string) {
+    if (!this.closed) this.record({ type: 'user.input', input })
   }
   leaderAction(role: string, action: Extract<Observation, { type: 'leader.action' }>['action']) {
     const member = this.members.get(role)
