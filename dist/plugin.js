@@ -2482,8 +2482,13 @@ var PlaybookRun = class {
     const { lastHeartbeatAt, reviewedAt } = this.main.heartbeat;
     return !this.closed && !!lastHeartbeatAt && (!reviewedAt || lastHeartbeatAt > reviewedAt) && this.needsReview;
   }
+  /**
+   * @spec Main reviews outstanding coordination even while covering a role.
+   * @case id=solo-goal,desc=`only an open goal remains`,expect=`no routine review reminder`
+   * @link docs/architecture.md#heartbeat
+   */
   get needsReview() {
-    return this.board.hasGoals || this.busy || this.questions.size > 0 || this.loops.pending().length > 0;
+    return this.busy || this.questions.size > 0 || this.loops.pending().length > 0;
   }
   tick() {
     if (this.closed)
@@ -2634,6 +2639,12 @@ var PlaybookRun = class {
       this.operation(m2, "members", "join", void 0, time);
     }
     this.record({ type: "member.bound", role, backend, session }, time);
+  }
+  released(role, session) {
+    if (this.closed || !this.members.has(role))
+      return;
+    this.record({ type: "member.released", role, session });
+    this.host.log("member released", role + " session=" + session);
   }
   /**
    * @spec Observe the root conversation for the lifetime of the activation, including idle gaps.
