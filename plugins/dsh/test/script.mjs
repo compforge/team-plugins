@@ -47,8 +47,7 @@ export class Script extends LlmAdapter {
 
 export const reviewScript = ({ turn, text, call }) => {
   if (!text.includes('You are developer') && !text.includes('You are reviewer')) {
-    if (turn === 1)
-      return call('playbook_activate', { name: 'patch-review', goal: 'Add dates', source: 'project' })
+    if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Add dates' })
     if (turn === 2)
       return call('playbook_delegate', {
         role: 'developer',

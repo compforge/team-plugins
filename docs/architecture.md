@@ -25,10 +25,9 @@ with different roles, topics and completion criteria.
 
 Ordinary requests stay with the current agent. The agent can match the
 request against Playbook descriptions even when it can do the work alone.
-[Discovery](../core/src/loader/index.ts) looks for
-`.agents/playbooks/<name>/PLAYBOOK.md` under the project and the user's home.
-Listing Playbooks creates neither a PlaybookRun nor a Board. Equal names require an
-explicit source. Activation loads the selected Playbook and all declared roles,
+[Discovery](../core/src/loader/index.ts) lists one entry per name using the
+effective `PLAYBOOK.md`. Listing creates neither a PlaybookRun nor a Board.
+Activation loads the selected Playbook and all declared roles,
 validates their tools and subscriptions and binds a new [PlaybookRun](../core/src/runtime/index.ts)
 to the conversation. A definition can serve many conversations. Each activation
 opens the Board for the harness, Main Session ID and Playbook name. It
@@ -43,9 +42,35 @@ A [session binding](sessions.md) lets the host preserve private working
 context when possible. The member's address survives a session replacement.
 
 A Playbook is a reusable definition. Use `playbook_list` to discover one and
-`playbook_activate` to start a run by name and source. Other `playbook_*`
+`playbook_activate` to start a run by name. Other `playbook_*`
 tools operate on that run. Status and observation identify the definition
 by `playbook` and the journal distinguishes runs by `activationId`.
+
+## Playbook layers
+
+A name selects an ordered set of `.agents/playbooks/<name>` directories.
+Teamwork checks the working directory and its parents through the nearest
+Git root, including that root. A `.git` directory or file marks the boundary,
+so nested repositories and worktrees stop the search. Outside Git, only
+the working directory counts as a project layer. The user layer
+`~/.agents/playbooks/<name>` comes last.
+
+The [loader](../core/src/loader/files.ts) checks each relative path in
+priority order. The first file supplies the entire value. A project can
+omit `PLAYBOOK.md`, replace just a role or clear one authority level with
+an empty file. A JSON override replaces every field. Tool directories
+contribute distinct filenames across layers, with the same precedence
+for duplicate paths. No `extends` declaration is needed.
+
+Resolve a relative reference from the referring file's logical location,
+then look up the target across all layers. A role from home can use a
+project checklist, and a project role can refer to a checklist from home.
+Validation checks the selected files and their relationships. A malformed
+override fails validation even if a lower layer has a valid copy.
+
+Only use trusted layers. A linked Playbook directory is allowed, but links
+inside it must stay within that layer. Project overrides can change authority
+rules and role instructions. Harness permissions still apply.
 
 ## Board contract
 
@@ -53,8 +78,7 @@ by `playbook` and the journal distinguishes runs by `activationId`.
 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`. One host
 at a time writes to a Board. The Inspector reads committed snapshots. A dead
 host's process ID no longer holds the writer slot. Only use trusted definitions.
-Project and user definitions with the same name open the same Board in a
-given Main Session.
+Changing the layers for a name in the same Main Session reopens its Board.
 
 **Current** combines the latest roster with open goals and messages derived
 from **History**. History records the acting member, role, time, activation,

@@ -17,6 +17,32 @@ async function fixture(t) {
   return join(dir, '.teamwork/sessions/codex')
 }
 
+test('activation records file provenance without workspace paths or definition text', async (t) => {
+  await fixture(t)
+  const playbook = await loadPlaybook({
+    source: 'project',
+    name: 'patch-review',
+    directory: 'examples/patch-review',
+  })
+  const log = journal('codex', 'sources', 'metadata')
+  new PlaybookRun(playbook, 'Check dates', { observe: log.record, notify() {}, log() {} }).close()
+  await log.flush()
+  const {
+    events: [event],
+  } = await readEvents('codex', 'sources')
+  assert.deepEqual(event.files, playbook.files)
+  assert.deepEqual(
+    event.files.find((f) => f.path === 'roles/developer/ROLE.md'),
+    {
+      path: 'roles/developer/ROLE.md',
+      source: 'project',
+      layer: 0,
+    },
+  )
+  assert.ok(!JSON.stringify(event).includes(playbook.directory))
+  assert.ok(!JSON.stringify(event).includes(playbook.leader.description))
+})
+
 test('fan-in retains both causes and later assignments still dispatch', async (t) => {
   const root = await fixture(t)
   const playbook = await loadPlaybook({

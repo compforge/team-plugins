@@ -29,9 +29,20 @@ Copy the entire
 to `.agents/playbooks/shipyard` in a trusted project. Open a conversation there and
 ask “Use shipyard to fix the CSV date filter and verify the change.”
 
-Teamwork discovers `.agents/playbooks/<name>/PLAYBOOK.md` in the project
-and in your home directory. Each Playbook has its own Board in
-the Main Session. Returning to that Playbook reopens the same Board. For existing installations, [move the definitions](docs/sessions.md#upgrading-to-draft-03)
+To reuse Shipyard across projects, keep the full directory in
+`~/.agents/playbooks/shipyard`. A project can supply just
+`.agents/playbooks/shipyard/roles/steward/config.json` to replace that file.
+Include every setting you want to keep. Teamwork replaces whole files,
+including JSON, and takes missing files from lower layers.
+
+Each name appears once. Teamwork checks `.agents/playbooks/<name>` from
+the working directory up to the nearest Git root, closest first, then checks
+your home directory. Outside Git, only the working directory and home apply.
+Only activate in trusted workspaces. [Project files](docs/architecture.md#playbook-layers)
+can change instructions, tools and authority even when `PLAYBOOK.md` comes from home.
+
+Each Playbook name has its own Board in the Main Session. Returning to that
+name reopens the same Board. For existing installations, [move the definitions](docs/sessions.md#upgrading-to-draft-03)
 when upgrading both the plugin and CLI.
 
 ## Configure a role
@@ -104,7 +115,8 @@ any directory to open the Inspector in your default browser. Press Ctrl+C
 to stop the server. Use `teamwork inspect` to serve it without opening a browser.
 
 Select a **Main Session** or run `teamwork view <thread-id>` to open
-**Overview**. Explore relationships in **Graph** and follow events and
+**Overview**. Expand an activation under **Observation coverage** to see
+which layer supplied each file. Explore relationships in **Graph** and follow events and
 Board operations in **Timeline**. These views span activations and support
 filtering by Playbook. Open **Board** for one Playbook's Members, open
 Goals and original Messages. For example, `developer@api`
@@ -157,8 +169,10 @@ pnpm smoke:git
 ```
 
 The [CLI](cli/src/index.ts) uses the same [Core](core/src/index.ts) loader as
-the [plugins](plugins/). After building, list project and user Playbooks or check
-a Playbook directory without starting a harness.
+the [plugins](plugins/). From the working directory you plan to use, run
+`teamwork list` to see layers in priority order and `teamwork validate --name shipyard`
+to check the effective Playbook. To check a standalone directory in this
+checkout after building, pass its path.
 
 ```sh
 pnpm teamwork list

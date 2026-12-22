@@ -475,7 +475,7 @@ test('only the Playbook location and entry file participate in discovery', async
   )
 })
 
-test('catalog preserves both sources and validates roles only on activation', async (t) => {
+test('catalog deduplicates symlinked roots and validates roles only on activation', async (t) => {
   const base = await folder(t)
   const home = join(base, 'home')
   for (const root of [base, home]) {
@@ -494,7 +494,11 @@ test('catalog preserves both sources and validates roles only on activation', as
   assert.deepEqual(catalog.errors, [])
   assert.deepEqual(
     catalog.entries.filter((e) => e.name === example.name).map((e) => e.source),
-    ['project', 'user'],
+    ['project'],
+  )
+  assert.deepEqual(
+    catalog.entries.find((e) => e.name === example.name).layers.map((layer) => layer.source),
+    ['project'],
   )
   assert.doesNotMatch(JSON.stringify(catalog), /Own the edits/)
   await assert.rejects(

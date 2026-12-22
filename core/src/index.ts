@@ -1,3 +1,4 @@
+export type { Layer, PlaybookFile } from './loader/files.js'
 export {
   discover,
   loadPlaybook,

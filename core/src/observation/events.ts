@@ -20,6 +20,7 @@ export type Observation =
       type: 'playbook.activated'
       playbook: string
       specHash: string
+      files?: Playbook['files']
       roles: Participant[]
       maxMembers?: number
     }
@@ -86,6 +87,11 @@ export type PlaybookEvent = (Observation | GoalSnapshot) & {
   id: string
 }
 
+/**
+ * @spec Record only the logical path and winning layer of each effective file.
+ * @why Physical roots and file contents can expose private workspace data in the journal.
+ * @link docs/observation.md#event-contract
+ */
 export function activationEvent(playbook: Playbook): Observation {
   const roles = [playbook.leader, ...playbook.roles.values()]
   const definition = roles.map(
@@ -112,6 +118,7 @@ export function activationEvent(playbook: Playbook): Observation {
     type: 'playbook.activated',
     playbook: playbook.name,
     specHash,
+    files: playbook.files.map(({ path, source, layer }) => ({ path, source, layer })),
     maxMembers: playbook.config.maxMembers,
     roles: roles.map(({ id, subscribe, config }) => ({
       id: id === 'leader' ? 'main' : id,

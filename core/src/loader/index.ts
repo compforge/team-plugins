@@ -1,8 +1,9 @@
-import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
-import { dirname, join, relative, sep } from 'node:path'
+import { posix } from 'node:path'
 import { parseDocument } from 'yaml'
+import { PlaybookFiles, addLinks, catalog, contents, type Layer, type PlaybookFile } from './files.js'
 
 export interface Writer {
   name: string
@@ -28,18 +29,19 @@ export interface Role {
   id: string
   description: string
   instructions: string
+  links: Map<string, string>
   skills: string[]
   file: string
   subscribe: string[]
   writers: Map<string, Writer>
 }
-export interface Entry {
-  source: 'project' | 'user'
+export interface Entry extends Layer {
+  layers?: Layer[]
   name: string
   description: string
-  directory: string
 }
 export interface Playbook extends Entry {
+  files: PlaybookFile[]
   config: PlaybookConfig
   authority: string
   leader: Role
@@ -69,32 +71,7 @@ function list(value: unknown, key: string): string[] {
   if (new Set(items).size !== items.length) throw new Error(`Duplicate entry in ${key}`)
   return items
 }
-async function inside(directory: string, filename: string) {
-  const path = join(directory, filename)
-  const file = await realpath(path)
-  const rel = relative(directory, file)
-  if (rel === '..' || rel.startsWith('..' + sep)) throw new Error(`${path} escapes Playbook directory`)
-  return file
-}
-
-async function optionalPath(directory: string, filename: string) {
-  try {
-    await lstat(join(directory, filename))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw error
-  }
-  return inside(directory, filename)
-}
-
-async function contents(file: string) {
-  const info = await stat(file)
-  if (!info.isFile() || info.size > 512 * 1024)
-    throw new Error(`Expected definition file up to 512 KiB: ${file}`)
-  return new TextDecoder('utf-8', { fatal: true }).decode(await readFile(file))
-}
-async function definition(directory: string, filename: string) {
-  const file = await inside(directory, filename)
+async function definition(file: string) {
   const text = await contents(file)
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(text)
   if (!match) throw new Error('Missing YAML front matter or body')
@@ -114,31 +91,26 @@ async function at<T>(path: string, load: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Discovery never reads role instructions. Equal names retain both sources. */
+/** Discovery reads only the effective manifest. Role validation belongs to activation. */
 export async function discover(cwd: string, home = homedir()) {
   const entries: Entry[] = []
   const errors: string[] = []
-  for (const source of ['project', 'user'] as const) {
-    const root = join(source === 'project' ? cwd : home, '.agents', 'playbooks')
-    let files
+  const groups = await catalog(cwd, home, errors)
+  for (const [name, roots] of groups) {
     try {
-      files = await readdir(root, { withFileTypes: true })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(String(error))
-      continue
-    }
-    for (const item of files) {
-      if (!item.isDirectory() && !item.isSymbolicLink()) continue
-      const path = join(root, item.name)
-      try {
-        const directory = await realpath(path)
-        const { data, description } = await definition(directory, 'PLAYBOOK.md')
-        if (!identifier.test(item.name) || data.name !== item.name)
-          throw new Error('Playbook name must match directory')
-        entries.push({ source, name: item.name, description, directory })
-      } catch (error) {
-        errors.push(`${path}/PLAYBOOK.md: ${String(error)}`)
+      const layers: Layer[] = []
+      for (const root of roots) {
+        const directory = await realpath(root.directory)
+        if (!layers.some((layer) => layer.directory === directory))
+          layers.push({ source: root.source, directory })
       }
+      const manifest = await new PlaybookFiles(layers).required('PLAYBOOK.md')
+      const { data, description } = await at(manifest, () => definition(manifest))
+      if (!identifier.test(name) || data.name !== name)
+        throw new Error('Playbook name must match directory')
+      entries.push({ ...layers[0]!, layers, name, description })
+    } catch (error) {
+      errors.push(`${name}/PLAYBOOK.md: ${String(error)}`)
     }
   }
   return { entries, errors }
@@ -167,16 +139,19 @@ function compile(input: Record<string, unknown>) {
  * @spec One role owns the sole writer for each exact topic. Subscriptions never grant write access.
  * @link docs/architecture.md#board-contract
  */
-async function writersFor(directory: string, filename: string, topics: Map<string, string>) {
+async function writersFor(
+  files: PlaybookFiles,
+  filename: string,
+  topics: Map<string, string>,
+  links: Map<string, string>,
+) {
   const writers = new Map<string, Writer>()
-  const folder = join(dirname(filename), 'tools')
-  const path = await optionalPath(directory, folder)
-  if (!path) return writers
-  for (const entry of (await readdir(path)).sort()) {
-    if (!entry.endsWith('.md')) continue
-    const relativeFile = join(folder, entry)
-    await at(join(directory, relativeFile), async () => {
-      const { file, data, description, instructions } = await definition(directory, relativeFile)
+  const folder = posix.join(posix.dirname(filename), 'tools')
+  for (const entry of await files.tools(folder)) {
+    const relativeFile = posix.join(folder, entry)
+    const file = await files.required(relativeFile)
+    await at(file, async () => {
+      const { data, description, instructions } = await definition(file)
       for (const key of Object.keys(data))
         if (!['name', 'description', 'operation', 'topic', 'input'].includes(key))
           throw new Error('Unknown tool field ' + key)
@@ -188,6 +163,7 @@ async function writersFor(directory: string, filename: string, topics: Map<strin
         throw new Error('Duplicate writer for ' + topic + ' in ' + topics.get(topic))
       const input = mapping(data.input)
       const validate = compile(input)
+      await addLinks(files, links, relativeFile, instructions)
       writers.set(name, {
         name,
         file,
@@ -240,24 +216,20 @@ export function roleConfig(value: unknown): RoleConfig {
   return { ...executionConfig(execution), maxMembers: memberLimit(maxMembers) }
 }
 
-async function loadConfig<T>(directory: string, filename: string, parse: (value: unknown) => T) {
-  const config = join(dirname(filename), 'config.json')
-  return at(join(directory, config), async () => {
-    const path = await optionalPath(directory, config)
-    return parse(path ? JSON.parse(await contents(path)) : {})
-  })
+async function loadConfig<T>(files: PlaybookFiles, filename: string, parse: (value: unknown) => T) {
+  const path = await files.optional(posix.join(posix.dirname(filename), 'config.json'))
+  return path ? at(path, async () => parse(JSON.parse(await contents(path)))) : parse({})
 }
 
-async function loadAuthority(directory: string) {
+async function loadAuthority(files: PlaybookFiles, links: Map<string, string>) {
   const rules: string[] = []
   for (const level of ['act', 'inform', 'consult']) {
     const filename = 'authority/' + level + '.md'
-    await at(join(directory, filename), async () => {
-      const path = await optionalPath(directory, filename)
-      if (!path) return
-      const rule = (await contents(path)).trim()
-      if (rule) rules.push(level + ':\n' + rule)
-    })
+    const path = await files.optional(filename)
+    if (!path) continue
+    const rule = (await at(path, () => contents(path))).trim()
+    await addLinks(files, links, filename, rule)
+    if (rule) rules.push(level + ':\n' + rule)
   }
   return rules.length
     ? [
@@ -268,12 +240,17 @@ async function loadAuthority(directory: string) {
 }
 
 export async function loadPlaybook(entry: Entry): Promise<Playbook> {
-  const directory = await realpath(entry.directory)
+  const layers = entry.layers ?? [{ source: entry.source, directory: await realpath(entry.directory) }]
+  const files = new PlaybookFiles(layers)
+  await files.references()
+  const commonLinks = new Map<string, string>()
+  const authority = await loadAuthority(files, commonLinks)
   const warnings: string[] = []
   const topics = new Map<string, string>()
   async function role(id: string, filename: string) {
-    return at(join(directory, filename), async () => {
-      const { file, data, description, instructions } = await definition(directory, filename)
+    const file = await files.required(filename)
+    return at(file, async () => {
+      const { data, description, instructions } = await definition(file)
       const allowed = [
         'description',
         'skills',
@@ -284,15 +261,18 @@ export async function loadPlaybook(entry: Entry): Promise<Playbook> {
         if (!allowed.includes(key)) warnings.push(`${file}: unknown field ${key}`)
       if ('board' in data)
         throw new Error('Legacy board grants are unsupported. Use tools/ and subscribe.')
+      const links = new Map(commonLinks)
+      await addLinks(files, links, filename, instructions)
       const role: Role = {
         id,
-        config: id === 'leader' ? {} : await loadConfig(directory, filename, roleConfig),
+        config: id === 'leader' ? {} : await loadConfig(files, filename, roleConfig),
         description,
         instructions,
+        links,
         file,
         skills: data.skills === undefined ? [] : list(data.skills, 'skills'),
         subscribe: data.subscribe === undefined ? [] : list(data.subscribe, 'subscribe').map(checkTopic),
-        writers: await writersFor(directory, filename, topics),
+        writers: await writersFor(files, filename, topics, links),
       }
       return { role, data }
     })
@@ -316,9 +296,11 @@ export async function loadPlaybook(entry: Entry): Promise<Playbook> {
       if (!topics.has(topic)) throw new Error(role.file + ': no writer for ' + topic)
   return {
     ...entry,
-    config: await loadConfig(directory, 'PLAYBOOK.md', playbookConfig),
-    authority: await loadAuthority(directory),
-    directory,
+    config: await loadConfig(files, 'PLAYBOOK.md', playbookConfig),
+    authority,
+    files: [...files.selected.values()],
+    ...layers[0]!,
+    layers,
     description: leader.description,
     leader,
     roles,

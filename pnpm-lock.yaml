@@ -42,6 +42,9 @@ importers:
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
+      marked:
+        specifier: ^17.0.6
+        version: 17.0.6
       yaml:
         specifier: ^2.8.3
         version: 2.9.1
