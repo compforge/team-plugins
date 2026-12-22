@@ -25,7 +25,7 @@ function boardTime(value) {
 // @spec Only a single activation owns a roster and goals. Message filters never alter either.
 // @case id=goals-omitted,desc=`only metadata recorded`,expect=`show the creation time without goal text`
 // @link docs/observation.md#reading-the-board
-export function boardHeader({ run, openTime }, count) {
+export function boardHeader({ run, openTime, openBoard }, count) {
   const box = $('#board')
   if (!run) {
     const scope = count + (count === 1 ? ' activation' : ' activations')
@@ -39,13 +39,35 @@ export function boardHeader({ run, openTime }, count) {
   members.append(
     run.roster.length
       ? table(
-          ['Member', 'Role', run.closed ? 'State at close' : 'State', 'Joined', 'Last wake'],
+          [
+            'Member',
+            run.closed ? 'State at close' : 'State',
+            'Joined / Last wake',
+            'Active / Reminder',
+            'Latest progress',
+          ],
           run.roster.map((m) => [
-            button(m.id, () => openTime(run, '', m.id)),
-            role(m.role),
+            el(
+              'div',
+              '',
+              button(m.id, () => openTime(run, '', m.id)),
+              el('br', ''),
+              small(m.role),
+            ),
             m.state,
-            boardTime(m.joinedAt),
-            boardTime(m.lastWakeAt),
+            el('div', '', boardTime(m.joinedAt), el('br', ''), small(boardTime(m.lastWakeAt))),
+            el('div', '', boardTime(m.lastActiveAt), el('br', ''), small(boardTime(m.lastHeartbeatAt))),
+            m.lastProgressAt
+              ? el(
+                  'div',
+                  '',
+                  boardTime(m.lastProgressAt),
+                  el('br', ''),
+                  button(cut(m.latestProgress ?? 'Content omitted', 30), () =>
+                    openBoard(run, '', m.id, undefined, 'progress'),
+                  ),
+                )
+              : '—',
           ]),
         )
       : small('No members recorded.'),
@@ -65,9 +87,14 @@ export function boardHeader({ run, openTime }, count) {
   box.append(el('div', 'zones', members, goals), el('h2', '', 'Messages'))
 }
 
+// Historical activations used the role name as the Leader's address.
+function mainId(run) {
+  return run.roles[0]?.id === 'leader' ? 'leader' : 'main'
+}
+
 export function overview({ run: r, events, posts, openTime, openBoard }) {
   const rows = r.roles.map((p) => {
-    const leader = p.id === 'leader'
+    const leader = p.id === mainId(r)
     const batches = r.batches.filter((b) => b.role === p.id)
     const work = batches.filter((b) => b.workMs != null)
     const written = posts.filter((e) => e.role === p.id).length
@@ -116,6 +143,22 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
       'Work sums recorded pickup-to-result durations. Read counts distinct posts returned, including lists and searches.',
     ),
   )
+  if (r.loops.length)
+    panel(
+      'Paused chains',
+      table(
+        ['From', 'Topic', 'To', 'Repetitions', 'Depth', 'Post', 'Loop'],
+        r.loops.map((loop) => [
+          role(loop.from),
+          loop.topic,
+          role(loop.to),
+          loop.repetitions,
+          loop.depth,
+          button(short(loop.postId), () => openBoard(r, loop.postId)),
+          button(short(loop.id), () => openTime(r, loop.id)),
+        ]),
+      ),
+    )
   const coord = r.coordination
   if (coord)
     panel(
@@ -224,15 +267,16 @@ function routes(r, events, posts, board) {
     for (const member of r.roles)
       for (const topic of member.subscribe) add(topic, member.id, 'Declared', { topic })
   } else {
+    const main = mainId(r)
     for (const b of r.batches)
       for (const t of b.triggers)
-        add(t.by ?? 'leader', b.role, t.kind, { ...t, batchId: b.batchId, time: b.started }, t.topic)
+        add(t.by ?? main, b.role, t.kind, { ...t, batchId: b.batchId, time: b.started }, t.topic)
     for (const e of events) {
       if (e.type === 'question.raised')
-        add(e.role, 'leader', 'question', { time: e.time, questionId: e.questionId })
+        add(e.role, main, 'question', { time: e.time, questionId: e.questionId })
       if (e.type === 'leader.action')
-        add('leader', e.role, e.action, { time: e.time, batchId: e.batchId, event: e.id })
-      if (e.type === 'user.input') add('Human', 'leader', 'input', { time: e.time, event: e.id })
+        add(main, e.role, e.action, { time: e.time, batchId: e.batchId, event: e.id })
+      if (e.type === 'user.input') add('Human', main, 'input', { time: e.time, event: e.id })
     }
   }
   return [...edges.values()]
@@ -353,10 +397,13 @@ export function graph({ run: r, events, posts, controls, openTime, openBoard }) 
     }
   })
 }
-function actor(e) {
+function actor(e, main) {
   if (e.type === 'user.input') return 'Human'
-  if (e.type === 'leader.action' || e.type === 'question.answered') return 'leader'
-  return e.role ?? 'team'
+  if (
+    ['leader.action', 'question.answered', 'main.cover', 'loop.resumed', 'loop.stopped'].includes(e.type)
+  )
+    return main
+  return e.role ?? e.from ?? 'team'
 }
 // @spec An unfinished phase ends at the last observation, even after the process exits.
 // @case id=unclaimed,desc=`failure before receipt`,expect=`only the pickup interval is drawn`
@@ -413,7 +460,8 @@ function batchControls(run, batches, selected, openTime) {
 }
 
 export function timeline({ run: r, events, controls, openTime, openBoard }) {
-  const names = ['Human', 'leader', ...r.roles.map((p) => p.id).filter((id) => id !== 'leader')]
+  const main = mainId(r)
+  const names = unique(['Human', main, ...r.roles.map((p) => p.id)])
   const { person, kind, match } = controls(
     [],
     names,
@@ -462,7 +510,9 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
     ['failed', 'Failed'],
     ['pending', 'Pending'],
     ['point', 'Event'],
-    ['progress', 'Progress'],
+    ['progress', 'Progress report'],
+    ['heartbeat', 'Reminder'],
+    ['loop', 'Loop guard'],
     ['recovered', 'Recovered'],
   ]
   const legend = el('div', 'row legend', ...phases.map(([cls, label]) => el('span', cls, label)))
@@ -532,7 +582,12 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
     ['question.raised', 'point'],
     ['question.answered', 'point'],
     ['member.failed', 'error'],
-    ['member.progress', 'progress'],
+    ['member.heartbeat', 'heartbeat'],
+    ['main.cover', 'point'],
+    ['loop.warning', 'loop'],
+    ['loop.paused', 'loop'],
+    ['loop.resumed', 'loop'],
+    ['loop.stopped', 'loop'],
     ['member.faulted', 'error'],
     ['member.recovered', 'recovered'],
   ])
@@ -540,20 +595,19 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
     events.filter((e) => e.type === 'member.faulted' && e.batchId).map((e) => [e.batchId, e]),
   )
   for (const e of events) {
-    const marker = markers.get(e.type)
+    const marker = e.kind === 'progress' ? 'progress' : markers.get(e.type)
     if (!marker || (e.type === 'member.failed' && faults.has(e.batchId))) continue
-    const name = actor(e)
+    const name = actor(e, main)
     const time = Date.parse(e.time)
     if (!names.includes(name) || time < start || time > end) continue
     const dot = draw('circle', {
       cx: scale(time),
-      cy: y(name) - (name === 'leader' || name === 'Human' ? 0 : 11),
+      cy: y(name) - (name === main || name === 'Human' ? 0 : 11),
       r: 6,
       class: marker,
     })
-    interactive(dot, tick(time) + ' · ' + (e.action ?? e.topic ?? e.reason ?? e.type), () =>
-      openTime(r, e.faultId ?? e.id),
-    )
+    const title = e.loopId ? e.type + ' · ' + e.topic : (e.action ?? e.topic ?? e.reason ?? e.type)
+    interactive(dot, tick(time) + ' · ' + title, () => openTime(r, e.faultId ?? e.loopId ?? e.id))
   }
   const box = panel('Event timeline')
   const related = focus?.b
@@ -563,7 +617,11 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
     events.find((e) => e.type === 'member.dispatched' && e.batchId === related?.batchId)?.queueIds ?? []
   const selected = events.filter(
     (e) =>
-      (!person || actor(e) === person || e.role === person) &&
+      (!person ||
+        actor(e, main) === person ||
+        e.role === person ||
+        e.from === person ||
+        e.to === person) &&
       (!kind || e.type === kind) &&
       (match(e) ||
         (fault && e.faultId === fault.faultId) ||
@@ -574,12 +632,16 @@ export function timeline({ run: r, events, controls, openTime, openBoard }) {
   if (!selected.length) box.append(small('No matching events.'))
   for (const e of selected) {
     const ids = e.postIds ?? [e.postId ?? e.trigger?.postId].filter(Boolean)
-    const label = e.action
-      ? '→ ' + e.role + ' · ' + e.action
-      : (e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? e.reason ?? short(e.batchId) ?? '')
+    const label = e.loopId
+      ? [e.from + ' → ' + e.to, e.topic, e.repetitions + ' repetitions', 'depth ' + e.depth].join(' · ')
+      : e.type === 'main.cover'
+        ? e.role
+        : e.action
+          ? '→ ' + e.role + ' · ' + e.action
+          : (e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? e.reason ?? short(e.batchId) ?? '')
     const row = detail(
       e.id,
-      [el('time', '', clock(e.time)), role(actor(e)), e.type, small(label)],
+      [el('time', '', clock(e.time)), role(actor(e, main)), e.type, small(label)],
       ...ids.map((id) => button('Board · ' + short(id), () => openBoard(r, id))),
       json(e),
     )

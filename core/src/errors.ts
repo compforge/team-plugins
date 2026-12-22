@@ -9,7 +9,8 @@ export class TeamError extends Error {
       | 'GOAL_QUOTA_EXCEEDED'
       | 'UNKNOWN_GOAL'
       | 'MEMBER_QUOTA_EXCEEDED'
-      | 'DISPATCH_BUDGET_EXHAUSTED'
+      | 'SUSPECTED_LOOP'
+      | 'UNKNOWN_LOOP'
       | 'UNKNOWN_ROLE'
       | 'UNKNOWN_MEMBER',
     message: string,
@@ -48,10 +49,14 @@ export class TeamError extends Error {
     )
   }
 
-  static dispatchBudget() {
+  static suspectedLoop(path: string) {
+    return new TeamError('SUSPECTED_LOOP', path)
+  }
+
+  static unknownLoop(id: string) {
     return new TeamError(
-      'DISPATCH_BUDGET_EXHAUSTED',
-      'Dispatch budget exhausted. Queued work is paused. Inspect team_status and report the blocker.',
+      'UNKNOWN_LOOP',
+      `No pending loop ${id}. Check team_status for held notifications.`,
     )
   }
 

@@ -17,7 +17,7 @@ async function fixture(t) {
   return join(dir, '.teamwork/sessions/codex')
 }
 
-test('fan-in retains both causes, queue evidence survives budget exhaustion and close', async (t) => {
+test('fan-in retains both causes and later assignments still dispatch', async (t) => {
   const root = await fixture(t)
   const team = await loadTeam({
     source: 'project',
@@ -25,20 +25,15 @@ test('fan-in retains both causes, queue evidence survives budget exhaustion and 
     directory: 'examples/patch-review',
   })
   const log = journal('codex', 'session', 'full')
-  const run = new TeamRun(
-    team,
-    'Goal',
-    {
-      observe: log.record,
-      run: async (role) => {
-        run.received(role.id)
-        return 'done'
-      },
-      notify() {},
-      log() {},
+  const run = new TeamRun(team, 'Goal', {
+    observe: log.record,
+    run: async (role) => {
+      run.received(role.id)
+      return 'done'
     },
-    2,
-  )
+    notify() {},
+    log() {},
+  })
   run.delegate('developer', 'start', 'developer')
   await tick()
   const submit = (text) => run.board.publish('developer', 'submit-change', { text })
@@ -49,7 +44,6 @@ test('fan-in retains both causes, queue evidence survives budget exhaustion and 
   run.board.list('reviewer', undefined, undefined, 'b')
   run.delegate('developer', 'next', 'developer')
   await tick()
-  assert.equal(run.status().paused, true)
   run.close()
   await log.flush()
   const { events, skipped } = await readEvents('codex', 'session')
@@ -57,11 +51,10 @@ test('fan-in retains both causes, queue evidence survives budget exhaustion and 
   const [stats] = summarize(events)
   assert.equal(stats.closed, 'exit')
   assert.equal(stats.posts, 2)
-  assert.equal(stats.dispatches, 2)
+  assert.equal(stats.dispatches, 3)
   assert.equal(stats.bySource.subscription, 1)
-  assert.equal(stats.queued, 1)
-  assert.equal(stats.paused, true)
-  assert.equal(stats.remaining, 0)
+  assert.equal(stats.queued, 0)
+  assert.deepEqual(stats.loops, [])
   assert.deepEqual(
     stats.batches[1].triggers.map((t) => t.postId),
     posts.map((p) => p.id),
@@ -70,7 +63,6 @@ test('fan-in retains both causes, queue evidence survives budget exhaustion and 
     events.filter((e) => e.type === 'board.read').map((e) => e.via),
     ['read', 'search'],
   )
-  assert.equal(events.filter((e) => e.type === 'budget.exhausted').length, 1)
   assert.equal((await stat(join(root, 'session/events.jsonl'))).mode & 0o777, 0o600)
 })
 
@@ -91,11 +83,10 @@ test('live and recorded rosters follow actual membership across receipts and rec
   })
   t.after(() => run.close())
   const check = () => {
-    const members = run.board.members('leader')
-    const [legacy] = summarize(events.filter((e) => !e.type.startsWith('board.')))
-    assert.deepEqual(legacy.roster, members)
-    assert.deepEqual(legacy.goals, [])
-    return members
+    const members = run.board.members('main')
+    assert.deepEqual(summarize(events)[0].roster, members)
+    assert.equal(members[0].id, 'main')
+    return members.slice(1)
   }
   const api = run.delegate('developer', 'test', 'api')
   run.delegate('developer', 'review', 'developer')
@@ -123,7 +114,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
   assert.equal(check()[0].state, 'faulted')
   run.recover(api, run.status().members.find((m) => m.id === api).fault.id)
   run.bound(api, 'test', 'replacement')
-  assert.deepEqual(check()[0], { ...apiMember, state: 'idle' })
+  assert.deepEqual(check()[0], { ...apiMember, state: 'idle', lastActiveAt: new Date().toISOString() })
   turn = Promise.withResolvers()
   run.delegate('developer', 'follow-up', 'api')
   assert.equal(check()[0].state, 'queued')
@@ -136,7 +127,66 @@ test('live and recorded rosters follow actual membership across receipts and rec
   assert.equal(final.joinedAt, joined.joinedAt)
   assert.ok(final.lastWakeAt > apiMember.lastWakeAt)
   assert.equal(final.state, 'idle')
-  assert.deepEqual(run.board.members(api), check())
+  assert.deepEqual(run.board.members(api).slice(1), check())
+})
+
+test('activity, published progress and reminders have independent clocks', async (t) => {
+  const team = await loadTeam({
+    source: 'project',
+    name: 'patch-review',
+    directory: 'examples/patch-review',
+  })
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+  const events = []
+  const turn = Promise.withResolvers()
+  const run = new TeamRun(team, 'Goal', {
+    observe: (event) => events.push(event),
+    run: () => turn.promise,
+    notify() {},
+    log() {},
+  })
+  t.after(() => run.close())
+  const id = run.delegate('developer', 'test', 'api')
+  await tick()
+  run.received(id)
+  const batch = run.status().members[1].batchId
+  const report = run.progress(id, batch, 'Running tests')
+  t.mock.timers.tick(1000)
+  run.progress(id, batch)
+  const signal = new Date().toISOString()
+  t.mock.timers.tick(600_000)
+  const [stats] = summarize(events)
+  assert.equal(stats.posts, 1)
+  assert.equal(stats.dispatches, 1)
+  assert.equal(stats.roster[1].lastActiveAt, signal)
+  assert.equal(stats.roster[1].latestProgress, 'Running tests')
+  assert.equal(stats.roster[1].lastProgressAt, report.createdAt)
+  assert.ok(stats.roster[1].lastHeartbeatAt > signal)
+  assert.equal(stats.roster[0].lastHeartbeatAt, stats.roster[1].lastHeartbeatAt)
+  turn.resolve('done')
+  await tick()
+})
+
+test('only unresolved pauses appear in the summary, isolated by activation', () => {
+  const edge = { from: 'author', to: 'editor', postId: 'p', topic: 'draft', repetitions: 5, depth: 9 }
+  const event = (type, loopId, activationId = 'one') => ({
+    ...edge,
+    type,
+    loopId,
+    activationId,
+    time: '2026-01-01T00:00:00Z',
+    id: type + loopId,
+  })
+  const [first, second] = summarize([
+    event('loop.warning', 'warning'),
+    event('loop.paused', 'a'),
+    event('loop.paused', 'b'),
+    event('loop.paused', 'a', 'two'),
+    event('loop.resumed', 'a'),
+    event('loop.stopped', 'b'),
+  ])
+  assert.deepEqual(first.loops, [])
+  assert.deepEqual(second.loops, [{ id: 'a', ...edge }])
 })
 
 test('goal history replays creation times and completion without disclosing omitted text', async (t) => {
@@ -157,19 +207,32 @@ test('goal history replays creation times and completion without disclosing omit
     notify() {},
     log() {},
   })
-  const entry = run.board.addGoal('leader', 'updated goal')
-  run.board.completeGoal('leader', run.board.goals('leader')[0])
+  const entry = run.board.addGoal('main', 'updated goal')
+  run.board.completeGoal('main', run.board.goals('main')[0])
+  run.cover('developer')
+  const post = run.progress('main', undefined, 'shared progress')
   run.close()
   await Promise.all([full.flush(), metadata.flush()])
   const { events } = await readEvents('codex', 'full')
-  assert.deepEqual(summarize(events)[0].goals, [entry])
+  const [stats] = summarize(events)
+  assert.deepEqual(stats.goals, [entry])
+  assert.equal(stats.roster[0].role, 'developer')
+  assert.equal(stats.roster[0].latestProgress, 'shared progress')
+  assert.equal(stats.roster[0].lastProgressAt, post.createdAt)
   const { events: omitted } = await readEvents('codex', 'metadata')
-  assert.doesNotMatch(JSON.stringify(omitted), /shared initial goal|updated goal|"input"/)
+  assert.doesNotMatch(
+    JSON.stringify(omitted),
+    /shared initial goal|updated goal|shared progress|"input"/,
+  )
   const [summary] = summarize(omitted)
   assert.deepEqual(JSON.parse(JSON.stringify(summary.goals)), [{ createdAt: entry.createdAt }])
-  assert.equal(summary.posts, 0)
+  assert.equal(summary.posts, 1)
+  assert.equal(summary.roster[0].latestProgress, undefined)
+  assert.equal(summary.roster[0].lastProgressAt, post.createdAt)
   assert.equal(summary.dispatches, 0)
   assert.deepEqual(summarize([events[0]])[0].goals, [])
+  const legacy = { ...events[0], type: 'board.goals', role: 'leader', input: ['Earlier goal'] }
+  assert.deepEqual(summarize([legacy])[0].goals, [{ text: 'Earlier goal', createdAt: legacy.time }])
 })
 
 test('recording is private, tolerates an incomplete UTF-8 tail and isolates sessions', async (t) => {
@@ -178,8 +241,9 @@ test('recording is private, tolerates an incomplete UTF-8 tail and isolates sess
     type: 'board.published',
     activationId: 'first',
     time: new Date().toISOString(),
-    role: 'leader',
+    role: 'main',
     id: 'a',
+    kind: 'collaboration',
     topic: 'requests.recorded',
     postId: 'p',
     subscribers: [],
@@ -232,5 +296,5 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
   const [stats] = summarize(events)
   assert.equal(stats.batches[0].outcome, 'failed')
   assert.equal(stats.bySource.unknown, 1)
-  assert.match(run.status().members[0].failure, /member failed/)
+  assert.match(run.status().members[1].failure, /member failed/)
 })

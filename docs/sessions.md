@@ -4,6 +4,9 @@ A user who delegates a goal in Codex keeps talking to the agent in that
 thread. That agent is the Leader. The user can answer a question or clarify
 the scope there without opening a member session. The Leader owns the members it
 delegates to, even when one member wakes another through the Board.
+The original conversation joins immediately as member `main`.
+Its role starts as `leader` and can change through `team_cover`.
+The host never dispatches `main` or counts it against `maxMembers`.
 
 Hosting that conversation and running a member are separate responsibilities.
 For example, selecting Codex for a DSH developer leaves the user talking to
@@ -63,9 +66,9 @@ is a separate Codex operation the Leader performs on exit.
 A native Codex member has 90 seconds after dispatch to receive the batch
 through `team_next`. Joining alone leaves that deadline in place. After
 receipt, 30 minutes without explicit progress stalls the member. During long
-work, call `team_progress({batch})` with the current batch ID. It renews that
-deadline without sending text or completing the batch. Repeated polls and
-Board calls leave the deadline unchanged.
+work, call `team_progress({batch, text})` with the current batch ID. A valid
+call renews the deadline even if you omit the text. Repeated polls, Board
+reads and heartbeat reminders leave the deadline unchanged.
 
 A missed pickup, stall or disconnect (even while idle) revokes the binding
 and alerts the Leader. An active batch fails once. Later inputs remain
@@ -79,7 +82,7 @@ alone leaves the connection usable.
 2. The Leader calls `team_recover` with the full member address in `member`,
    the current fault's `id` in `faultId`, and both `childStopped` and
    `effectsChecked` set to true. Only this member's queue resumes. A fresh
-   invitation appears when work is pending and budget remains.
+   invitation appears when work is pending.
 3. Spawn a fresh child for that invitation. The old private context is lost.
    The Board and open questions survive. Supply any missing context and
    delegate only the remaining work. Failed batches are never replayed.
@@ -95,15 +98,55 @@ for the first assignment and subscription rules.
 
 Reuse a session when available. When a new session is needed, keep the
 member's address, original join time, open questions and Board access.
-Include the context needed to continue. Private session history is outside
-the Board.
+For a new binding, call `run.newSessionPrompt` before `received`. If the
+member previously picked up work, the prompt points to the current goals
+and links the member's latest progress report and latest collaboration post,
+when available. This works even when two members share a role. The links
+let the member read original evidence without copying message bodies or
+private session history into the prompt. The new session must still check
+side effects and ask for any missing context. A failed assignment is never
+replayed. First assignments and turns that reuse a session get no extra
+instructions. Recovery is scoped to the live activation.
 
 All participants can check `board_members` for joined members and
 `board_goals` for current priorities. Call `bound` on a successful binding
 and `received` when the member receives the batch. A new binding alone
 leaves the last wake time unchanged. The Leader uses `board_add_goal`
 and `board_complete_goal` to keep several goals in progress. Only publishing a
-message can wake subscribers.
+collaboration message can wake subscribers.
+
+### Progress and heartbeat reminders
+
+Every dispatched member receives its batch ID in the prompt or in the
+`team_next` response. Pass it to `team_progress` with a short `text` update.
+The main member reports with text alone. A text update creates a timestamped
+Board post of kind `progress`. Use `board_list` or `board_search` with
+`kind` and an optional `member` ID to read updates from one author. Omit
+text on a dispatched batch to signal liveness without creating a post.
+
+TeamRun checks every 30 seconds for a review or update overdue by ten
+minutes. A working member receives a reminder on its next Teamwork MCP
+response or native DSH model step. The host consumes the reminder through
+`takeReminder` while that batch is active. A reminder never creates a batch,
+starts a child or completes an assignment. A member waiting on a question
+can resume reporting once work continues.
+
+The main member receives a review reminder through `Host.notify`.
+In Codex, `team_wait` returns the latest pending reminder. A waiting call
+can wake on a reminder. DSH delivers the notice to the original Leader.
+Review open goals, the roster and progress on the Board, including while
+covering a role. Waiting alone leaves the review due.
+
+### Resolving a held subscription
+
+When a subscription chain repeats or gets too deep, inspect `team_status.loops`
+and read the post identified by `postId`. Other chains continue independently.
+Only the Leader can call `team_resolve_loop` with the loop `id` and an `action` of
+`resume` or `stop`. Resuming releases that handoff once. In Codex, check
+the returned native bindings for any child that now needs a turn. Stopping
+discards the held delivery and preserves the Board post.
+
+### Turn completion
 
 `Host.run` covers one batch through the end of the member turn. Returning
 when a message is accepted would let the scheduler report idle or send the

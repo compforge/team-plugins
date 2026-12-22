@@ -73,7 +73,13 @@ function copy(entry) {
   return btn
 }
 export function feed({ posts, controls, openTime }) {
-  const { mode, person, kind, match } = controls(
+  const messageKind = $('#kind').value
+  const {
+    mode,
+    person,
+    kind: topic,
+    match,
+  } = controls(
     ['Feed', 'Inspect'],
     posts.map((p) => p.role),
     posts.map((p) => p.topic),
@@ -81,7 +87,11 @@ export function feed({ posts, controls, openTime }) {
     'All publishers',
   )
   const selected = posts.filter(
-    (p) => (!person || p.role === person) && (!kind || p.topic === kind) && match(p),
+    (p) =>
+      (!person || p.role === person) &&
+      (!topic || p.topic === topic) &&
+      (!messageKind || p.kind === messageKind) &&
+      match(p),
   )
   $('#download').disabled = !selected.length
   $('#download').onclick = () => download(selected)
@@ -96,7 +106,12 @@ export function feed({ posts, controls, openTime }) {
     const provenance =
       (e.team ?? 'Unknown') + ' · Session ' + short(e.session) + ' · Activation ' + short(e.activationId)
     const author = e.asRole ? e.role + ' as ' + e.asRole : e.role
-    const badges = [role(author), el('code', 'topic', e.topic), el('time', '', date(e.time))]
+    const badges = [
+      role(author),
+      el('code', 'topic', e.topic),
+      el('span', 'badge', e.kind),
+      el('time', '', date(e.time)),
+    ]
     const origin = button(provenance, () => openTime(e, e.postId))
     origin.title = 'Session ' + e.session + ' · Activation ' + e.activationId
     const by = button(author, () => openTime(e, e.batchId ?? '', e.batchId ? undefined : e.role), 'role')

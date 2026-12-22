@@ -7,6 +7,7 @@ const team = $('#team'),
   session = $('#session'),
   search = $('input'),
   participant = $('#participant'),
+  postKind = $('#kind'),
   category = $('#category')
 const tabs = [...document.querySelectorAll('nav button')]
 const content = $('#content'),
@@ -51,11 +52,12 @@ function go(tab, run = selected, filter = '', filters) {
   mode = 0
   search.value = filter
   participant.value = category.value = ''
+  postKind.value = filters?.kind ?? ''
   $('#download').disabled = true
   void refresh(true)
 }
-function openBoard(r, id, publisher, topic) {
-  go(3, r, id, { participant: publisher, category: topic })
+function openBoard(r, id, publisher, topic, kind) {
+  go(3, r, id, { participant: publisher, category: topic, kind })
 }
 function openTime(r, id, person) {
   go(2, r, id, { participant: person })
@@ -184,10 +186,8 @@ function render() {
         detail.events.filter((e) => e.type === 'question.raised').length,
         r.openQuestions + ' unanswered',
       ],
-      ['Budget left', r.remaining ?? '—', 'of ' + (r.budget ?? '—') + ' dispatches'],
+      ['Paused chains', r.loops.length, r.queued + ' queued inputs across the Team'],
     )
-    if (r.paused)
-      content.append(el('p', 'warning', 'Dispatch budget exhausted. Pending inputs · ' + r.queued))
   } else {
     title.append(
       el('h1', '', team.value || 'All teams'),
@@ -203,7 +203,7 @@ function render() {
   board.hidden = page !== 3
   board.replaceChildren()
   $('#tools').hidden = page === 0
-  $('#download').hidden = page !== 3
+  postKind.hidden = $('#download').hidden = page !== 3
   search.placeholder = page === 3 ? 'Search messages, topics or IDs…' : 'Filter by role, topic or ID…'
   const ctx = { ...detail, controls, posts, openTime, openBoard }
   if (page === 0 && selected) overview(ctx)
@@ -317,6 +317,7 @@ for (const picker of document.querySelectorAll('.pick select'))
   }
 search.oninput =
   participant.onchange =
+  postKind.onchange =
   category.onchange =
     () => {
       if (!loading) render()

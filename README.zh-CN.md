@@ -6,7 +6,9 @@
 
 你在一个 Codex 或 DeepSeek Harness（DSH）会话里把目标交给 Leader。成员把需要协作的结果发布到 Board。
 Teamwork 在再次唤醒同一成员时尽量复用其会话。订阅匹配时，Teamwork 直接唤醒下一个成员。
-Leader 处理分歧、向你提问并判断目标是否达成。
+当前会话以主成员（`main`）加入团队，通常承担 Leader 角色，处理分歧、向你提问并判断目标是否达成。
+进展消息对所有成员可见，不触发订阅。[Heartbeat](docs/architecture.md#heartbeat) 提醒工作中的成员同步进展，提醒 Leader 查看团队还有哪些事要推进。
+遇到反复自动唤醒时，[Loop Guard](docs/architecture.md#loop-guard) 让 Leader 单独处理可疑的订阅链，其他工作继续。
 
 [Teams](https://github.com/compforge/teams) 定义协作规范。
 Teamwork 实现了 0.3 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
@@ -171,6 +173,6 @@ dsh teamwork
 
 - 每个根会话同时激活一个 Team。Codex、DSH 和 ACP 均支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)。
   Codex 原生成员还可在保留 Board 的情况下[单独恢复故障成员](docs/sessions.md#recovering-one-member)。
-- Board、成员绑定、问题和调度预算保存在内存中，退出 Team、销毁根 Agent 或插件进程结束后失效。
+- Board、成员绑定、问题和待送达的提醒保存在内存中，退出 Team、销毁根 Agent 或插件进程结束后失效。
 - 研发流程由示例 Team 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
 - [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。

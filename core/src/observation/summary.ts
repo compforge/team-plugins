@@ -1,7 +1,11 @@
 import { memberState, type BoardMember } from '../board/index.js'
-import type { FaultReason, TeamEvent, Trigger } from './events.js'
+import type { FaultReason, Observation, TeamEvent, Trigger } from './events.js'
 
 type Queued = Extract<TeamEvent, { type: 'member.queued' }>
+type Loop = Omit<Extract<Observation, { loopId: string }>, 'type' | 'loopId'> & { id: string }
+type RecordedMember = BoardMember & { latestProgress?: string }
+type Membership = Omit<RecordedMember, 'id' | 'name' | 'role' | 'state'>
+
 interface Batch {
   role: string
   batchId: string
@@ -19,7 +23,7 @@ interface Batch {
 }
 const elapsed = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from))
 
-/** @spec Count one dispatch per batch. A fan-in must retain every trigger without inflating the budget.
+/** @spec Count one dispatch per batch. A fan-in must retain every trigger without inflating dispatch counts.
  * @case id=fan-in,desc=`two posts in one batch`,expect=`two causes and one dispatch`
  * @link docs/observation.md
  */
@@ -34,7 +38,11 @@ export function summarize(events: TeamEvent[]) {
     const activation = group.find((e) => e.type === 'team.activated')
     const definitions = new Map(activation?.roles.map((p) => [p.id, p]))
     const participants = new Map(definitions)
-    const membership = new Map<string, { joinedAt: string; lastWakeAt?: string }>()
+    const membership = new Map<string, Membership>()
+    const loops = new Map<string, Loop>()
+    let mainRole = 'leader'
+    const hasMain = activation?.roles[0]?.id === 'main'
+    if (hasMain) membership.set('main', { joinedAt: activation.time, lastActiveAt: activation.time })
     const goals: { text?: string; createdAt: string }[] = []
     const pending = new Map<string, Queued>()
     const byId = new Map<string, Batch>()
@@ -42,17 +50,35 @@ export function summarize(events: TeamEvent[]) {
     const faults = new Map<string, FaultReason>()
     const bindings = new Map<string, { backend: string; session?: string }>()
     const coordination = { inputs: 0, messages: 0, followups: 0, interrupts: 0 }
-    let remaining = activation?.budget,
-      posts = 0,
-      paused = false,
+    let posts = 0,
       closed: string | undefined
     for (const e of group) {
       if (e.type === 'member.bound' || e.type === 'member.received') {
-        const member = membership.get(e.role) ?? { joinedAt: e.time, lastWakeAt: undefined }
-        if (e.type === 'member.received') member.lastWakeAt = e.time
+        const member = membership.get(e.role) ?? { joinedAt: e.time }
+        if (e.type === 'member.received') {
+          member.lastWakeAt = e.time
+          member.lastActiveAt = e.time
+        }
         membership.set(e.role, member)
       }
+      const member = 'role' in e ? membership.get(e.role) : undefined
+      if (
+        member &&
+        (e.type === 'member.progress' ||
+          e.type === 'member.completed' ||
+          e.type === 'member.failed' ||
+          e.type === 'question.raised' ||
+          e.type.startsWith('board.'))
+      )
+        member.lastActiveAt = e.time
       switch (e.type) {
+        case 'main.cover':
+          mainRole = e.role
+          break
+        case 'board.goals':
+          goals.length = 0
+          for (const text of e.input ?? []) goals.push({ text, createdAt: e.time })
+          break
         case 'board.goal_completed':
           goals.splice(e.index, 1)
           break
@@ -92,6 +118,9 @@ export function summarize(events: TeamEvent[]) {
           faults.delete(e.role)
           bindings.delete(e.role)
           break
+        case 'member.heartbeat':
+          if (member) member.lastHeartbeatAt = e.time
+          break
         case 'member.progress': {
           const b = byId.get(e.batchId)
           if (b) b.progressAt = e.time
@@ -119,7 +148,6 @@ export function summarize(events: TeamEvent[]) {
             source,
             waitMs: inputs[0] && elapsed(inputs[0].time, e.time),
           })
-          remaining = e.remaining
           break
         }
         case 'member.received': {
@@ -142,6 +170,15 @@ export function summarize(events: TeamEvent[]) {
         }
         case 'board.published':
           posts++
+          if (e.kind === 'progress' && member) {
+            member.lastProgressAt = e.time
+            const input = e.input
+            if (input && typeof input === 'object' && 'text' in input && typeof input.text === 'string')
+              member.latestProgress = input.text
+            else delete member.latestProgress
+            const batch = e.batchId && byId.get(e.batchId)
+            if (batch) batch.progressAt = e.time
+          }
           break
         case 'question.raised':
           questions.add(e.questionId)
@@ -149,8 +186,14 @@ export function summarize(events: TeamEvent[]) {
         case 'question.answered':
           questions.delete(e.questionId)
           break
-        case 'budget.exhausted':
-          paused = true
+        case 'loop.paused': {
+          const { loopId, from, to, topic, postId, repetitions, depth } = e
+          loops.set(loopId, { id: loopId, from, to, topic, postId, repetitions, depth })
+          break
+        }
+        case 'loop.resumed':
+        case 'loop.stopped':
+          loops.delete(e.loopId)
           break
         case 'team.closed':
           closed = e.reason
@@ -158,19 +201,24 @@ export function summarize(events: TeamEvent[]) {
       }
     }
     const batches = [...byId.values()]
-    const roster: BoardMember[] = []
+    const roster: RecordedMember[] = []
     const roles = [...participants.values()].map((role) => {
       const jobs = batches.filter((b) => b.role === role.id)
       const queue = [...pending.values()].filter((e) => e.role === role.id)
       const fault = faults.get(role.id)
       const member = membership.get(role.id)
-      if (member && role.id !== 'leader') {
+      if (member) {
         const active = jobs.findLast((b) => !b.outcome)
         roster.push({
           id: role.id,
           name: role.name ?? role.id,
-          role: role.role ?? role.id,
-          ...member,
+          role: hasMain && role.id === 'main' ? mainRole : (role.role ?? role.id),
+          joinedAt: member.joinedAt,
+          lastWakeAt: member.lastWakeAt,
+          lastActiveAt: member.lastActiveAt,
+          lastProgressAt: member.lastProgressAt,
+          lastHeartbeatAt: member.lastHeartbeatAt,
+          ...(member.latestProgress !== undefined && { latestProgress: member.latestProgress }),
           state: memberState({ fault, running: !!active, receivedAt: active?.received, queue }),
         })
       }
@@ -192,9 +240,7 @@ export function summarize(events: TeamEvent[]) {
       started: first.time,
       updated: group.at(-1)!.time,
       closed,
-      paused,
-      remaining,
-      budget: activation?.budget,
+      loops: [...loops.values()],
       maxMembers: activation?.maxMembers,
       roster,
       goals,
