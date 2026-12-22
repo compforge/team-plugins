@@ -49,7 +49,7 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
       join(home, '.teamwork/config.json'),
       JSON.stringify({
         profiles: { script: command },
-        members: { 'patch-review/developer': { profile: 'script' } },
+        roles: { 'patch-review/developer': { profile: 'script' } },
       }),
     )
   }
@@ -88,17 +88,15 @@ test(
       if (sessionId !== 'leader') return
       if (turn === 1)
         return call('team_activate', { name: 'patch-review', goal: 'Inspect patch', source: 'project' })
-      if (turn === 2) return call('team_delegate', { member: 'developer', task: 'Inspect' })
+      if (turn === 2)
+        return call('team_delegate', { role: 'developer', name: 'developer', task: 'Inspect' })
     })
-    const directory = join(cwd, '.agents/teams/patch-review/members')
+    const directory = join(cwd, '.agents/teams/patch-review/roles')
     await rm(join(directory, 'developer/tools'), { recursive: true })
-    await writeFile(
-      join(directory, 'reviewer/MEMBER.md'),
-      '---\ndescription: Review\n---\nReview changes',
-    )
+    await writeFile(join(directory, 'reviewer/ROLE.md'), '---\ndescription: Review\n---\nReview changes')
     await writeFile(join(directory, 'developer/config.json'), '{"model":"small"}')
     await writeFile(
-      join(directory, 'developer/MEMBER.md'),
+      join(directory, 'developer/ROLE.md'),
       '---\ndescription: Inspect a patch\n---\nReport observations to the Leader.',
     )
     prompt(leader, 'Use patch-review')
@@ -145,7 +143,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
           if (turn === 1) return call('team_activate', { name: 'patch-review', goal: 'Export' })
           if (turn === 2) return call('board_update_goals', { goals: ['Choose time zone'] })
           if (turn === 3)
-            return call('team_delegate', { member: 'developer', instance: 'api', task: 'Build API' })
+            return call('team_delegate', { role: 'developer', name: 'api', task: 'Build API' })
           if (messages.at(-1).source?.kind === 'user' && text.includes('Use UTC')) {
             const questionId = text.match(/asks \[([a-f0-9-]+)\]/)?.[1]
             return call('team_answer', { questionId, answer: 'Use UTC' })
@@ -273,7 +271,8 @@ test(
               goal: 'Filter by date',
               source: 'project',
             })
-          if (turn === 2) return call('team_delegate', { member: 'developer', task: 'Implement' })
+          if (turn === 2)
+            return call('team_delegate', { role: 'developer', name: 'developer', task: 'Implement' })
           const last = messages.at(-1)
           if (last.source?.kind === 'user' && text.includes('UTC')) {
             const questionId = text.match(/asks \[([a-f0-9-]+)\]/)?.[1]
@@ -334,7 +333,11 @@ test('Leader can retry after an ACP handshake failure', { timeout: 20000 }, asyn
     (request) => {
       if (request.sessionId === 'leader' && request.turn > 2) {
         if (request.messages.at(-1).source?.kind === 'user' && request.text.includes('Retry now'))
-          return request.call('team_delegate', { member: 'developer', task: 'Retry implementation' })
+          return request.call('team_delegate', {
+            role: 'developer',
+            name: 'developer',
+            task: 'Retry implementation',
+          })
         return
       }
       return reviewScript(request)

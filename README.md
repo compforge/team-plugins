@@ -10,7 +10,7 @@ work to a shared Board. Teamwork reuses their sessions when possible.
 A subscription can wake another member without a Leader turn.
 
 [Teams](https://github.com/compforge/teams) defines the portable format.
-Teamwork follows draft 0.2 for local collaboration, including the
+Teamwork follows draft 0.3 for local collaboration, including the
 [Board contract](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board). [See the example](examples/patch-review/TEAM.md) ·
 [Read the architecture](docs/architecture.md)
 
@@ -21,15 +21,23 @@ Team definitions are separate. Copy the entire
 to `.agents/teams/shipyard` in a trusted project. Open a conversation there and
 ask “Use shipyard to fix the CSV date filter and verify the change.”
 
-## Choose a model or harness per role
+## Configure a role
 
-Set `{"model":"fast-model"}` in `members/steward/config.json`, replacing the
+The Leader normally names one member per role and reuses that name for
+follow-ups. Independent tasks can go to separate members. For example, use
+`researcher@acme` and `researcher@contoso` to analyze two annual reports.
+To limit the role to one person per activation, set `{"maxMembers":1}` in
+`roles/researcher/config.json`. Omitting the field leaves the choice to the Leader
+within host capacity. See [member routing](docs/architecture.md#from-an-inbox-to-a-turn).
+
+Set `{"model":"fast-model"}` in `roles/steward/config.json`, replacing the
 example with an available model ID. An optional `profile` selects a local
 ACP adapter or `native`. Omit the file or use `{}` to inherit defaults.
 
-Override either field for a role such as `shipyard/steward` in
-`~/.teamwork/config.json`. See [member profiles](docs/sessions.md#member-profiles)
-for different harnesses and versions. Only the host supplies commands.
+Override the model or profile for a role such as `shipyard/steward` in
+`~/.teamwork/config.json`. See [role profiles](docs/sessions.md#role-profiles)
+for example commands and [upgrading to draft 0.3](docs/sessions.md#upgrading-to-draft-03)
+for the directory and host settings changes. Only the host supplies commands.
 Native Codex relies on the Leader to pass the invitation's model to spawn.
 MCP cannot independently confirm the model used.
 
@@ -120,7 +128,7 @@ pnpm teamwork list
 pnpm teamwork validate ./examples/patch-review
 ```
 
-Listing reads the catalog. Validation also checks member definitions, tools
+Listing reads the catalog. Validation also checks role definitions, tools
 and subscriptions. Invalid Teams produce a nonzero exit code.
 
 `pnpm smoke:git` tests the prebuilt package in a temporary Git repository.
@@ -168,7 +176,7 @@ Install and authenticate a compatible adapter such as
 ```json
 {
   "profiles": {"coding": ["/opt/agents/bin/codex-acp"]},
-  "members": {"shipyard/developer": {"profile": "coding"}}
+  "roles": {"shipyard/developer": {"profile": "coding"}}
 }
 ```
 

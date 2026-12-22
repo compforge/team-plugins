@@ -14,7 +14,7 @@ while visible and reloads changed recordings. Use Auto-refresh to pause.
 The Inspector starts at **All teams**. Filter by Team name, Codex session,
 recorded status and time of the last event. The counters use this selection.
 Each row is a distinct activation. **Members** counts entries in its Board
-roster. **Declared roles** counts the member definitions in the Team.
+roster. **Declared roles** counts the role definitions in the Team.
 Two developers working in parallel count as two members sharing one role.
 Both counts exclude the Leader. Select a row to
 open its details, or the post count to go straight to its Board. Use

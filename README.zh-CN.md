@@ -9,7 +9,7 @@ Teamwork 在再次唤醒同一成员时尽量复用其会话。订阅匹配时�
 Leader 处理分歧、向你提问并判断目标是否达成。
 
 [Teams](https://github.com/compforge/teams) 定义协作规范。
-Teamwork 实现了 0.2 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
+Teamwork 实现了 0.3 草案的 [Board 协作契约](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.zh-CN.md#board)。
 [查看示例](examples/patch-review/TEAM.md) · [阅读运行机制](docs/architecture.md)
 
 ## 选择团队
@@ -17,14 +17,20 @@ Teamwork 实现了 0.2 草案的 [Board 协作契约](https://github.com/compfor
 Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/teams/tree/main/teams/shipyard)
 完整复制到可信项目的 `.agents/teams/shipyard`，在该项目中开启对话，试试「用 shipyard 修复 CSV 的日期过滤问题并验证改动」。
 
-## 按角色选择模型和 Harness
+## 配置角色
 
-可在 `members/steward/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
+Leader 通常为一个角色指定一位成员并取名，追加任务沿用这个名字。
+遇到相互独立的任务，例如分析两家公司的财报，可以分别派给 `researcher@acme` 和 `researcher@contoso`。
+如需在一次激活中限用一位研究员，在 `roles/researcher/config.json` 写入 `{"maxMembers":1}`。
+省略时，Leader 可在宿主能力范围内按需安排人数。详见[任务路由](docs/architecture.md#from-an-inbox-to-a-turn)。
+
+可在 `roles/steward/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
 也可以使用 `profile` 引用宿主配置的 ACP 适配器，或用 `native` 选择原生子 Agent。
 同一角色的成员共用这份配置。省略文件或填写 `{}` 时使用默认值。
 
-宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色逐字段覆盖。
-[配置示例](docs/sessions.md#member-profiles) 展示了如何指定不同版本。启动命令只写在宿主配置中。
+宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色覆盖模型或执行环境。
+[配置示例](docs/sessions.md#role-profiles) 展示了如何指定不同版本。启动命令只写在宿主配置中。
+升级到 0.3 草案时，需同步[迁移团队目录和本机配置](docs/sessions.md#upgrading-to-draft-03)。
 原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
 ## Codex 插件
@@ -105,7 +111,7 @@ pnpm teamwork list
 pnpm teamwork validate ./examples/patch-review
 ```
 
-列举时只读取团队目录信息。校验时还会检查成员定义、工具和订阅，校验失败时返回非零退出码。
+列举时只读取团队目录信息。校验时还会检查角色定义、工具和订阅，校验失败时返回非零退出码。
 
 `pnpm smoke:git` 在临时 Git 仓库中验证预构建插件。
 [分发工作流](.github/workflows/dsh.yml) 会在 PR 中执行这项检查。
@@ -147,7 +153,7 @@ dsh teamwork
 ```json
 {
   "profiles": {"coding": ["/opt/agents/bin/codex-acp"]},
-  "members": {"shipyard/developer": {"profile": "coding"}}
+  "roles": {"shipyard/developer": {"profile": "coding"}}
 }
 ```
 

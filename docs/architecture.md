@@ -66,8 +66,8 @@ change, the Leader can update Goals and separately assign the next task to
 searching leave subscriptions unchanged.
 
 A role contributes through its own `tools/*.md` files. For example, the
-[developer](../examples/patch-review/members/developer/MEMBER.md) uses
-[submit-change](../examples/patch-review/members/developer/tools/submit-change.md).
+[developer](../examples/patch-review/roles/developer/ROLE.md) uses
+[submit-change](../examples/patch-review/roles/developer/tools/submit-change.md).
 The harness binds the author and topic, validates the object against the
 writer's JSON Schema 2020-12 and appends a snapshot. Each topic has one
 writer. Invalid writes leave history and recipient queues unchanged.
@@ -94,21 +94,32 @@ cannot substitute for human approval.
 
 A role declares instructions, collaboration tools and execution settings.
 A member has a stable address and a serial inbox within one activation.
-The default address matches the role name. To split work, the Leader can call
-`team_delegate({member: "developer", instance: "api", task: "Build the API"})`
-and use `instance: "ui"` for an independent assignment. These members share
-the developer definition and the Team's Board and budget. Each keeps its own
-queue, questions and results. The host tries to isolate and reuse its session.
-If private context is lost, the Leader can point the member to Board evidence
-when assigning follow-up work. See [Codex recovery](sessions.md#recovering-one-member).
-Reuse the label for follow-ups. Labels are up to 32 lowercase letters or digits
-with optional single hyphens between groups. Choose distinct work scopes
-because the sessions may share a filesystem.
+The Leader gives each member a name. Reuse one member per role unless the
+tasks can proceed independently. For example, two reports can use separate
+researchers. A follow-up on the first report goes back to the first researcher.
 
-Board authors and member status use addresses such as `developer@api`.
-Subscriptions still target the default member once per matching post.
-To direct feedback to a named member, delegate to that label with the post ID.
-Omit the label to continue the default member.
+```js
+team_delegate({role: "researcher", name: "acme", task: "Read Acme's annual report"})
+team_delegate({role: "researcher", name: "contoso", task: "Read Contoso's annual report"})
+team_delegate({role: "researcher", name: "acme", task: "Check Acme's revenue figures"})
+```
+
+The address combines the role and name, such as `researcher@acme`. A name
+matching the role uses its short address, such as `researcher`. Other names
+use up to 32 lowercase letters or digits with single hyphens between groups.
+Use non-sensitive names because addresses appear in the Board and local history.
+
+Each role can set `maxMembers` in its [configuration](sessions.md#role-profiles).
+Teamwork reserves a slot when the first task for a name enters the queue.
+The slot lasts for the activation, even while the member is idle or faulted.
+New names over the limit are rejected before queueing. Follow-ups, answers and
+[session recovery](sessions.md#recovering-one-member) retain the same identity.
+
+The first member assigned to a role receives its subscriptions. If a post
+arrives first, Teamwork creates a member named after that role. Check
+`team_status` for assigned names, including queued work, and `board_members`
+for the members who have joined. To direct a post to another member, include
+its ID when assigning work to that member.
 
 Assignments, hints and answers all enter the same per-member queue.
 `team_delegate` acknowledges queueing. An idle member takes the pending batch.

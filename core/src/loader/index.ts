@@ -12,12 +12,15 @@ export interface Writer {
   input: Record<string, unknown>
   validate: ValidateFunction
 }
-export interface MemberConfig {
+export interface ExecutionConfig {
   profile?: string
   model?: string
 }
+export interface RoleConfig extends ExecutionConfig {
+  maxMembers?: number
+}
 export interface Role {
-  config: MemberConfig
+  config: RoleConfig
   id: string
   description: string
   instructions: string
@@ -35,7 +38,7 @@ export interface Entry {
 export interface Team extends Entry {
   authority: string
   leader: Role
-  members: Map<string, Role>
+  roles: Map<string, Role>
   warnings: string[]
 }
 
@@ -106,7 +109,7 @@ async function at<T>(path: string, load: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Discovery never reads member instructions. Equal names retain both sources. */
+/** Discovery never reads role instructions. Equal names retain both sources. */
 export async function discover(cwd: string, home = homedir()) {
   const entries: Entry[] = []
   const errors: string[] = []
@@ -194,20 +197,29 @@ async function writersFor(directory: string, filename: string, topics: Map<strin
   return writers
 }
 
-export function memberConfig(value: unknown): MemberConfig {
+export function executionConfig(value: unknown): ExecutionConfig {
   const data = mapping(value)
   for (const key of Object.keys(data)) {
-    if (key !== 'model' && key !== 'profile') throw new Error('Unknown member config field ' + key)
+    if (key !== 'model' && key !== 'profile') throw new Error('Unknown execution config field ' + key)
     required(data[key], key)
   }
   return data
+}
+
+export function roleConfig(value: unknown): RoleConfig {
+  const data = mapping(value)
+  if (!Object.hasOwn(data, 'maxMembers')) return executionConfig(data)
+  const { maxMembers, ...execution } = data
+  if (typeof maxMembers !== 'number' || !Number.isSafeInteger(maxMembers) || maxMembers < 1)
+    throw new Error('Expected a positive safe integer for maxMembers')
+  return { ...executionConfig(execution), maxMembers }
 }
 
 async function loadConfig(directory: string, filename: string) {
   const config = join(dirname(filename), 'config.json')
   return at(join(directory, config), async () => {
     const path = await optionalPath(directory, config)
-    return path ? memberConfig(JSON.parse(await contents(path))) : {}
+    return path ? roleConfig(JSON.parse(await contents(path))) : {}
   })
 }
 
@@ -241,7 +253,7 @@ export async function loadTeam(entry: Entry): Promise<Team> {
         'description',
         'skills',
         'subscribe',
-        ...(id === 'leader' ? ['name', 'spec', 'members'] : []),
+        ...(id === 'leader' ? ['name', 'spec', 'roles'] : []),
       ]
       for (const key of Object.keys(data))
         if (!allowed.includes(key)) warnings.push(`${file}: unknown field ${key}`)
@@ -262,17 +274,18 @@ export async function loadTeam(entry: Entry): Promise<Team> {
   }
   const { role: leader, data } = await role('leader', 'TEAM.md')
   const ids = await at(leader.file, async () => {
-    if (data.spec !== undefined && data.spec !== '0.2')
-      throw new Error('Unsupported Team spec (expected "0.2")')
+    if (data.spec !== undefined && data.spec !== '0.3')
+      throw new Error('Unsupported Team spec (expected "0.3")')
     if (!identifier.test(entry.name) || data.name !== entry.name) throw new Error('Invalid team name')
-    const ids = list(data.members, 'members')
+    if ('members' in data) throw new Error('Unsupported Team field members. Declare roles instead.')
+    const ids = list(data.roles, 'roles')
     if (!ids.length || ids.some((id) => id === 'leader' || !identifier.test(id)))
-      throw new Error('Invalid members')
+      throw new Error('Invalid roles')
     return ids
   })
-  const members = new Map<string, Role>()
-  for (const id of ids) members.set(id, (await role(id, `members/${id}/MEMBER.md`)).role)
-  for (const role of [leader, ...members.values()])
+  const roles = new Map<string, Role>()
+  for (const id of ids) roles.set(id, (await role(id, `roles/${id}/ROLE.md`)).role)
+  for (const role of [leader, ...roles.values()])
     for (const topic of role.subscribe)
       if (!topics.has(topic)) throw new Error(role.file + ': no writer for ' + topic)
   return {
@@ -281,7 +294,7 @@ export async function loadTeam(entry: Entry): Promise<Team> {
     directory,
     description: leader.description,
     leader,
-    members,
+    roles,
     warnings,
   }
 }

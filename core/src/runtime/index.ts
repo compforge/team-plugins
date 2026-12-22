@@ -22,6 +22,7 @@ interface Question {
 }
 interface Member {
   id: string
+  name: string
   role: Role
   queue: { id: string; text: string }[]
   batchId?: string
@@ -44,6 +45,7 @@ export class TeamRun {
   readonly id = randomUUID()
   readonly board: TeamBoard
   private readonly members = new Map<string, Member>()
+  private readonly assigned = new Map<Role, string[]>()
   private readonly questions = new Map<string, Question>()
   private readonly controller = new AbortController()
   private budget: number
@@ -61,12 +63,13 @@ export class TeamRun {
     required(goal, 'goal')
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid dispatch budget')
     this.budget = limit
-    for (const role of team.members.values()) this.addMember(role, role.id)
     this.board = new TeamBoard(
       team,
       this.controller.signal,
       (id) => this.role(id),
       () => this.roster(),
+      (role) =>
+        role === team.leader ? 'leader' : (this.assigned.get(role)?.[0] ?? this.reserve(role, role.id)),
       (id, post) => {
         const hint = `${post.by} published ${post.topic}. Read it via board_read(id="${post.id}").`
         if (id === 'leader') this.notice(hint)
@@ -99,6 +102,7 @@ export class TeamRun {
       if (!m.joinedAt) continue
       roster.push({
         id: m.id,
+        name: m.name,
         role: m.role.id,
         state: memberState(m),
         joinedAt: m.joinedAt,
@@ -107,9 +111,31 @@ export class TeamRun {
     }
     return roster
   }
-  private addMember(role: Role, id: string) {
-    this.members.set(id, { id, role, queue: [], running: false })
-    if (role.id !== id) this.record({ type: 'member.created', role: id, definition: role.id })
+  /**
+   * @spec The first assignment owns subscriptions. Queued, idle and faulted members retain their slots for this activation.
+   * @case id=queued-limit,desc=`two names before dispatch with maxMembers=1`,expect=`only the first enters the queue`
+   * @link docs/architecture.md#from-an-inbox-to-a-turn
+   */
+  private reserve(role: Role, name: string) {
+    const id = name === role.id ? name : role.id + '@' + name
+    if (this.members.has(id)) return id
+    const assigned = this.assigned.get(role) ?? []
+    const { maxMembers } = role.config
+    if (maxMembers !== undefined && assigned.length >= maxMembers)
+      throw new Error(
+        `Cannot assign ${id}: role ${role.id} reached maxMembers=${maxMembers}. Reuse ${assigned.join(', ')}.`,
+      )
+    assigned.push(id)
+    this.assigned.set(role, assigned)
+    this.members.set(id, { id, name, role, queue: [], running: false })
+    this.record({
+      type: 'member.created',
+      role: id,
+      name,
+      definition: role.id,
+      first: assigned.length === 1,
+    })
+    return id
   }
   private record(event: Observation, time?: string) {
     try {
@@ -205,30 +231,18 @@ export class TeamRun {
     return id === 'leader' ? this.team.leader : this.member(id).role
   }
 
-  /**
-   * @spec A named member keeps the declared role's permissions and a distinct serial queue. Only the default member subscribes.
-   * @case id=parallel,desc=`two assignments share one role`,expect=`independent inboxes and one subscription target`
-   * @link docs/architecture.md#from-an-inbox-to-a-turn
-   */
-  delegate(name: string, task: string, instance?: string) {
+  delegate(roleId: string, task: string, name: string) {
     this.open()
     if (this.paused) throw new Error('Dispatch budget exhausted')
-    const role = this.team.members.get(name)
-    if (!role) throw new Error('Unknown member ' + name)
+    const role = this.team.roles.get(roleId)
+    if (!role) throw new Error('Unknown role ' + roleId)
     required(task, 'task')
-    let id = name
-    if (instance !== undefined) {
-      if (
-        typeof instance !== 'string' ||
-        instance.length > 32 ||
-        !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(instance)
-      )
-        throw new Error(
-          'Expected a member instance of up to 32 lowercase letters, digits and single hyphens',
-        )
-      id += '@' + instance
-      if (!this.members.has(id)) this.addMember(role, id)
-    }
+    if (
+      name !== role.id &&
+      (typeof name !== 'string' || name.length > 32 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name))
+    )
+      throw new Error('Expected a member name of up to 32 lowercase letters, digits and single hyphens')
+    const id = this.reserve(role, name)
     this.enqueue(id, 'Leader assignment: ' + task, { kind: 'assignment' })
     return id
   }
@@ -267,6 +281,7 @@ export class TeamRun {
       questions: Object.fromEntries(this.questions),
       members: Array.from(this.members, ([id, m]) => ({
         id,
+        name: m.name,
         role: m.role.id,
         config: { ...m.role.config },
         state: memberState(m),

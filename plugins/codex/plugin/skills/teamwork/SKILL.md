@@ -36,13 +36,14 @@ result to its original assignment and revision.
    unless ACP is configured. Call team_activate with cwd, Team name, source
    and a goal safe to share. Tell the user which Team took over. Follow its
    instructions and check referenced skills against your catalog.
-3. Choose only the roles needed for this request. Use team_delegate for
-   assignments. Check board_members for joined members. Use board_update_goals
-   when the user changes near-term priorities. For independent assignments under one role,
-   use distinct instance labels such as api and ui. Reuse the same label
-   for follow-ups. Only the default member receives subscriptions, so route
-   named follow-ups explicitly with the post ID. Track handles by the full
-   member address, such as developer@api.
+3. Choose only the roles needed for this request. Call team_delegate with
+   role, name and task. Normally choose one member per role. Check team_status
+   for assigned names and board_members for joined members. Reuse the name for
+   follow-ups. Give independent tasks distinct names, such as api and ui for
+   two developers, within maxMembers. Track handles by full address, such as
+   developer@api. The first member assigned to a role receives its subscription
+   notifications. If a subscription starts a member, its name matches the role.
+   Use board_update_goals when the user changes near-term priorities.
    Check native bindings after delegation, answers, team_status and team_wait.
    Use Codex spawn_agent once per new invitation, even if it appears again.
    When spawn_agent accepts task_name, use the supplied taskName so native

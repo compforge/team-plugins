@@ -181,9 +181,9 @@ export function apply(ctx: Context) {
   )
   tool(
     'team_delegate',
-    'Assign a role. Optional instance selects a parallel member. Reuse the label for follow-ups. Only default members subscribe.',
-    { member: str, task: str, instance: optional },
-    (agent, args) => 'Queued for ' + leader(agent).delegate(args.member, args.task, args.instance),
+    'Assign work to a member by role and name. Reuse the same name for follow-ups. Choose a new name only for independent work within maxMembers.',
+    { role: str, name: str, task: str },
+    (agent, args) => 'Queued for ' + leader(agent).delegate(args.role, args.task, args.name),
   )
   tool(
     'team_ask',
