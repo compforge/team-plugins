@@ -547,7 +547,24 @@ function contextChart(lines, start, end, scale, axis) {
   )
 }
 
+// @spec Presets follow the latest observation, even when reviewing an old session.
+// @case id=partial-batch,desc=batch crosses the selected boundary,expect=zoom stays inside the range
+// @link docs/observation.md#reading-the-timeline
+export function timelineWindow(first, last, range, work, batchId) {
+  const from = range.start ?? (range.minutes ? Math.max(first, last - range.minutes * 60000) : first)
+  const to = range.end ?? last
+  const batches = work
+    .map((b) => ({ b, ...timing(b, b.updated) }))
+    .filter((item) => item.end >= from && item.start <= to)
+  const focus = batches.find(({ b }) => b.batchId === batchId)
+  const start = focus ? Math.max(from, focus.start) : from
+  const end = focus ? Math.min(to, focus.end) : to
+  return { from, to, start, end, batches, focus }
+}
+
 export function timeline({
+  range,
+  showRange,
   context,
   main,
   groups,
@@ -590,16 +607,25 @@ export function timeline({
     panel('Event timeline', small('No events recorded.'))
     return
   }
-  const batches = work.map((b) => ({ b, ...timing(b, b.updated) }))
-  const focus = batches.find(({ b }) => b.batchId === $('#tools input').value)
-  const start = focus?.start ?? Date.parse(events[0].time)
-  const lines = contextSeries(groups, label, main, context, person)
-  let end = focus?.end ?? Date.parse(events.at(-1).time)
-  if (!focus && groups.some((g) => g.active)) {
-    for (const line of lines) end = Math.max(end, line.points.at(-1)?.time ?? end)
+  const allLines = contextSeries(groups, label, main, context)
+  let last = Date.parse(events.at(-1).time)
+  if (groups.some((g) => g.active)) {
+    for (const line of allLines) last = Math.max(last, line.points.at(-1)?.time ?? last)
   }
+  const { from, to, start, end, batches, focus } = timelineWindow(
+    Date.parse(events[0].time),
+    last,
+    range,
+    work,
+    $('#tools input').value,
+  )
+  showRange(from, to)
+  const crossDay = new Date(start).toDateString() !== new Date(end).toDateString()
   const tick = (t) =>
-    clock(t) + (end - start < 10000 ? '.' + String(new Date(t).getMilliseconds()).padStart(3, '0') : '')
+    crossDay
+      ? date(t)
+      : clock(t) +
+        (end - start < 10000 ? '.' + String(new Date(t).getMilliseconds()).padStart(3, '0') : '')
   const { svg, draw } = chart(names.length * 45 + 48)
   svg.classList.add('lanes')
   const scale = (t) => 155 + 725 * Math.min(1, Math.max(0, (t - start) / Math.max(end - start, 1)))
@@ -654,6 +680,7 @@ export function timeline({
       'Select a batch to zoom or a marker to inspect events. Unfinished intervals stop at the last observation.',
     ),
   )
+  const lines = person ? contextSeries(groups, label, main, context, person) : allLines
   contextChart(lines, start, end, scale, axis)
   for (const item of batches) {
     const { b } = item
@@ -758,6 +785,8 @@ export function timeline({
   )
   const selected = events.filter(
     (e) =>
+      Date.parse(e.time) >= from &&
+      Date.parse(e.time) <= to &&
       visible(e) &&
       (match(e) ||
         (fault && e.faultId === fault.faultId) ||

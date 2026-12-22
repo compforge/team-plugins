@@ -8,7 +8,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { journal, loadPlaybook, PlaybookRun, readBoard, summarize } from '@compforge/teamwork'
 import { project, totals, playbooks } from '../web/session.js'
-import { timing } from '../web/views.js'
+import { timelineWindow, timing } from '../web/views.js'
 
 test('an in-flight subscription links its Board post to the existing batch', () => {
   const role = 'editor'
@@ -42,6 +42,47 @@ test('Timeline separates time waiting for pickup from observed work', () => {
   const received = '2026-01-01T00:01:29.600Z'
   assert.equal(timing({ ...batch, received }, updated).work, 400)
   assert.equal(timing({ started, received }, updated).end, Date.parse(updated))
+})
+
+test('Timeline presets track the latest observation and custom ranges stay fixed', () => {
+  const minute = 60000
+  const window = (end, range) => timelineWindow(100, end, range, [])
+  const recent = { minutes: 15 }
+  assert.equal(window(10 * minute, recent).start, 100)
+  assert.equal(window(20 * minute, recent).start, 5 * minute)
+  assert.equal(window(21 * minute, recent).start, 6 * minute)
+  const fixed = { start: 1000, end: 2000 }
+  assert.deepEqual(window(20 * minute, fixed), window(21 * minute, fixed))
+  assert.equal(window(20 * minute, fixed).end, 2000)
+  assert.equal(window(20 * minute, { minutes: 0 }).start, 100)
+})
+
+test('Timeline clips batch zoom to the selection, including queue overlap and empty ranges', () => {
+  const batch = (batchId, start, end, waitMs) => ({
+    batchId,
+    started: new Date(start).toISOString(),
+    finished: new Date(end).toISOString(),
+    waitMs,
+  })
+  const work = [
+    batch('before', 0, 90),
+    batch('left', 80, 130),
+    batch('queue', 220, 240, 40),
+    batch('after', 230, 260),
+  ]
+  const range = { start: 100, end: 200 }
+  const view = (focus) => timelineWindow(0, 300, range, work, focus)
+  assert.deepEqual(
+    view().batches.map(({ b }) => b.batchId),
+    ['left', 'queue'],
+  )
+  assert.equal(view('left').start, 100)
+  assert.equal(view('left').end, 130)
+  assert.equal(view('queue').start, 180)
+  assert.equal(view('queue').end, 200)
+  assert.equal(view('before').focus, undefined)
+  assert.deepEqual([view().start, view().end], [100, 200])
+  assert.deepEqual(timelineWindow(0, 300, { start: 140, end: 150 }, work).batches, [])
 })
 
 test('CLI and the loopback inspector share the same live history', { timeout: 10000 }, async (t) => {
