@@ -1,7 +1,7 @@
 {
   "name": "@compforge/dsh-teamwork",
-  "version": "0.9.0",
-  "description": "Follow a Playbook to complete a goal in DSH with optional members and a shared Board.",
+  "version": "0.10.0",
+  "description": "Follow a Playbook in DSH, delegate specialist work to members and share a Board.",
   "type": "module",
   "main": "dist/plugin.js",
   "files": [

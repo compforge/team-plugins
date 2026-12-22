@@ -26,9 +26,39 @@ test('an in-flight subscription links its Board post to the existing batch', () 
   const runs = summarize(events)
   assert.equal(runs[0].queued, 0)
   assert.deepEqual(runs[0].bySource, { assignment: 1 })
+  assert.equal(runs[0].delegation.assignments, 1)
+  assert.equal(runs[0].delegation.subscriptions, 1)
   assert.deepEqual(project({ events, runs, boards: [] }).groups[0].posts[0].batches, [
     { role, batchId: 'b', steeredAt },
   ])
+})
+
+test('Overview groups queued triggers by declared role and keeps roles covered only by Main', () => {
+  const events = [
+    { type: 'member.created', role: 'writer@api', definition: 'writer', name: 'api' },
+    { type: 'member.queued', role: 'writer@api', queueId: 'a', trigger: { kind: 'assignment' } },
+    { type: 'member.queued', role: 'writer@ui', queueId: 'b', trigger: { kind: 'assignment' } },
+    { type: 'member.queued', role: 'editor', queueId: 'c', trigger: { kind: 'subscription' } },
+    { type: 'member.queued', role: 'editor', queueId: 'd', trigger: { kind: 'answer' } },
+    { type: 'member.queued', role: 'editor', queueId: 'e' },
+    { type: 'main.cover', role: 'writer', reason: 'No slot' },
+    { type: 'main.cover', role: 'artist' },
+    { type: 'main.cover', role: 'leader' },
+  ].map((e, i) => ({ activationId: 'one', id: String(i), time: new Date(i * 1000).toISOString(), ...e }))
+  const runs = summarize(events)
+  const { delegation } = project({ events, runs, boards: [] })
+  assert.deepEqual(
+    delegation.map((r) => [r.role, r.assignments, r.subscriptions, r.covers.length, r.coverMs]),
+    [
+      ['writer', 2, 0, 1, 1000],
+      ['editor', 0, 1, 0, 0],
+      ['artist', 0, 0, 1, 1000],
+    ],
+  )
+  assert.deepEqual(
+    runs[0].delegation.byRole,
+    delegation.map(({ playbook, covers, ...r }) => ({ ...r, coverCount: covers.length })),
+  )
 })
 
 test('Timeline separates time waiting for pickup from observed work', () => {
@@ -375,7 +405,7 @@ test(
     const scope = { harness: 'codex', session: 'thread' }
     const first = new PlaybookRun(playbook, 'Original goal', host, scope)
     first.board.completeGoal('main', first.board.goals('main')[0])
-    first.cover('developer')
+    first.cover('developer', 'Backend unavailable')
     assert.match(run('thread').stdout, /patch-review\/leader\/main · main · developer · idle · Joined /)
     assert.match(run('thread', '--history').stdout, /leader\/main · developer · members · cover/)
     const message = first.board.publish('main', 'submit-change', {
@@ -506,7 +536,7 @@ test('Main Session joins Board actions to their journal entries once, even with 
   const host = { observe: (e) => events.push(e), notify() {}, log() {}, run: async () => '' }
   const first = new PlaybookRun(pb, 'First goal', host, scope)
   first.board.completeGoal('main', first.board.goals('main')[0])
-  first.cover('developer')
+  first.cover('developer', 'Backend unavailable')
   const post = first.board.report('main', 'Evidence')
   first.close()
   const second = new PlaybookRun(pb, 'Next goal', host, scope)
@@ -531,11 +561,16 @@ test('Main Session joins Board actions to their journal entries once, even with 
   const readOps = boards[0].history.filter((op) => op.zone === 'messages' && op.action === 'read')
   reads[1].time = readOps[1].time = reads[0].time
   const data = { boards, events, runs: summarize(events) }
-  const { groups, events: merged, label } = project(data)
+  const { groups, events: merged, label, delegation } = project(data)
   assert.equal(groups.length, 2)
   assert.notEqual(label(groups[0], 'main'), label(groups[1], 'main'))
   assert.equal(merged.filter((e) => e.type === 'board.published').length, 2)
-  assert.equal(merged.filter((e) => e.type === 'main.cover').length, 1)
+  const covers = merged.filter((e) => e.type === 'main.cover')
+  assert.equal(covers.length, 1)
+  assert.equal(delegation[0].covers.length, 1)
+  assert.equal(delegation[0].assignments, 1)
+  assert.equal(covers[0].reason, 'Backend unavailable')
+  assert.equal(covers[0].durationMs, Date.parse(data.runs[0].updated) - Date.parse(covers[0].time))
   assert.equal(merged.filter((e) => e.via === 'read').length, 2)
   assert.equal(merged.filter((e) => e.operation).length, boards.flatMap((b) => b.history).length)
   assert.equal(merged.find((e) => e.type === 'board.goal_completed').operation.detail.text, 'First goal')
@@ -565,6 +600,29 @@ test('Main Session joins Board actions to their journal entries once, even with 
       runs: data.runs,
     }),
     { members: 3, goals: 2, messages: 2 },
+  )
+})
+
+test('Board-only coverage uses its own activation bounds and supports older switches without a reason', () => {
+  const history = ['developer', 'editor', 'leader', 'editor'].map((role, i) => ({
+    action: 'cover',
+    role,
+    member: 'main',
+    zone: 'members',
+    activationId: i === 3 ? 'second' : 'first',
+    time: new Date(i * 1000).toISOString(),
+    detail: i ? { role } : { role, reason: 'No slot' },
+  }))
+  const board = { playbook: 'demo', members: [], messages: [], history }
+  const { events } = project({ events: [], runs: [], boards: [board] })
+  assert.deepEqual(
+    events.map((e) => [e.role, e.durationMs, e.reason]),
+    [
+      ['developer', 1000, 'No slot'],
+      ['editor', 1000, undefined],
+      ['leader', undefined, undefined],
+      ['editor', 0, undefined],
+    ],
   )
 })
 

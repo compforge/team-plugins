@@ -41,7 +41,28 @@ export function summarize(events: PlaybookEvent[]) {
     const participants = new Map(definitions)
     const membership = new Map<string, Membership>()
     const loops = new Map<string, Loop>()
+    const covers: { role: string; reason?: string; started: string; durationMs: number }[] = []
+    const byRole = new Map<
+      string,
+      { role: string; assignments: number; subscriptions: number; coverCount: number; coverMs: number }
+    >()
+    function activity(role: string) {
+      let row = byRole.get(role)
+      if (!row) {
+        row = { role, assignments: 0, subscriptions: 0, coverCount: 0, coverMs: 0 }
+        byRole.set(role, row)
+      }
+      return row
+    }
     let mainRole = 'leader'
+    function finishCover(time: string) {
+      const active = covers.at(-1)
+      if (mainRole === 'leader' || !active) return
+      active.durationMs = elapsed(active.started, time)
+      const row = activity(mainRole)
+      row.coverCount++
+      row.coverMs += active.durationMs
+    }
     const hasMain = activation?.roles[0]?.id === 'main'
     if (hasMain) membership.set('main', { joinedAt: activation.time, lastActiveAt: activation.time })
     const goals: { text?: string; createdAt: string }[] = []
@@ -74,7 +95,10 @@ export function summarize(events: PlaybookEvent[]) {
         member.lastActiveAt = e.time
       switch (e.type) {
         case 'main.cover':
+          finishCover(e.time)
           mainRole = e.role
+          if (mainRole !== 'leader')
+            covers.push({ role: e.role, reason: e.reason, started: e.time, durationMs: 0 })
           break
         case 'board.goals':
           goals.length = 0
@@ -127,14 +151,19 @@ export function summarize(events: PlaybookEvent[]) {
           if (b) b.progressAt = e.time
           break
         }
-        case 'member.queued':
+        case 'member.queued': {
+          // Count each input once, including pending and steered work, regardless of batch boundaries.
+          const role = participants.get(e.role)?.role ?? e.role?.split('@', 1)[0] ?? 'Unknown'
+          if (e.trigger?.kind === 'assignment') activity(role).assignments++
+          if (e.trigger?.kind === 'subscription') activity(role).subscriptions++
           pending.set(e.queueId, e)
           break
+        }
         case 'member.steered':
         case 'member.dispatched': {
           const inputs = e.queueIds.map((id) => pending.get(id)).filter((x) => x !== undefined)
           for (const id of e.queueIds) pending.delete(id)
-          const triggers = inputs.map((i) => i.trigger)
+          const triggers = inputs.map((i) => i.trigger).filter(Boolean)
           if (e.type === 'member.steered') {
             // Late inputs belong to the open batch and leave its original source and latency intact.
             const batch = byId.get(e.batchId)
@@ -144,7 +173,7 @@ export function summarize(events: PlaybookEvent[]) {
           }
           const kinds = new Set(triggers.map((t) => t.kind))
           const source =
-            inputs.length !== e.queueIds.length
+            triggers.length !== e.queueIds.length
               ? 'unknown'
               : kinds.size > 1
                 ? 'mixed'
@@ -247,12 +276,23 @@ export function summarize(events: PlaybookEvent[]) {
       }
     })
     const first = group[0]!
+    const updated = group.at(-1)!.time
+    finishCover(updated)
+    const activityByRole = [...byRole.values()]
     return {
       activationId: first.activationId,
       playbook: activation?.playbook,
       specHash: activation?.specHash,
       started: first.time,
-      updated: group.at(-1)!.time,
+      updated,
+      delegation: {
+        assignments: activityByRole.reduce((n, r) => n + r.assignments, 0),
+        subscriptions: activityByRole.reduce((n, r) => n + r.subscriptions, 0),
+        byRole: activityByRole,
+        coverCount: covers.length,
+        coverMs: covers.reduce((sum, c) => sum + c.durationMs, 0),
+        covers,
+      },
       closed,
       loops: [...loops.values()],
       maxMembers: activation?.maxMembers,

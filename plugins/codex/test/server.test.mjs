@@ -514,7 +514,12 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
     call('playbook_delegate', { role: 'developer', name: 'api', task: 'Fix' }),
     /maxMembers=0/,
   )
-  const dev = await call('playbook_cover', { role: 'developer' })
+  await assert.rejects(call('playbook_cover', { role: 'developer' }), /reason/)
+  await assert.rejects(call('playbook_cover', { role: 'developer', reason: '  ' }), /reason/)
+  assert.equal((await call('playbook_status')).covering, undefined)
+  const dev = await call('playbook_cover', { role: 'developer', reason: '  maxMembers=0  ' })
+  const history = await call('board_history')
+  assert.equal(history.operations.find((op) => op.action === 'cover').detail.reason, 'maxMembers=0')
   assert.match(dev.instructions, /covering developer/)
   assert.match(dev.instructions, /submit-change/)
   const post = await call('playbook_call', { name: 'submit-change', input: { text: 'candidate' } })
@@ -561,7 +566,7 @@ test('a full Playbook forwards an unmatched subscription without changing roles'
     call('playbook_delegate', { role: 'developer', name: 'ui', task: 'Fix UI' }),
     /MEMBER_QUOTA_EXCEEDED.*Playbook maxMembers=1.*developer@api.*playbook_cover/,
   )
-  await call('playbook_cover', { role: 'developer' })
+  await call('playbook_cover', { role: 'developer', reason: 'Developer backend unavailable' })
   await call('playbook_cover', { role: 'leader' })
   const restored = await call('playbook_status')
   assert.equal(restored.covering, undefined)

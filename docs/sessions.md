@@ -5,7 +5,9 @@ thread. That agent is the Leader. The user can answer a question or clarify
 the scope there without opening a member session. The Leader owns the members it
 delegates to, even when one member wakes another through the Board.
 The original conversation joins immediately as member `main`.
-Its role starts as `leader` and can change through `playbook_cover`.
+Only Main holds the implicit `leader` role. When delegation is unavailable,
+`playbook_cover` requires a brief, non-sensitive `reason` for a temporary role.
+Return to `leader` without a reason. See [delegation and coverage](architecture.md#from-an-inbox-to-a-turn).
 The host never dispatches `main` or counts it against `maxMembers`.
 
 Hosting that conversation and running a member are separate responsibilities.

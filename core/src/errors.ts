@@ -42,10 +42,10 @@ export class PlaybookError extends Error {
     const reasons = []
     if (role) reasons.push(`role ${role.id} reached maxMembers=${role.max}`)
     if (playbook) reasons.push(`Playbook maxMembers=${playbook.max}, ${playbook.used} used`)
-    const reuse = existing.length ? ` Reuse ${existing.join(', ')} when available.` : ''
+    const reuse = existing.length ? ` Reuse ${existing.join(', ')} and queue work if busy.` : ''
     return new PlaybookError(
       'MEMBER_QUOTA_EXCEEDED',
-      `Cannot assign ${target}. ${reasons.join('. ')}.${reuse} Check playbook_status or use playbook_cover.`,
+      `Cannot assign ${target}. ${reasons.join('. ')}.${reuse} Check playbook_status. Only if delegation is unavailable, use playbook_cover with a brief non-sensitive reason.`,
     )
   }
 

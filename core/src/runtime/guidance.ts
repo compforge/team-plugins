@@ -26,12 +26,11 @@ export function guidance(
       `You are covering ${role.id} in the original conversation. Use only this role's writers. Return with playbook_cover({role:"leader"}) when done.`,
     leader
       ? [
-          'As the main member you own the goal. On heartbeat, inspect goals, members and progress. Intervene only when needed. For a held subscription use playbook_resolve_loop({id,action}) to resume it once or stop it after checking the post.',
-          'Use playbook_cover({role}) to work in one role temporarily. Return to leader when done. Respect human approvals and independent checks.',
-          maxMembers === 0 &&
-            'No members can be started. Handle each required role in this conversation, even when Playbook instructions normally call for delegation.',
-          maxMembers !== 0 &&
-            'Use playbook_delegate with role, name and task. Reuse one member per role by default. Add names only for independent work. Joined members retain their slots when this Board reopens.',
+          'Only main holds the implicit Leader role. Own the goal, coordinate members and judge their results. On heartbeat, inspect goals, members and progress. Intervene only when needed. For a held subscription use playbook_resolve_loop({id,action}) to resume it once or stop it after checking the post.',
+          maxMembers === 0
+            ? 'No members can be started. Cover eligible work one role at a time with reason "Playbook maxMembers=0".'
+            : 'Delegate specialist work by default, including simple edits. Use playbook_delegate with role, name and task. Check playbook_status and reuse a suitable member, queuing work when busy. Start another for independent work within capacity. Joined members retain their slots when this Board reopens.',
+          'Use playbook_cover({role,reason}) only when delegation is unavailable, such as a zero limit, no usable member and no free slot, or an unavailable backend. Convenience is insufficient. Give a brief non-sensitive reason for Board history. Restore with playbook_cover({role:"leader"}) when done. Preserve human approvals and independent checks. Report blocked checks.',
           maxMembers !== 0 &&
             'Subscriptions wake the first assigned member or start one named after the role. If new subscribers would exceed capacity, you receive their notice and decide how to proceed.',
           'Check playbook_status for results and questions. Answer with playbook_answer, asking the user only when needed. Keep independent work moving.',

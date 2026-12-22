@@ -55,7 +55,7 @@ export type Observation =
   | { type: 'member.bound'; role: string; backend: string; session?: string }
   | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason; batchId?: string }
   | { type: 'member.recovered'; role: string; faultId: string }
-  | { type: 'main.cover'; role: string }
+  | { type: 'main.cover'; role: string; reason?: string }
   | { type: 'member.heartbeat'; role: string; batchId?: string }
   | { type: 'member.progress'; role: string; batchId: string }
   | { type: 'member.queued'; role: string; queueId: string; trigger: Trigger }

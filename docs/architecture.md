@@ -128,8 +128,9 @@ cannot substitute for human approval.
 
 A role declares instructions, collaboration tools and execution settings.
 A member keeps its address across activations and has one serial inbox per activation.
-The Leader gives each member a name. Reuse one member per role unless the
-tasks can proceed independently. For example, two reports can use separate
+Main alone holds the implicit Leader role. Delegate specialist work by default,
+including simple edits. Reuse a suitable member by name and queue work when
+busy. Start another member for independent work within capacity. For example, two reports can use separate
 researchers. A follow-up on the first report goes back to the first researcher.
 
 ```js
@@ -160,11 +161,20 @@ the notice goes to the Leader. When the remaining new subscribers cannot
 all fit, existing members still receive the post and the Leader gets one
 notice naming the unresolved roles. The Leader chooses how to use the
 remaining places. A quota error identifies the limit and any existing members
-of the requested role. Queue work for one of them, wait for availability or
-cover the task. Idle members still count. A notice never changes the active role.
+of the requested role. Queue work for a suitable member even at capacity.
+Idle members still count. A notice never changes the active role.
 
-Use `playbook_cover({role:"developer"})` for a particular task and
-`playbook_cover({role:"leader"})` to return. The same conversation takes on
+Main can cover a role temporarily only when delegation is unavailable. Examples
+include a zero limit, no usable member and no free slot, or an unavailable
+backend. Task size and convenience alone never justify coverage. The Leader
+judges whether a constraint applies. Give a brief, non-sensitive reason.
+Core rejects missing or blank reasons before changing roles.
+`playbook_cover({role:"developer", reason:"Role maxMembers=0"})` records
+the reason in Board history. Use `playbook_cover({role:"leader"})` to return
+without a reason. Report a blocked independent check when nobody else can
+perform it. Switching roles cannot make Main an independent checker.
+
+The same conversation takes on
 one role’s instructions and Board writers at a time. Switching leaves
 member assignments intact and has no effect on future routing after
 returning. Human approvals and independent checks still apply. Check
@@ -182,7 +192,7 @@ same code in brackets so text-only hosts preserve it.
 | --- | --- |
 | `GOAL_QUOTA_EXCEEDED` | Finish an existing goal before adding another. |
 | `UNKNOWN_GOAL` | Read the exact open entry from `board_goals`. |
-| `MEMBER_QUOTA_EXCEEDED` | Check the Playbook or role limit, reuse a member in that role or cover the task. |
+| `MEMBER_QUOTA_EXCEEDED` | Check the limit and queue work for an existing member. Cover only if delegation is unavailable. |
 | `SUSPECTED_LOOP` | Read the cited post and check `playbook_status.loops` for held notifications. |
 | `UNKNOWN_LOOP` | Refresh the list before resolving a hold. |
 | `UNKNOWN_ROLE` | Choose a role declared by the active Playbook. |

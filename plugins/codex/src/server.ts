@@ -28,7 +28,7 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.13.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.14.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -111,7 +111,7 @@ class Activation {
       { run: this.run, id: 'main' },
       skills(this.run.role('main')),
       (this.native
-        ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and playbook_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call playbook_join then playbook_next. Resume only listed idle children with playbook_next. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
+        ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after delegation, answers and playbook_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call playbook_join then playbook_next. Resume only listed idle children with playbook_next. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
         : '') +
         'Invoke your declared write tools via playbook_call({name, input}). Wait for required work with playbook_wait. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
     )
@@ -263,12 +263,12 @@ server.registerTool(
   'playbook_cover',
   {
     description:
-      'Leader only. Temporarily act in one role in this conversation. Use leader to restore your own tools.',
-    inputSchema: z.strictObject({ role: str }),
+      'Main only. Cover a role temporarily only when delegation is unavailable. Give a brief non-sensitive reason for Board history. Restore leader without a reason.',
+    inputSchema: z.strictObject({ role: str, reason: str.optional() }),
   },
-  ({ role }, ctx) => {
+  ({ role, reason }, ctx) => {
     const seat = active(ctx)
-    seat.run.cover(role)
+    seat.run.cover(role, reason)
     return output({ role, instructions: seat.instructions() })
   },
 )
@@ -276,7 +276,7 @@ server.registerTool(
   'playbook_delegate',
   {
     description:
-      'Assign work to a member by role and name. Reuse the same name for follow-ups. Choose a new name only for independent work within maxMembers.',
+      'Delegate specialist work by default. Reuse a suitable member by role and name, queuing work if busy. Choose a new name only for independent work within maxMembers.',
     inputSchema: z.strictObject({ role: str, name: str, task: str }),
   },
   ({ role, name, task }, ctx) => {

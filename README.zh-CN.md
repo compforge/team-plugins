@@ -6,11 +6,11 @@
 
 Teamwork 让 Codex 和 DeepSeek Harness（DSH）按 Playbook 持续推进工作，直到完成。
 Playbook 记录一类工作怎么做、什么时候需要人参与。直接与你对话的 Agent 对结果负责，
-可以独立完成任务，也可以按需邀请其他成员。
+默认将专业工作委派给相应角色的成员，简单修改也一样。
 
 成员把需要协作的结果发布到 Board。
 Teamwork 在再次唤醒同一成员时尽量复用其会话。订阅匹配时，Teamwork 直接唤醒下一个成员。
-当前会话以主成员（`main`）加入团队，通常承担 Leader 角色，处理分歧、向你提问并判断目标是否达成。
+当前会话以主成员（`main`）加入团队。只有主成员可以担任隐含的 Leader 角色，负责处理分歧、向你提问并判断目标是否达成。
 进展消息对所有成员可见，不触发订阅。[Heartbeat](docs/architecture.md#heartbeat) 提醒工作中的成员同步进展，提醒 Leader 查看团队还有哪些事要推进。
 遇到反复自动唤醒时，[Loop Guard](docs/architecture.md#loop-guard) 让 Leader 单独处理可疑的订阅链，其他工作继续。
 
@@ -29,11 +29,11 @@ Teamwork 在项目目录和用户主目录下查找 `.agents/playbooks/<name>/PL
 
 ## 配置角色
 
-Leader 通常为一个角色指定一位成员并取名，追加任务沿用这个名字。
+Leader 优先复用合适的已有成员，成员忙时将后续任务排队。
 遇到相互独立的任务，例如分析两家公司的财报，可以分别派给 `researcher@acme` 和 `researcher@contoso`。
 在 `PLAYBOOK.md` 同级的 `config.json` 中写入 `{"maxMembers":10}`，每块 Board 各角色合计最多 10 位成员，Leader 不计入。
 另在 `roles/researcher/config.json` 写入 `{"maxMembers":1}`，则其中最多有一位研究员。
-省略某一层上限时，该层不限人数。设为 0 时，该范围内不启动成员。Leader 可以根据当前任务[临时顶岗](docs/architecture.md#from-an-inbox-to-a-turn)。
+省略某一层上限时，该层不限人数。设为 0 时，该范围内不启动成员。只有在确实无法委派时，主成员才[临时顶岗](docs/architecture.md#from-an-inbox-to-a-turn)，并在 Board 历史中记录原因。独立检查要求仍然有效。
 
 Playbook 配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个，初始目标也计入。
 达到上限后，Leader 须先完成并移除已有目标，再添加新目标。

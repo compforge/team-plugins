@@ -16,7 +16,7 @@ import {
   metrics,
 } from './ui.js'
 
-export function overview({ groups, label, events, batches, openTime, openBoard, harness }) {
+export function overview({ groups, label, events, batches, delegation, openTime, openBoard, harness }) {
   const boards = groups.filter((g) => g.board)
   const loops = groups.flatMap((g) => (g.active?.loops ?? []).map((loop) => ({ g, loop })))
   const count = (type) => events.filter((e) => e.type === type).length
@@ -33,6 +33,40 @@ export function overview({ groups, label, events, batches, openTime, openBoard, 
       recorded ? count('member.failed') + ' failed batches' : 'No runtime recording',
     ],
   )
+  if (delegation.length) {
+    const recordedPlaybooks = new Set(groups.filter((g) => g.runs.length).map((g) => g.playbook))
+    const reasons = (r) =>
+      r.covers.length
+        ? detail(
+            r.playbook + '/' + r.role,
+            [r.covers.length + ' · ' + duration(r.coverMs)],
+            ...r.covers.map((e) =>
+              el(
+                'div',
+                'row',
+                button(date(e.time), () => openTime(null, e.id)),
+                small(duration(e.durationMs)),
+                e.reason ?? 'Reason not recorded',
+              ),
+            ),
+          )
+        : '0'
+    panel(
+      'Delegation',
+      table(
+        ['Playbook', 'Role', 'Direct assignments', 'Subscription wakeups', 'Main coverage · duration'],
+        delegation.map((r) => {
+          const counts = recordedPlaybooks.has(r.playbook)
+            ? [r.assignments, r.subscriptions]
+            : ['—', '—']
+          return [r.playbook, role(r.role), ...counts, reasons(r)]
+        }),
+      ),
+      small(
+        'Assignments and wakeups count recorded queue entries. Expand coverage for reasons and Timeline links.',
+      ),
+    )
+  }
   if (boards.length)
     panel(
       'Open goals',
@@ -398,6 +432,28 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
     }
   })
 }
+function coverSummary(e) {
+  return e.role === 'leader'
+    ? 'Returned to Leader'
+    : [e.role, duration(e.durationMs), e.reason ?? 'Reason not recorded'].join(' · ')
+}
+
+function eventSummary(e) {
+  if (e.type === 'main.cover') return coverSummary(e)
+  if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.topic].filter(Boolean).join(' · ')
+  if (e.operation) {
+    const { zone, action, detail } = e.operation
+    return [zone, action, detail?.text ?? e.topic ?? detail?.role].filter(Boolean).join(' · ')
+  }
+  if (e.type === 'user.input') return humanPreview(e)
+  if (e.loopId)
+    return [e.from + ' → ' + e.to, e.topic, e.repetitions + ' repetitions', 'depth ' + e.depth].join(
+      ' · ',
+    )
+  if (e.action) return '→ ' + e.role + ' · ' + e.action
+  return e.topic ?? e.reason ?? short(e.batchId) ?? ''
+}
+
 function humanPreview(e) {
   if (typeof e.input !== 'string') return 'Text not recorded'
   const text = e.input.trim().replace(/\s+/g, ' ')
@@ -800,7 +856,9 @@ export function timeline({
         ? humanPreview(e)
         : e.loopId
           ? e.type + ' · ' + e.topic
-          : (e.action ?? e.topic ?? e.reason ?? e.type)
+          : e.type === 'main.cover'
+            ? coverSummary(e)
+            : (e.action ?? e.topic ?? e.reason ?? e.type)
     interactive(dot, tick(time) + ' · ' + title, () => openTime(null, e.faultId ?? e.loopId ?? e.id))
   }
   const box = panel('Event timeline')
@@ -824,28 +882,9 @@ export function timeline({
   if (!selected.length) box.append(small('No matching events.'))
   for (const e of selected) {
     const ids = e.postIds ?? [e.postId ?? e.trigger?.postId].filter(Boolean)
-    const summary = e.operation
-      ? [
-          e.operation.zone,
-          e.operation.action,
-          e.operation.detail?.text ?? e.topic ?? e.operation.detail?.role,
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : e.type === 'user.input'
-        ? humanPreview(e)
-        : e.loopId
-          ? [e.from + ' → ' + e.to, e.topic, e.repetitions + ' repetitions', 'depth ' + e.depth].join(
-              ' · ',
-            )
-          : e.type === 'main.cover'
-            ? e.role
-            : e.action
-              ? '→ ' + e.role + ' · ' + e.action
-              : (e.topic ?? e.trigger?.topic ?? e.trigger?.kind ?? e.reason ?? short(e.batchId) ?? '')
     const row = detail(
       e.id,
-      [el('time', '', date(e.time)), role(who(e)), e.type, small(summary)],
+      [el('time', '', date(e.time)), role(who(e)), e.type, small(eventSummary(e))],
       ...ids
         .filter((id) => byName.get(e.playbook).board?.messages.some((m) => m.id === id))
         .map((id) => button('Board · ' + short(id), () => openBoard(byName.get(e.playbook), id))),

@@ -5,6 +5,7 @@ import {
   type PlaybookEvent,
   type Trigger,
 } from '../observation/events.js'
+import { redactFreeText } from '../observation/store.js'
 import { Heartbeat, reviewReminder, progressReminder } from './heartbeat.js'
 import { LoopGuard, ancestry, type Trace } from './loop-guard.js'
 import { PlaybookError } from '../errors.js'
@@ -570,15 +571,27 @@ export class PlaybookRun {
 
   /**
    * @spec Only an explicit Leader switch selects a covered role's writers. Receiving a post never changes the selection.
+   * @spec Require a reason before changing writers. Only the Leader can judge whether delegation is feasible.
+   * @link docs/architecture.md#from-an-inbox-to-a-turn
    * @case id=restore-leader,desc=`switch back to leader`,expect=`covered tools are no longer available`
    */
-  cover(roleId: string) {
+  cover(roleId: string, reason?: string) {
     this.open()
     const role = roleId === 'leader' ? this.playbook.leader : this.playbook.roles.get(roleId)
     if (!role) throw PlaybookError.unknownRole(roleId)
+    const detail =
+      role === this.playbook.leader
+        ? { role: roleId }
+        : {
+            role: roleId,
+            reason: redactFreeText(
+              required(reason, 'reason explaining why delegation is unavailable').trim(),
+            ),
+          }
+    const time = new Date().toISOString()
     this.main.role = role
-    this.operation(this.main, 'members', 'cover', { role: roleId })
-    this.record({ type: 'main.cover', role: roleId })
+    this.operation(this.main, 'members', 'cover', detail, time)
+    this.record({ type: 'main.cover', ...detail }, time)
     this.host.log('leader role', roleId)
     return role
   }
