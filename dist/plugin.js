@@ -312,8 +312,8 @@ var PlaybookError = class _PlaybookError extends Error {
       reasons.push(`role ${role.id} reached maxMembers=${role.max}`);
     if (playbook)
       reasons.push(`Playbook maxMembers=${playbook.max}, ${playbook.used} used`);
-    const reuse = existing.length ? ` Reuse ${existing.join(", ")} when available.` : "";
-    return new _PlaybookError("MEMBER_QUOTA_EXCEEDED", `Cannot assign ${target}. ${reasons.join(". ")}.${reuse} Check playbook_status or use playbook_cover.`);
+    const reuse = existing.length ? ` Reuse ${existing.join(", ")} and queue work if busy.` : "";
+    return new _PlaybookError("MEMBER_QUOTA_EXCEEDED", `Cannot assign ${target}. ${reasons.join(". ")}.${reuse} Check playbook_status. Only if delegation is unavailable, use playbook_cover with a brief non-sensitive reason.`);
   }
   static suspectedLoop(path) {
     return new _PlaybookError("SUSPECTED_LOOP", path);
@@ -359,6 +359,21 @@ function activationEvent(playbook) {
       ...config2
     }))
   };
+}
+
+// ../../core/dist/observation/store.js
+function redactText(value) {
+  return value.replace(/tw-[a-zA-Z0-9]{6}\.[a-f0-9-]{36}/g, "[invitation]").replace(/Bearer\s+[^\s"']+/gi, "Bearer [redacted]");
+}
+var promptKey = /\b(?:\w+_)?(?:api[-_]?key|secret[-_]?access[-_]?key|(?:access|refresh)[-_]?token|token|password|secret)/;
+var assignment = String.raw`${promptKey.source}\s*[:=]`;
+var quotedAssignment = String.raw`(?:"${promptKey.source}"|'${promptKey.source}')\s*[:=]`;
+var nextKey = String.raw`(?:[\s[{]+${assignment}|[\s[{]*${quotedAssignment})`;
+var quotedValue = /"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?/;
+var bareValue = String.raw`(?:\\.|[^\s,;\\&]|[,;&](?!\s|$|${assignment}|${nextKey}))+`;
+var promptCredential = new RegExp(String.raw`(${promptKey.source}["']?\s*[:=](?!${nextKey})\s*)(?:bearer\s+)?(?:${quotedValue.source}|${bareValue})`, "gis");
+function redactFreeText(text) {
+  return redactText(text.replace(promptCredential, "$1[redacted]"));
 }
 
 // ../../core/dist/runtime/heartbeat.js
@@ -1239,16 +1254,23 @@ var PlaybookRun = class {
   }
   /**
    * @spec Only an explicit Leader switch selects a covered role's writers. Receiving a post never changes the selection.
+   * @spec Require a reason before changing writers. Only the Leader can judge whether delegation is feasible.
+   * @link docs/architecture.md#from-an-inbox-to-a-turn
    * @case id=restore-leader,desc=`switch back to leader`,expect=`covered tools are no longer available`
    */
-  cover(roleId) {
+  cover(roleId, reason) {
     this.open();
     const role = roleId === "leader" ? this.playbook.leader : this.playbook.roles.get(roleId);
     if (!role)
       throw PlaybookError.unknownRole(roleId);
+    const detail = role === this.playbook.leader ? { role: roleId } : {
+      role: roleId,
+      reason: redactFreeText(required(reason, "reason explaining why delegation is unavailable").trim())
+    };
+    const time = (/* @__PURE__ */ new Date()).toISOString();
     this.main.role = role;
-    this.operation(this.main, "members", "cover", { role: roleId });
-    this.record({ type: "main.cover", role: roleId });
+    this.operation(this.main, "members", "cover", detail, time);
+    this.record({ type: "main.cover", ...detail }, time);
     this.host.log("leader role", roleId);
     return role;
   }
@@ -1458,10 +1480,9 @@ function guidance({ run, id }, skills, waiting = "When only waiting remains, end
     maxMembers !== void 0 && `Playbook maxMembers=${maxMembers} across all roles, excluding the Leader. Assignments and subscription wakeups share this limit.`,
     covering && `You are covering ${role.id} in the original conversation. Use only this role's writers. Return with playbook_cover({role:"leader"}) when done.`,
     leader ? [
-      "As the main member you own the goal. On heartbeat, inspect goals, members and progress. Intervene only when needed. For a held subscription use playbook_resolve_loop({id,action}) to resume it once or stop it after checking the post.",
-      "Use playbook_cover({role}) to work in one role temporarily. Return to leader when done. Respect human approvals and independent checks.",
-      maxMembers === 0 && "No members can be started. Handle each required role in this conversation, even when Playbook instructions normally call for delegation.",
-      maxMembers !== 0 && "Use playbook_delegate with role, name and task. Reuse one member per role by default. Add names only for independent work. Joined members retain their slots when this Board reopens.",
+      "Only main holds the implicit Leader role. Own the goal, coordinate members and judge their results. On heartbeat, inspect goals, members and progress. Intervene only when needed. For a held subscription use playbook_resolve_loop({id,action}) to resume it once or stop it after checking the post.",
+      maxMembers === 0 ? 'No members can be started. Cover eligible work one role at a time with reason "Playbook maxMembers=0".' : "Delegate specialist work by default, including simple edits. Use playbook_delegate with role, name and task. Check playbook_status and reuse a suitable member, queuing work when busy. Start another for independent work within capacity. Joined members retain their slots when this Board reopens.",
+      'Use playbook_cover({role,reason}) only when delegation is unavailable, such as a zero limit, no usable member and no free slot, or an unavailable backend. Convenience is insufficient. Give a brief non-sensitive reason for Board history. Restore with playbook_cover({role:"leader"}) when done. Preserve human approvals and independent checks. Report blocked checks.',
       maxMembers !== 0 && "Subscriptions wake the first assigned member or start one named after the role. If new subscribers would exceed capacity, you receive their notice and decide how to proceed.",
       "Check playbook_status for results and questions. Answer with playbook_answer, asking the user only when needed. Keep independent work moving.",
       `Use board_add_goal({text}) for shared goals (maxGoals=${run.board.maxGoals}). At capacity, finish existing work first. Use board_complete_goal({text,createdAt}) only after completion. Goal updates do not wake members.`,
@@ -1483,15 +1504,6 @@ function guidance({ run, id }, skills, waiting = "When only waiting remains, end
     role.instructions
   ].filter(Boolean).join("\n\n");
 }
-
-// ../../core/dist/observation/store.js
-var promptKey = /\b(?:\w+_)?(?:api[-_]?key|secret[-_]?access[-_]?key|(?:access|refresh)[-_]?token|token|password|secret)/;
-var assignment = String.raw`${promptKey.source}\s*[:=]`;
-var quotedAssignment = String.raw`(?:"${promptKey.source}"|'${promptKey.source}')\s*[:=]`;
-var nextKey = String.raw`(?:[\s[{]+${assignment}|[\s[{]*${quotedAssignment})`;
-var quotedValue = /"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?/;
-var bareValue = String.raw`(?:\\.|[^\s,;\\&]|[,;&](?!\s|$|${assignment}|${nextKey}))+`;
-var promptCredential = new RegExp(String.raw`(${promptKey.source}["']?\s*[:=](?!${nextKey})\s*)(?:bearer\s+)?(?:${quotedValue.source}|${bareValue})`, "gis");
 
 // ../acp/dist/index.js
 import { randomUUID as randomUUID4 } from "node:crypto";
@@ -2281,15 +2293,15 @@ function apply(ctx) {
   );
   tool(
     "playbook_cover",
-    'Temporarily cover one role in this conversation without spawning a member. Use role "leader" to restore Leader instructions and writers.',
-    { role: str2 },
+    "Main only. Cover a role temporarily only when delegation is unavailable. Give a brief non-sensitive reason for Board history. Restore leader without a reason.",
+    { role: str2, reason: optional },
     async (agent, args, signal) => {
       const run = leader(agent);
       const target = args.role === "leader" ? run.playbook.leader : run.playbook.roles.get(args.role);
       const info2 = target ? await skills(agent, target) : "";
       signal.throwIfAborted();
       if (leader(agent) !== run) throw new Error("Inactive Playbook binding");
-      const role = run.cover(args.role);
+      const role = run.cover(args.role, args.reason);
       roleSkills.set(agent, info2);
       expose(agent);
       return { role: role.id, skills: info2 };
@@ -2297,7 +2309,7 @@ function apply(ctx) {
   );
   tool(
     "playbook_delegate",
-    "Assign work to a member by role and name. Reuse the same name for follow-ups. Choose a new name only for independent work within maxMembers.",
+    "Delegate specialist work by default. Reuse a suitable member by role and name, queuing work if busy. Choose a new name only for independent work within maxMembers.",
     { role: str2, name: str2, task: str2 },
     (agent, args) => "Queued for " + leader(agent).delegate(args.role, args.task, args.name)
   );
