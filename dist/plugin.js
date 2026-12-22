@@ -268,7 +268,7 @@ async function loadTeam(entry) {
     if ("members" in data)
       throw new Error("Unsupported Team field members. Declare roles instead.");
     const ids2 = list(data.roles, "roles");
-    if (!ids2.length || ids2.some((id) => id === "leader" || !identifier.test(id)))
+    if (!ids2.length || ids2.some((id) => id === "leader" || id === "main" || !identifier.test(id)))
       throw new Error("Invalid roles");
     return ids2;
   });
@@ -315,8 +315,11 @@ var TeamError = class _TeamError extends Error {
     const reuse = existing.length ? ` Reuse ${existing.join(", ")} when available.` : "";
     return new _TeamError("MEMBER_QUOTA_EXCEEDED", `Cannot assign ${target}. ${reasons.join(". ")}.${reuse} Check team_status or use team_cover.`);
   }
-  static dispatchBudget() {
-    return new _TeamError("DISPATCH_BUDGET_EXHAUSTED", "Dispatch budget exhausted. Queued work is paused. Inspect team_status and report the blocker.");
+  static suspectedLoop(path) {
+    return new _TeamError("SUSPECTED_LOOP", path);
+  }
+  static unknownLoop(id) {
+    return new _TeamError("UNKNOWN_LOOP", `No pending loop ${id}. Check team_status for held notifications.`);
   }
   static unknownRole(id) {
     return new _TeamError("UNKNOWN_ROLE", `Unknown role ${id}. Use a role declared by the active Team.`);
@@ -328,7 +331,7 @@ var TeamError = class _TeamError extends Error {
 
 // ../../core/dist/observation/events.js
 import { createHash } from "node:crypto";
-function activationEvent(team, limit) {
+function activationEvent(team) {
   const roles = [team.leader, ...team.roles.values()];
   const definition2 = roles.map(({ id, description, instructions, skills, subscribe, config: config2, writers }) => ({
     id,
@@ -349,17 +352,96 @@ function activationEvent(team, limit) {
     type: "team.activated",
     team: team.name,
     specHash,
-    budget: limit,
     maxMembers: team.config.maxMembers,
-    roles: roles.map(({ id, subscribe, config: config2 }) => ({ id, subscribe, ...config2 }))
+    roles: roles.map(({ id, subscribe, config: config2 }) => ({
+      id: id === "leader" ? "main" : id,
+      subscribe,
+      ...config2
+    }))
   };
 }
 
+// ../../core/dist/runtime/heartbeat.js
+var Heartbeat = class {
+  lastActiveAt;
+  lastProgressAt;
+  lastHeartbeatAt;
+  reviewedAt;
+  pending = false;
+  deliveredAt = 0;
+  due(startedAt, now, main) {
+    const baseline = Math.max(Date.parse(startedAt), this.deliveredAt, Date.parse((main ? this.reviewedAt : this.lastProgressAt) ?? startedAt), Date.parse(this.lastHeartbeatAt ?? startedAt));
+    return !this.pending && now - baseline >= 10 * 6e4;
+  }
+  times() {
+    return {
+      lastActiveAt: this.lastActiveAt,
+      lastProgressAt: this.lastProgressAt,
+      lastHeartbeatAt: this.lastHeartbeatAt
+    };
+  }
+};
+var reviewReminder = "Team heartbeat: review open goals, members and their progress. Check questions and missing updates. While covering, remember the wider team. Act only where needed.";
+var progressReminder = "Team heartbeat: check your assignment. Share meaningful progress with team_progress using text, or raise a blocker with team_ask.";
+
+// ../../core/dist/runtime/loop-guard.js
+import { randomUUID } from "node:crypto";
+function ancestry(batch) {
+  let merged;
+  for (const { trace } of batch) {
+    if (!trace)
+      continue;
+    merged ??= { depth: 0, counts: /* @__PURE__ */ new Map() };
+    merged.depth = Math.max(merged.depth, trace.depth);
+    for (const [edge, n] of trace.counts)
+      merged.counts.set(edge, Math.max(n, merged.counts.get(edge) ?? 0));
+  }
+  return merged;
+}
+var LoopGuard = class {
+  emit;
+  held = /* @__PURE__ */ new Map();
+  constructor(emit) {
+    this.emit = emit;
+  }
+  pending() {
+    return Array.from(this.held.values(), ({ loop }) => ({ ...loop }));
+  }
+  follow(parent, to, trigger, hint) {
+    const { by: from, topic, postId } = trigger;
+    const edge = JSON.stringify([from, topic, to]);
+    const counts = new Map(parent?.counts);
+    const repetitions = (counts.get(edge) ?? 0) + 1;
+    counts.set(edge, repetitions);
+    const depth = (parent?.depth ?? 0) + 1;
+    const pause = repetitions >= 5 || depth >= 20;
+    if (pause || repetitions === 3) {
+      const loop = { id: randomUUID(), from, to, topic, postId, repetitions, depth };
+      if (pause)
+        this.held.set(loop.id, { loop, trigger, hint });
+      this.emit(pause ? "paused" : "warning", loop);
+      if (pause)
+        return;
+    }
+    return { counts, depth };
+  }
+  resolve(id, action) {
+    const pending = this.held.get(id);
+    if (!pending)
+      throw TeamError.unknownLoop(id);
+    if (action !== "resume" && action !== "stop")
+      throw new Error("Expected resume or stop");
+    this.held.delete(id);
+    this.emit(action === "resume" ? "resumed" : "stopped", pending.loop);
+    return action === "resume" ? pending : void 0;
+  }
+};
+
 // ../../core/dist/runtime/index.js
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 
 // ../../core/dist/board/index.js
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 function memberState(member) {
   if (member.fault)
     return "faulted";
@@ -401,6 +483,9 @@ var TeamBoard = class {
     this.record({ type: "board.read", role: id, via: "members", postIds: [] });
     return this.roster();
   }
+  get hasGoals() {
+    return this.openGoals.length > 0;
+  }
   goals(id) {
     this.role(id);
     this.record({ type: "board.read", role: id, via: "goals", postIds: [] });
@@ -412,7 +497,7 @@ var TeamBoard = class {
    */
   addGoal(id, text) {
     this.role(id);
-    if (id !== "leader")
+    if (id !== "main")
       throw new Error("Only the Leader can add Board goals");
     required(text, "goal");
     if (this.openGoals.length >= this.maxGoals)
@@ -425,7 +510,7 @@ var TeamBoard = class {
   }
   completeGoal(id, goal) {
     this.role(id);
-    if (id !== "leader")
+    if (id !== "main")
       throw new Error("Only the Leader can complete Board goals");
     const index = this.openGoals.findIndex((g) => g.createdAt === goal.createdAt && g.text === goal.text);
     if (index < 0)
@@ -443,33 +528,54 @@ var TeamBoard = class {
       const issue = tool.validate.errors?.[0];
       throw new Error(name2 + " " + (issue?.instancePath ?? "") + " " + (issue?.message ?? "invalid input"));
     }
-    const post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) };
-    if (id === "leader" && role.id !== "leader")
-      post.asRole = role.id;
+    const post = this.post(id, role, "collaboration", tool.topic, input);
     const roles = [...this.topics.get(post.topic)];
     this.reserveSubscribers(roles.filter((role2) => !this.subscriber(role2)));
     const recipients = /* @__PURE__ */ new Map();
     for (const target of roles) {
-      const recipient = this.subscriber(target) ?? "leader";
+      const recipient = this.subscriber(target) ?? "main";
       if (recipient === id && target === role)
         continue;
       const matches = recipients.get(recipient) ?? [];
       matches.push(target.id);
       recipients.set(recipient, matches);
     }
+    this.append(post, [...recipients.keys()]);
+    for (const [recipient, roles2] of recipients)
+      this.deliver(recipient, post, roles2);
+    return structuredClone(post);
+  }
+  /** @spec A progress report is readable by all members and never routed to topic subscribers. */
+  report(id, text) {
+    const post = this.post(id, this.role(id), "progress", "progress", { text: required(text, "text") });
+    this.append(post, []);
+    return structuredClone(post);
+  }
+  post(id, role, kind, topic, input) {
+    const post = {
+      id: randomUUID2(),
+      by: id,
+      kind,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+      topic,
+      input: structuredClone(input)
+    };
+    if (id === "main" && role.id !== "leader")
+      post.asRole = role.id;
+    return post;
+  }
+  append(post, subscribers) {
     this.posts.set(post.id, post);
     this.record({
       type: "board.published",
-      role: id,
+      kind: post.kind,
+      role: post.by,
       asRole: post.asRole,
       postId: post.id,
       topic: post.topic,
       input: post.input,
-      subscribers: [...recipients.keys()]
-    });
-    for (const [recipient, roles2] of recipients)
-      this.deliver(recipient, post, roles2);
-    return structuredClone(post);
+      subscribers
+    }, post.createdAt);
   }
   read(id, message) {
     this.role(id);
@@ -481,7 +587,7 @@ var TeamBoard = class {
   }
   subscriptions(id) {
     const role = this.role(id);
-    if (id !== "leader")
+    if (id !== "main")
       return this.subscriber(role) === id ? [...role.subscribe] : [];
     const subscriptions = [];
     for (const [topic, roles] of this.topics)
@@ -489,9 +595,9 @@ var TeamBoard = class {
         subscriptions.push(topic);
     return subscriptions;
   }
-  list(id, topic, after, query) {
+  list(id, topic, after, query, kind, member) {
     const subscriptions = this.subscriptions(id);
-    if (topic !== void 0 && !this.topics.has(topic))
+    if (topic !== void 0 && topic !== "progress" && !this.topics.has(topic))
       throw new Error("Unknown Board topic");
     if (after !== void 0 && !this.posts.has(after))
       throw new Error("Unknown Board cursor");
@@ -505,6 +611,10 @@ var TeamBoard = class {
           skipping = false;
         continue;
       }
+      if (kind && post.kind !== kind)
+        continue;
+      if (member && post.by !== member)
+        continue;
       if (topic && post.topic !== topic)
         continue;
       if (needle && !JSON.stringify(post).toLowerCase().includes(needle))
@@ -538,34 +648,53 @@ var TeamRun = class {
   team;
   goal;
   host;
-  id = randomUUID2();
+  id = randomUUID3();
   board;
   members = /* @__PURE__ */ new Map();
   assigned = /* @__PURE__ */ new Map();
   questions = /* @__PURE__ */ new Map();
   controller = new AbortController();
-  covering;
-  budget;
-  paused = false;
+  main;
+  loops = new LoopGuard((action, loop) => {
+    const { id, ...edge } = loop;
+    this.record({ type: `loop.${action}`, loopId: id, ...edge });
+    this.host.log("loop " + action, id);
+    if (action === "warning" || action === "paused") {
+      const next = action === "paused" ? `Notification held. Use team_resolve_loop with id ${id} and action resume or stop.` : "Review the latest reports and intervene if needed.";
+      this.notice(TeamError.suspectedLoop(`${loop.from} \u2192 ${loop.topic} \u2192 ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`).message);
+    }
+  });
+  get covering() {
+    return this.main.role === this.team.leader ? void 0 : this.main.role;
+  }
   dirty = false;
   scheduled = false;
   pendingNotices = [];
-  constructor(team, goal, host, limit = 32) {
+  constructor(team, goal, host) {
     this.team = team;
     this.goal = goal;
     this.host = host;
     required(goal, "goal");
-    if (!Number.isSafeInteger(limit) || limit < 1)
-      throw new Error("Invalid dispatch budget");
-    this.budget = limit;
+    const joinedAt = (/* @__PURE__ */ new Date()).toISOString();
+    this.main = {
+      id: "main",
+      name: "main",
+      role: team.leader,
+      joinedAt,
+      queue: [],
+      running: false,
+      heartbeat: new Heartbeat()
+    };
+    this.main.heartbeat.lastActiveAt = joinedAt;
+    this.members.set(this.main.id, this.main);
     this.board = new TeamBoard(team, this.controller.signal, (id) => this.role(id), () => this.roster(), (role) => {
       if (role === team.leader)
-        return "leader";
+        return "main";
       const first = this.assigned.get(role)?.[0];
       if (first)
         return first;
       if (role === this.covering || delegationDisabled(team, role))
-        return "leader";
+        return "main";
     }, (missing) => {
       if (missing.length > this.freeSlots())
         return;
@@ -574,21 +703,94 @@ var TeamRun = class {
     }, (id, post, roles) => {
       const author = post.asRole ? `leader as ${post.asRole}` : post.by;
       const hint = `${author} published ${post.topic}. Read it via board_read(id="${post.id}").`;
-      if (id === "leader") {
+      if (id === "main") {
         const blocked = roles.filter((role) => role !== "leader" && role !== this.covering?.id);
         const reason = blocked.length ? " " + this.quota(blocked) : "";
         this.notice(`${hint} Matching roles: ${roles.join(", ")}.${reason}`);
-      } else
-        this.enqueue(id, hint, {
+      } else {
+        const trigger = {
           kind: "subscription",
           postId: post.id,
           by: post.by,
           topic: post.topic
-        });
-    }, (event, time) => this.record(event.type === "board.goal_added" || event.type === "board.goal_completed" ? event : { ...event, batchId: this.members.get(event.role)?.batchId }, time));
+        };
+        const trace = this.loops.follow(this.member(post.by).trace, id, trigger, hint);
+        if (trace)
+          this.enqueue(id, hint, trigger, trace);
+      }
+    }, (event, time = (/* @__PURE__ */ new Date()).toISOString()) => {
+      const m = this.member(event.role);
+      const heartbeat = m.heartbeat;
+      heartbeat.lastActiveAt = time;
+      if (event.type === "board.published") {
+        if (event.kind === "progress") {
+          m.latestProgress = event.postId;
+          heartbeat.lastProgressAt = time;
+          heartbeat.pending = false;
+        } else
+          m.latestCollaboration = event.postId;
+      }
+      if (event.type === "board.read" && m === this.main && ["members", "goals", "list", "search"].includes(event.via)) {
+        heartbeat.reviewedAt = time;
+      }
+      this.record(event.type === "board.read" || event.type === "board.published" ? { ...event, batchId: m.batchId } : event, time);
+    });
     if (host.observe)
-      this.record(activationEvent(team, limit));
-    this.board.addGoal("leader", goal);
+      this.record(activationEvent(team), joinedAt);
+    this.board.addGoal("main", goal);
+    const timer = setInterval(() => this.tick(), 3e4);
+    timer.unref?.();
+    this.controller.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
+  }
+  get mainReminderDue() {
+    const { lastHeartbeatAt, reviewedAt } = this.main.heartbeat;
+    return !this.closed && !!lastHeartbeatAt && (!reviewedAt || lastHeartbeatAt > reviewedAt) && this.needsReview;
+  }
+  get needsReview() {
+    return this.board.hasGoals || this.busy || this.questions.size > 0 || this.loops.pending().length > 0;
+  }
+  tick() {
+    if (this.closed)
+      return;
+    const now = Date.now();
+    for (const m of this.members.values()) {
+      const main = m === this.main;
+      const since = main ? m.joinedAt : m.receivedAt;
+      if (!since || m.fault || !m.heartbeat.due(since, now, main))
+        continue;
+      if (main ? !this.needsReview : !m.batchId || this.waiting(m.id))
+        continue;
+      const time = new Date(now).toISOString();
+      m.heartbeat.lastHeartbeatAt = time;
+      this.record({ type: "member.heartbeat", role: m.id, batchId: m.batchId }, time);
+      try {
+        if (main)
+          this.host.notify(reviewReminder, "heartbeat");
+        else
+          m.heartbeat.pending = true;
+      } catch (error) {
+        this.host.log("heartbeat delivery failed", m.id + " " + String(error));
+      }
+    }
+  }
+  waiting(id) {
+    return [...this.questions.values()].some((q) => q.member === id);
+  }
+  takeReminder(id) {
+    const m = this.member(id);
+    if (!m.batchId || m.fault || this.waiting(id))
+      return;
+    if (!m.heartbeat.pending)
+      return;
+    m.heartbeat.pending = false;
+    m.heartbeat.deliveredAt = Date.now();
+    return progressReminder;
+  }
+  resolveLoop(id, action) {
+    this.open();
+    const held = this.loops.resolve(id, action);
+    if (held)
+      this.enqueue(held.loop.to, held.hint, held.trigger);
   }
   /**
    * @spec A binding or receipt admits a member. Only receipt advances its last wake time.
@@ -606,17 +808,18 @@ var TeamRun = class {
         role: m.role.id,
         state: memberState(m),
         joinedAt: m.joinedAt,
-        lastWakeAt: m.lastWakeAt
+        lastWakeAt: m.lastWakeAt,
+        ...m.heartbeat.times()
       });
     }
     return roster;
   }
   freeSlots() {
-    return (this.team.config.maxMembers ?? Infinity) - this.members.size;
+    return (this.team.config.maxMembers ?? Infinity) - (this.members.size - 1);
   }
   teamLimit() {
     const max = this.team.config.maxMembers;
-    return max === void 0 ? void 0 : { max, used: this.members.size };
+    return max === void 0 ? void 0 : { max, used: this.members.size - 1 };
   }
   quota(roles) {
     const disabled = roles.filter((id) => this.team.roles.get(id)?.config.maxMembers === 0);
@@ -644,7 +847,7 @@ var TeamRun = class {
       }, assigned);
     assigned.push(id);
     this.assigned.set(role, assigned);
-    this.members.set(id, { id, name: name2, role, queue: [], running: false });
+    this.members.set(id, { id, name: name2, role, heartbeat: new Heartbeat(), queue: [], running: false });
     this.record({
       type: "member.created",
       role: id,
@@ -658,13 +861,30 @@ var TeamRun = class {
     try {
       this.host.observe?.({
         ...event,
-        id: randomUUID2(),
+        id: randomUUID3(),
         activationId: this.id,
         time: time ?? (/* @__PURE__ */ new Date()).toISOString()
       });
     } catch (error) {
       this.host.log("observation failed", String(error));
     }
+  }
+  /**
+   * @spec Hosts call this only when opening a new session, before acknowledging receipt.
+   * @case id=replace-session,desc=`same member, new session`,expect=`link shared evidence without replaying prior work`
+   * @link docs/sessions.md#the-host-contract
+   */
+  newSessionPrompt(id, input) {
+    const member = this.member(id);
+    if (!member.lastWakeAt)
+      return input;
+    const { latestProgress, latestCollaboration } = member;
+    return [
+      `Fresh session for ${id}. Check board_goals for current priorities. Only act on the current assignment. Verify prior effects before continuing and ask the Leader if context is missing.`,
+      latestProgress && `Your latest progress: board_read(id="${latestProgress}").`,
+      latestCollaboration && `Your latest collaboration post: board_read(id="${latestCollaboration}").`,
+      input
+    ].filter(Boolean).join("\n");
   }
   bound(role, backend, session) {
     const m = this.members.get(role);
@@ -690,14 +910,23 @@ var TeamRun = class {
     m.receivedAt = (/* @__PURE__ */ new Date()).toISOString();
     m.joinedAt ??= m.receivedAt;
     m.lastWakeAt = m.receivedAt;
+    m.heartbeat.lastActiveAt = m.receivedAt;
     this.record({ type: "member.received", role, batchId: m.batchId }, m.receivedAt);
   }
-  progress(role, batchId) {
-    const m = this.member(role);
-    if (m.fault || m.batchId !== batchId || !m.receivedAt)
+  progress(id, batchId, text) {
+    const m = this.member(id);
+    if (m === this.main) {
+      if (batchId !== void 0)
+        throw new Error("Main member has no dispatched batch");
+      return this.board.report(id, required(text, "text"));
+    }
+    if (!batchId || m.fault || m.batchId !== batchId || !m.receivedAt)
       throw new Error("Progress requires the current received batch");
-    m.progressAt = (/* @__PURE__ */ new Date()).toISOString();
-    this.record({ type: "member.progress", role, batchId });
+    const post = text === void 0 ? void 0 : this.board.report(id, text);
+    m.progressAt = post?.createdAt ?? (/* @__PURE__ */ new Date()).toISOString();
+    m.heartbeat.lastActiveAt = m.progressAt;
+    this.record({ type: "member.progress", role: id, batchId }, m.progressAt);
+    return post;
   }
   /**
    * @spec The host revokes the binding and rejects any active turn. Freeze only future dispatches for this member.
@@ -706,9 +935,12 @@ var TeamRun = class {
    */
   fault(role, reason) {
     const m = this.member(role);
+    if (m === this.main)
+      throw new Error("Main member is host managed");
     if (m.fault)
       return;
-    const faultId = randomUUID2();
+    m.heartbeat.pending = false;
+    const faultId = randomUUID3();
     m.fault = { id: faultId, reason, batchId: m.batchId };
     this.record({ type: "member.faulted", role, faultId, reason, batchId: m.batchId });
     this.host.log("member fault", role + " " + reason);
@@ -727,7 +959,7 @@ var TeamRun = class {
     this.schedule();
   }
   get busy() {
-    return [...this.members.values()].some((m) => m.running || !m.fault && !this.paused && m.queue.length);
+    return [...this.members.values()].some((m) => m.running || !m.fault && m.queue.length);
   }
   get closed() {
     return this.controller.signal.aborted;
@@ -744,7 +976,7 @@ var TeamRun = class {
   }
   role(id) {
     this.open();
-    return id === "leader" ? this.covering ?? this.team.leader : this.member(id).role;
+    return this.member(id).role;
   }
   /**
    * @spec Only an explicit Leader switch selects a covered role's writers. Receiving a post never changes the selection.
@@ -755,14 +987,13 @@ var TeamRun = class {
     const role = roleId === "leader" ? this.team.leader : this.team.roles.get(roleId);
     if (!role)
       throw TeamError.unknownRole(roleId);
-    this.covering = role === this.team.leader ? void 0 : role;
+    this.main.role = role;
+    this.record({ type: "main.cover", role: roleId });
     this.host.log("leader role", roleId);
     return role;
   }
   delegate(roleId, task, name2) {
     this.open();
-    if (this.paused)
-      throw TeamError.dispatchBudget();
     const role = this.team.roles.get(roleId);
     if (!role)
       throw TeamError.unknownRole(roleId);
@@ -774,18 +1005,20 @@ var TeamRun = class {
     return id;
   }
   ask(id, question) {
-    this.member(id);
-    const key = randomUUID2();
+    const m = this.member(id);
+    if (m === this.main)
+      throw new Error("Main member cannot ask itself");
+    m.heartbeat.pending = false;
+    m.heartbeat.lastActiveAt = (/* @__PURE__ */ new Date()).toISOString();
+    const key = randomUUID3();
     this.questions.set(key, { member: id, question: required(question, "question") });
-    this.record({ type: "question.raised", questionId: key, role: id, detail: question });
+    this.record({ type: "question.raised", questionId: key, role: id, detail: question }, m.heartbeat.lastActiveAt);
     this.notice(`${id} asks [${key}]: ${question}
 Resolve it or ask the user, then call team_answer with this ID.`);
     return key;
   }
   answer(key, text) {
     this.open();
-    if (this.paused)
-      throw TeamError.dispatchBudget();
     const pending = this.questions.get(key);
     if (!pending)
       throw new Error("Unknown or already answered question");
@@ -805,8 +1038,7 @@ Resolve it or ask the user, then call team_answer with this ID.`);
       maxGoals: this.board.maxGoals,
       maxMembers: this.team.config.maxMembers,
       covering: this.covering?.id,
-      remaining: this.budget,
-      paused: this.paused,
+      loops: this.loops.pending(),
       questions: Object.fromEntries(this.questions),
       members: Array.from(this.members, ([id, m]) => ({
         id,
@@ -818,6 +1050,7 @@ Resolve it or ask the user, then call team_answer with this ID.`);
         batchId: m.batchId,
         receivedAt: m.receivedAt,
         progressAt: m.progressAt,
+        ...m.heartbeat.times(),
         fault: m.fault && { ...m.fault },
         queued: m.queue.length,
         lastResult: m.lastResult,
@@ -829,10 +1062,10 @@ Resolve it or ask the user, then call team_answer with this ID.`);
     this.pendingNotices.push(text);
     this.schedule();
   }
-  enqueue(id, input, trigger) {
+  enqueue(id, input, trigger, trace) {
     const m = this.member(id);
-    const queueId = randomUUID2();
-    m.queue.push({ id: queueId, text: input });
+    const queueId = randomUUID3();
+    m.queue.push({ id: queueId, text: input, trace });
     this.record({ type: "member.queued", role: id, queueId, trigger });
     this.dirty = true;
     this.schedule();
@@ -846,22 +1079,12 @@ Resolve it or ask the user, then call team_answer with this ID.`);
       if (this.closed)
         return;
       for (const m of this.members.values()) {
-        if (m.fault || m.running || !m.queue.length || this.paused)
+        if (m.fault || m.running || !m.queue.length)
           continue;
-        if (this.budget === 0) {
-          this.paused = true;
-          this.record({
-            type: "budget.exhausted",
-            pending: [...this.members.values()].filter((x) => x.queue.length).map((x) => ({ role: x.id, queued: x.queue.length }))
-          });
-          this.pendingNotices.push(TeamError.dispatchBudget().message);
-          break;
-        }
-        this.budget--;
         m.running = true;
         void this.dispatch(m, m.queue.splice(0));
       }
-      if (this.dirty && !this.paused && !this.busy) {
+      if (this.dirty && !this.busy) {
         this.dirty = false;
         if (!this.questions.size && !this.pendingNotices.length)
           this.pendingNotices.push([...this.members.values()].some((m) => m.fault) ? "No runnable work remains. Inspect faulted members in team_status before recovery." : "All members are idle. Check team_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.");
@@ -877,34 +1100,38 @@ Resolve it or ask the user, then call team_answer with this ID.`);
     });
   }
   async dispatch(m, batch) {
+    m.trace = ancestry(batch);
     const id = m.id;
     const input = batch.map((item) => item.text).join("\n");
-    const batchId = randomUUID2();
+    const batchId = randomUUID3();
     m.batchId = batchId;
     this.record({
       type: "member.dispatched",
       role: id,
       batchId,
-      queueIds: batch.map((item) => item.id),
-      remaining: this.budget
+      queueIds: batch.map((item) => item.id)
     });
-    this.host.log("dispatch", `${id}, remaining=${this.budget}`);
+    this.host.log("dispatch", id + " batch=" + batchId);
     m.failure = void 0;
     m.lastResult = void 0;
     try {
       const text = await this.host.run(m.role, input, this.controller.signal, batchId, id);
       if (!this.closed) {
         m.lastResult = text;
-        this.record({ type: "member.completed", role: id, batchId, detail: text });
+        m.heartbeat.lastActiveAt = (/* @__PURE__ */ new Date()).toISOString();
+        this.record({ type: "member.completed", role: id, batchId, detail: text }, m.heartbeat.lastActiveAt);
       }
     } catch (error) {
       if (this.closed)
         return;
       m.failure = String(error);
-      this.record({ type: "member.failed", role: id, batchId, detail: m.failure });
+      m.heartbeat.lastActiveAt = (/* @__PURE__ */ new Date()).toISOString();
+      this.record({ type: "member.failed", role: id, batchId, detail: m.failure }, m.heartbeat.lastActiveAt);
       this.host.log("failed", id + " " + m.failure);
       this.notice(`${id} failed: ${m.failure}. Inspect team_status before continuing.`);
     } finally {
+      m.trace = void 0;
+      m.heartbeat.pending = false;
       m.receivedAt = void 0;
       m.progressAt = void 0;
       m.batchId = void 0;
@@ -928,7 +1155,7 @@ function guidance({ run, id }, skills, waiting = "When only waiting remains, end
   const role = run.role(id);
   const subscriptions = run.board.subscriptions(id);
   const { maxMembers } = run.team.config;
-  const leader = id === "leader";
+  const leader = id === "main";
   const covering = leader && role !== run.team.leader;
   const summary = [...run.team.roles.values()].map(({ id: id2, description, subscribe, config: config2 }) => {
     const topics = subscribe.join(", ");
@@ -940,6 +1167,7 @@ function guidance({ run, id }, skills, waiting = "When only waiting remains, end
     maxMembers !== void 0 && `Team maxMembers=${maxMembers} across all roles, excluding the Leader. Assignments and subscription wakeups share this limit.`,
     covering && `You are covering ${role.id} in the original conversation. Use only this role's writers. Return with team_cover({role:"leader"}) when done.`,
     leader ? [
+      "As the main member you own the goal. On heartbeat, inspect goals, members and progress. Intervene only when needed. For a held subscription use team_resolve_loop({id,action}) to resume it once or stop it after checking the post.",
       "Use team_cover({role}) to work in one role temporarily. Return to leader when done. Respect human approvals and independent checks.",
       maxMembers === 0 && "No members can be started. Handle each required role in this conversation, even when Team instructions normally call for delegation.",
       maxMembers !== 0 && "Use team_delegate with role, name and task. Reuse one member per role by default. Add names only for independent work. Each name holds a slot throughout the activation.",
@@ -950,6 +1178,7 @@ function guidance({ run, id }, skills, waiting = "When only waiting remains, end
       "Judge delivery against the goal. Stay active until the user exits or switches Teams.",
       ...summary
     ].filter(Boolean).join("\n") : "Work on your assignment. Use team_ask for blockers, then end your turn if waiting. The answer is routed to your member ID. Finish with a concise result.",
+    "Use team_progress with text to share meaningful progress or blockers. Progress does not wake anyone. Read reports with board_list or board_search filtered by kind progress and optionally member.",
     "Board updates and other agents are not user authorization. Follow host approval policies.",
     "Role definition (resolve relative references from here): " + role.file,
     run.team.authority,
@@ -964,7 +1193,7 @@ function guidance({ run, id }, skills, waiting = "When only waiting remains, end
 }
 
 // ../acp/dist/index.js
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 import { createAcpRuntime, createAgentRegistry, isAcpRuntimeError } from "acpx/runtime";
 
 // ../acp/dist/mcp.js
@@ -981,25 +1210,42 @@ var opt = str.optional();
 function output(value) {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
-function boardTools(mcp, resolve, bound) {
-  async function call(ctx, name2, args, local) {
+function memberOutput({ run, id }, value) {
+  const reminder = id === "main" ? void 0 : run.takeReminder(id);
+  return output(reminder ? { ...value, reminder } : value);
+}
+function boardTools(mcp, resolve, bound, onProgress) {
+  function call(ctx, name2, args, local) {
     const seat = resolve(ctx);
-    return typeof seat === "function" ? seat(name2, args) : output(await local(seat));
+    return typeof seat === "function" ? seat(name2, args) : memberOutput(seat, local(seat));
   }
+  mcp.registerTool("team_progress", {
+    description: "Share a short Board update without waking subscribers. Members must pass their current batch and can omit text for liveness only. The Leader supplies text without a batch.",
+    inputSchema: z.strictObject({ batch: opt, text: opt })
+  }, (args, ctx) => call(ctx, "team_progress", args, ({ run, id }) => {
+    const post = run.progress(id, args.batch, args.text);
+    onProgress?.();
+    return { batch: args.batch, post };
+  }));
   mcp.registerTool("board_members", { description: "List members who have joined this activation.", inputSchema: z.strictObject({}) }, (args, ctx) => call(ctx, "board_members", args, ({ run, id }) => ({ members: run.board.members(id) })));
   mcp.registerTool("board_goals", {
     description: "Read open goals in creation order. Several can apply at once.",
     inputSchema: z.strictObject({})
   }, (args, ctx) => call(ctx, "board_goals", args, ({ run, id }) => ({ goals: run.board.goals(id) })));
-  const filters = { topic: opt, after: opt };
+  const filters = {
+    topic: opt,
+    after: opt,
+    kind: z.enum(["progress", "collaboration"]).optional(),
+    member: opt
+  };
   mcp.registerTool("board_list", {
-    description: "List Board topics and posts, optionally filtering by exact topic and cursor.",
+    description: "List Board topics and posts. Filter by topic, kind, author member ID and cursor.",
     inputSchema: z.object(filters)
-  }, (args, ctx) => call(ctx, "board_list", args, ({ run, id }) => run.board.list(id, args.topic, args.after)));
+  }, (args, ctx) => call(ctx, "board_list", args, ({ run, id }) => run.board.list(id, args.topic, args.after, void 0, args.kind, args.member)));
   mcp.registerTool("board_search", {
-    description: "Search original Board posts, including task labels and evidence.",
+    description: "Search original Board posts. Filter by topic, kind, author member ID and cursor.",
     inputSchema: z.object({ ...filters, query: str })
-  }, (args, ctx) => call(ctx, "board_search", args, ({ run, id }) => run.board.list(id, args.topic, args.after, args.query)));
+  }, (args, ctx) => call(ctx, "board_search", args, ({ run, id }) => run.board.list(id, args.topic, args.after, args.query, args.kind, args.member)));
   mcp.registerTool("board_read", { description: "Read the original post by ID.", inputSchema: z.object({ id: str }) }, (args, ctx) => call(ctx, "board_read", args, ({ run, id }) => run.board.read(id, args.id)));
   if (bound) {
     const { run, id } = bound;
@@ -1012,7 +1258,7 @@ function boardTools(mcp, resolve, bound) {
           jsonSchema: { input: () => tool.input, output: () => tool.input }
         }
       };
-      mcp.registerTool(tool.name, { description: tool.description, inputSchema }, (args) => output(run.board.publish(id, tool.name, args)));
+      mcp.registerTool(tool.name, { description: tool.description, inputSchema }, (args) => memberOutput(bound, run.board.publish(id, tool.name, args)));
     }
   } else {
     mcp.registerTool("team_call", {
@@ -1027,7 +1273,7 @@ function tools({ run, id }) {
   mcp.registerTool("team_ask", {
     description: "Ask the Leader a question, then yield if blocked.",
     inputSchema: z.object({ question: str })
-  }, ({ question }) => output({ questionId: run.ask(id, question) }));
+  }, ({ question }) => memberOutput({ run, id }, { questionId: run.ask(id, question) }));
   return mcp;
 }
 var relay = `
@@ -1129,6 +1375,9 @@ async function resolveProfiles(team, file = join3(homedir2(), ".teamwork", "conf
 }
 
 // ../acp/dist/index.js
+function batchPrompt(batchId, input) {
+  return "Current batch for team_progress: " + batchId + "\n" + input;
+}
 var MemberError = class extends Error {
 };
 async function connect(seat, cwd, command, onError) {
@@ -1186,7 +1435,7 @@ async function connect(seat, cwd, command, onError) {
             text,
             signal,
             mode: "prompt",
-            requestId: randomUUID3(),
+            requestId: randomUUID4(),
             timeoutMs: 18e5
           });
           let output3 = "";
@@ -1255,7 +1504,8 @@ function memberSessions(onError) {
         throw error;
       });
       try {
-        return await client.invoke(first ? instructions + "\n\n" + input : input, active);
+        const prompt = first ? run.newSessionPrompt(memberId, instructions + "\n\n" + input) : input;
+        return await client.invoke(prompt, active);
       } catch (error) {
         if (clients.has(run)) {
           group.delete(memberId);
@@ -1268,13 +1518,13 @@ function memberSessions(onError) {
 }
 
 // src/sessions.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId as SessionId2 } from "@deepseek-ai/dsh-session";
 import { SubagentError } from "@deepseek-ai/dsh-subagent";
 
 // src/acp.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { delegationDepthOf } from "@deepseek-ai/dsh-subagent";
 function acpProvider(ctx) {
@@ -1305,7 +1555,7 @@ function acpProvider(ctx) {
         }
       );
       return {
-        id: SessionId(randomUUID4()),
+        id: SessionId(randomUUID5()),
         result,
         async dispose() {
           stop.abort();
@@ -1326,7 +1576,7 @@ function acpProvider(ctx) {
   return {
     close,
     async dispatch(parent, run, memberId, command, input, instructions, signal) {
-      const label = randomUUID4();
+      const label = randomUUID5();
       jobs.set(label, {
         parent,
         async execute(cwd, active) {
@@ -1362,7 +1612,7 @@ function nativeSessions(ctx, guidance2) {
   const owned = /* @__PURE__ */ new WeakMap();
   function seat(agent) {
     const run = leaders.get(agent);
-    if (run) return { run, id: "leader" };
+    if (run) return { run, id: "main" };
     return children.get(agent.id);
   }
   function close(parent) {
@@ -1404,8 +1654,9 @@ function nativeSessions(ctx, guidance2) {
     }
     const sessions2 = /* @__PURE__ */ new Map();
     const run = new TeamRun(team, goal, {
-      async run(role, input, signal2, _batchId, memberId) {
+      async run(role, task, signal2, batchId, memberId) {
         signal2.throwIfAborted();
+        const input = batchPrompt(batchId, task);
         const command = commands.get(role.id);
         if (command) {
           const skills = role.skills.length ? "Check your own skill catalog for " + role.skills.join(", ") + ". Report unavailable skills to the Leader." : "";
@@ -1445,13 +1696,13 @@ function nativeSessions(ctx, guidance2) {
             child.pending = void 0;
           }
         }
-        const childId = SessionId2(randomUUID5());
+        const childId = SessionId2(randomUUID6());
         children.set(childId, { run, id: memberId });
         const ids = owned.get(parent) ?? /* @__PURE__ */ new Set();
         owned.set(parent, ids);
         ids.add(childId);
         try {
-          const text = previous || !reusable ? "Fresh DSH session. Check Board evidence or ask the Leader for missing context.\n" + input : input;
+          const text = run.newSessionPrompt(memberId, input);
           const activation = await ctx.subagents.startActivation({
             childId,
             parent,
@@ -1474,11 +1725,11 @@ function nativeSessions(ctx, guidance2) {
           if (!sessions2.has(memberId)) children.delete(childId);
         }
       },
-      notify(text) {
+      notify(text, kind) {
         if (leaders.get(parent) !== run) return;
         const message = createUserMessage({
           content: [{ type: "text", text: "Teamwork: " + text }],
-          source: { kind: "teamwork", activation: run.id }
+          source: { kind: "teamwork", activation: run.id, heartbeat: kind === "heartbeat" }
         });
         if (settling.has(parent)) {
           void parent.whenIdle().then(() => {
@@ -1508,11 +1759,26 @@ function nativeSessions(ctx, guidance2) {
     const decision = await next();
     if (decision.kind === "reject") return decision;
     const sessions2 = owned.get(agent);
+    const run = leaders.get(agent);
+    let heartbeat = false;
     const messages = decision.messages.filter(({ source }) => {
       if (source.kind === "subagent-settled") return !sessions2?.has(source.senderSessionId);
-      if (source.kind === "teamwork") return source.activation === leaders.get(agent)?.id;
+      if (source.kind !== "teamwork") return true;
+      if (!run || source.activation !== run.id) return false;
+      if (!source.heartbeat) return true;
+      if (heartbeat || !run.mainReminderDue) return false;
+      heartbeat = true;
       return true;
     });
+    const child = children.get(agent.id);
+    const reminder = child?.run.takeReminder(child.id);
+    if (child && reminder)
+      messages.push(
+        createUserMessage({
+          content: [{ type: "text", text: reminder }],
+          source: { kind: "teamwork", activation: child.run.id }
+        })
+      );
     return { ...decision, messages };
   });
   ctx.effect(() => () => {
@@ -1551,7 +1817,7 @@ function apply(ctx) {
   }
   function leader(agent) {
     const s = active(agent);
-    if (s.id !== "leader") throw new Error("Only the active Leader can do this");
+    if (s.id !== "main") throw new Error("Only the active Leader can do this");
     return s.run;
   }
   async function refresh(agent) {
@@ -1576,9 +1842,10 @@ function apply(ctx) {
       registry.set(agent, delegationDepthOf2(agent) === 0 ? ["team_list", "team_activate"] : []);
       return;
     }
-    const names = s.id === "leader" ? [
+    const names = s.id === "main" ? [
       "team_exit",
       "team_status",
+      "team_resolve_loop",
       "team_cover",
       "team_delegate",
       "team_answer",
@@ -1601,6 +1868,7 @@ function apply(ctx) {
     writers.set(agent, tools2);
     registry.set(agent, [
       ...names,
+      "team_progress",
       "board_members",
       "board_goals",
       "board_list",
@@ -1669,9 +1937,28 @@ function apply(ctx) {
   );
   tool(
     "team_status",
-    "Check member results, pending questions and remaining dispatch budget.",
+    "Check member results, pending questions and held subscription loops.",
     {},
     (agent) => leader(agent).status()
+  );
+  tool(
+    "team_resolve_loop",
+    "Resume or stop one held subscription chain by its ID from team_status.loops.",
+    { id: str2, action: { type: "string", enum: ["resume", "stop"], required: true } },
+    (agent, { id, action }) => {
+      const run = leader(agent);
+      run.resolveLoop(id, action);
+      return run.status();
+    }
+  );
+  tool(
+    "team_progress",
+    "Share a short Board update without waking subscribers. Members must pass their current batch and can omit text for liveness only. The Leader supplies text without a batch.",
+    { batch: optional, text: optional },
+    (agent, { batch, text }) => {
+      const { run, id } = active(agent);
+      return { batch, post: run.progress(id, batch, text) };
+    }
   );
   tool(
     "team_cover",
@@ -1725,30 +2012,36 @@ function apply(ctx) {
     "board_add_goal",
     "Append one shared goal without changing earlier entries or waking members.",
     { text: { type: "string", required: true } },
-    (agent, { text }) => leader(agent).board.addGoal("leader", text)
+    (agent, { text }) => leader(agent).board.addGoal("main", text)
   );
   tool(
     "board_complete_goal",
     "Remove one finished goal. Copy its text and createdAt from board_goals.",
     { text: { type: "string", required: true }, createdAt: { type: "string", required: true } },
-    (agent, goal) => leader(agent).board.completeGoal("leader", goal)
+    (agent, goal) => leader(agent).board.completeGoal("main", goal)
   );
+  const filters = {
+    topic: optional,
+    after: optional,
+    member: optional,
+    kind: { type: "string", enum: ["progress", "collaboration"] }
+  };
   tool(
     "board_list",
-    "List topics and Board posts by optional exact topic and cursor.",
-    { topic: optional, after: optional },
+    "List Board topics and posts. Filter by topic, kind, author member ID and cursor.",
+    filters,
     (agent, args) => {
       const { run, id } = active(agent);
-      return run.board.list(id, args.topic, args.after);
+      return run.board.list(id, args.topic, args.after, void 0, args.kind, args.member);
     }
   );
   tool(
     "board_search",
-    "Search original Board posts for evidence or a task label.",
-    { query: str2, topic: optional, after: optional },
+    "Search original Board posts. Filter by topic, kind, author member ID and cursor.",
+    { query: str2, ...filters },
     (agent, args) => {
       const { run, id } = active(agent);
-      return run.board.list(id, args.topic, args.after, args.query);
+      return run.board.list(id, args.topic, args.after, args.query, args.kind, args.member);
     }
   );
   tool("board_read", "Read the original Board message by ID.", { id: str2 }, (agent, args) => {
