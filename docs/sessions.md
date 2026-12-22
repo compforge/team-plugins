@@ -79,15 +79,30 @@ acts once per invitation. The queued work stays in the member's inbox.
 
 A child calls `playbook_next` for a batch, then reports its ID and result or
 failure in the next call. One Codex turn can handle multiple batches.
-A waiting call receives new work directly from PlaybookRun. A busy member
-can receive updates for the same batch on its next tool call. A repeated
-report cannot settle another batch.
+A busy member can receive updates for the same batch on its next tool call.
+A repeated report cannot settle another batch. Reporting returns the next
+queued batch, or `idle` as soon as this member's queue drains. On idle the
+child ends its Codex turn even if other members are working.
 
-On a wait timeout the child checks the returned state. While work continues
-it waits again. On idle it ends its Codex turn. To start another round, the
-Leader resumes only the idle children listed in native bindings.
-Exiting a Playbook revokes access and releases waiters. Closing native children
-is a separate Codex operation the Leader performs on exit.
+Later work for that child appears in `native` with `state: "idle"`. The
+Leader resumes the existing child and tells it to call `playbook_next`.
+For example, if a reviewer requests changes after the developer parks,
+the Board queues the hint and a Leader wait returns the developer's binding.
+Exiting a Playbook revokes access. The Leader closes its children in Codex.
+
+### Releasing an idle child
+
+Keep idle children for reuse when possible. If Codex needs a slot, choose a
+child from `playbook_status.releasable` whose private context can be dropped.
+The Leader calls `playbook_release({member, thread})` with that exact pair.
+Teamwork checks the binding again and rejects release if the child has a
+fault, active or queued work, or an unanswered question. On rejection leave
+the child open and check status again. Only after success close that handle
+in Codex. Teamwork revokes the old thread's authority before it disconnects.
+
+The member keeps its Board identity, history, subscriptions and `maxMembers`
+slot. Its next assignment or subscription creates a fresh invitation.
+The new child receives links to prior evidence and only the new work.
 
 ### Recovering one member
 
@@ -163,7 +178,8 @@ response or native DSH model step. The host consumes the reminder through
 starts a child or completes an assignment. A member waiting on a question
 can resume reporting once work continues.
 
-The main member receives a review reminder through `Host.notify`.
+The main member receives a review reminder through `Host.notify` while work,
+questions or held subscriptions remain. Open goals alone stay quiet.
 In Codex, `playbook_wait` returns the latest pending reminder. A waiting call
 can wake on a reminder. DSH delivers the notice to the original Leader.
 Review open goals, the roster and progress on the Board, including while

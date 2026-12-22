@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
@@ -28,7 +29,7 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.16.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.17.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -60,6 +61,7 @@ class Activation {
   private notices: string[] = []
   private heartbeat?: string
   private childRequested = false
+  private lastWait?: ReturnType<Activation['status']>
   private wake?: () => void
 
   private readonly history: ReturnType<typeof journal>
@@ -111,9 +113,9 @@ class Activation {
       { run: this.run, id: 'main' },
       skills(this.run.role('main')),
       (this.native
-        ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after delegation, answers and playbook_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call playbook_join then playbook_next. Resume only listed idle children with playbook_next. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
+        ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after delegation, answers and playbook_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from playbook_status before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
         : '') +
-        'Invoke your declared write tools via playbook_call({name, input}). Wait for required work with playbook_wait. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
+        'Invoke your declared write tools via playbook_call({name, input}). For required work call playbook_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
     )
   }
 
@@ -123,19 +125,28 @@ class Activation {
   }
 
   status() {
-    return { ...this.run.status(), native: this.native?.bindings() }
+    const status = this.run.status()
+    return {
+      ...status,
+      native: this.native?.bindings(status),
+      releasable: this.native?.releasable(status),
+    }
   }
 
-  // A notice may arrive before the Leader starts waiting. Keep it until a live wait consumes it.
+  /**
+   * @spec Only a live wait consumes notices. Unchanged replies retain pending actions.
+   * @case id=parked-resume,desc=`a subscriber wakes before the next wait`,expect=`return its binding immediately`
+   * @link docs/architecture.md#codex-leader
+   */
   async wait(signal: AbortSignal, seconds: number) {
     if (this.wake) throw new Error('A playbook_wait call is already pending for this Playbook')
-    const status = this.status()
+    let current = this.status()
     if (
       seconds > 0 &&
       !this.notices.length &&
       !(this.heartbeat && this.run.mainReminderDue) &&
-      !(this.childRequested && status.native?.some((m) => 'invitation' in m || m.state === 'idle')) &&
-      !Object.keys(status.questions).length &&
+      !(this.childRequested && current.native?.some((m) => 'invitation' in m || m.state === 'idle')) &&
+      !Object.keys(current.questions).length &&
       this.run.busy
     ) {
       const ready = Promise.withResolvers<void>()
@@ -146,6 +157,7 @@ class Activation {
       try {
         signal.throwIfAborted()
         await ready.promise
+        current = this.status()
       } finally {
         clearTimeout(timer)
         signal.removeEventListener('abort', wake)
@@ -154,11 +166,25 @@ class Activation {
     }
     signal.throwIfAborted()
     if (this.run.closed) throw new Error('Playbook exited')
+    const busy = this.run.busy
     this.childRequested = false
     const notices = this.notices.splice(0)
     if (this.heartbeat && this.run.mainReminderDue) notices.push(this.heartbeat)
     this.heartbeat = undefined
-    return { ...this.status(), notices }
+    if (!notices.length && isDeepStrictEqual(this.lastWait, current)) {
+      const { activation, native, questions, loops } = current
+      return {
+        activation,
+        busy,
+        unchanged: true,
+        notices,
+        questions,
+        loops,
+        native: native?.filter((m) => m.state !== 'joined'),
+      }
+    }
+    this.lastWait = current
+    return { ...current, busy, notices }
   }
 
   async close(reason: string) {
@@ -291,6 +317,20 @@ server.registerTool(
   },
 )
 server.registerTool(
+  'playbook_release',
+  {
+    description:
+      'Leader only. When Codex needs a slot, copy a releasable member and thread from playbook_status. Close that child in Codex only after success. Board membership and subscriptions persist.',
+    inputSchema: z.strictObject({ member: str, thread: str }),
+  },
+  ({ member, thread }, ctx) => {
+    const { native } = active(ctx)
+    if (!native) throw new Error('No native members')
+    native.release(member, thread)
+    return output({ released: member, thread })
+  },
+)
+server.registerTool(
   'playbook_recover',
   {
     description:
@@ -326,7 +366,7 @@ server.registerTool(
   'playbook_status',
   {
     description:
-      'Inspect this thread’s Playbook, current assignments, questions, held loops and results.',
+      'Inspect assignments, questions, held loops, results, native bindings and releasable idle children.',
     annotations: { readOnlyHint: true },
     inputSchema: z.object({}),
   },
@@ -337,7 +377,7 @@ server.registerTool(
   'playbook_wait',
   {
     description:
-      'Wait for native child requests, questions, failures, Board notifications or idle. Use seconds 0 to collect pending notices immediately. Handle new invitations and idle bindings.',
+      'Wait for required work with no arguments (45 seconds). Handle notices, invitations, idle bindings, questions and loops. Repeat on timeout while busy. Unchanged replies omit member details. Use seconds 0 only on a new turn or member update.',
     annotations: { readOnlyHint: true },
     inputSchema: z.object({ seconds: z.number().int().min(0).max(45).optional() }),
   },

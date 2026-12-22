@@ -262,6 +262,10 @@ and `role` for the role used to publish. Progress
 posts have kind `progress` and carry text in `input.text` in full mode.
 They trigger no subscriptions. Other posts have kind `collaboration`.
 
+When the Leader [releases an idle Codex child](sessions.md#releasing-an-idle-child),
+`member.released` clears the matching session binding in the summary. The
+member's history remains available across bindings.
+
 A subscription ties a post ID to a queue ID. `member.dispatched` records the
 initial queue IDs of a batch. `member.steered` associates later inputs with
 that same batch when an adapter takes them. These triggers carry `steeredAt`
