@@ -487,9 +487,43 @@ export function contextSeries(groups, label, main, context, person) {
   return lines
 }
 
-function contextChart(lines, start, end, scale, axis) {
+function timeAxis(start, end) {
+  const crossDay =
+    end - start >= 10000 && new Date(start).toDateString() !== new Date(end).toDateString()
+  const tick = (t) =>
+    crossDay
+      ? date(t)
+      : clock(t) +
+        (end - start < 10000 ? '.' + String(new Date(t).getMilliseconds()).padStart(3, '0') : '')
+  const scale = (t) => 155 + 725 * Math.min(1, Math.max(0, (t - start) / Math.max(end - start, 1)))
+  function axis(draw, bottom) {
+    const divisions = end - start >= 4 ? 4 : 1
+    for (let i = 0; i <= divisions; i++) {
+      const time = start + ((end - start) * i) / divisions
+      const x = scale(time)
+      const anchor = i === 0 ? 'start' : i === divisions ? 'end' : 'middle'
+      draw('text', { x, y: 18, 'text-anchor': anchor, class: 'axis' }, tick(time))
+      draw('line', {
+        x1: x,
+        x2: x,
+        y1: 30,
+        y2: bottom,
+        stroke: '#e7ebe9',
+        'stroke-dasharray': '3 4',
+      })
+      if (end <= start) break
+    }
+  }
+  return { scale, axis, tick }
+}
+
+function contextChart(lines, { from: start, to: end }) {
   const rows = Map.groupBy(lines, (line) => line.name)
+  $('#usage').hidden = !rows.size
+  const plot = $('#usage .plot')
+  plot.replaceChildren()
   if (!rows.size) return
+  const { scale, axis } = timeAxis(start, end)
   const { svg, draw } = chart(36 + rows.size * 80)
   svg.classList.add('context')
   let peak = 0
@@ -498,7 +532,7 @@ function contextChart(lines, start, end, scale, axis) {
     for (const p of line.points) peak = Math.max(peak, p.used)
   }
   if (!lines.some((line) => line.points.length)) {
-    panel('Context usage', small('No local Codex samples in this range.'))
+    plot.append(small('No local Codex samples in this range.'))
     return
   }
   axis(draw, 26 + rows.size * 80)
@@ -536,8 +570,7 @@ function contextChart(lines, start, end, scale, axis) {
     )
     bottom += 80
   }
-  panel(
-    'Context usage',
+  plot.append(
     small(
       'Latest tokens per member in this range. Shared scale from 0 to ' +
         peak.toLocaleString('en') +
@@ -547,24 +580,31 @@ function contextChart(lines, start, end, scale, axis) {
   )
 }
 
+function bounds(first, last, range) {
+  return {
+    from: range.start ?? (range.minutes ? Math.max(first, last - range.minutes * 60000) : first),
+    to: range.end ?? last,
+  }
+}
+
 // @spec Presets follow the latest observation, even when reviewing an old session.
 // @case id=partial-batch,desc=batch crosses the selected boundary,expect=zoom stays inside the range
 // @link docs/observation.md#reading-the-timeline
-export function timelineWindow(first, last, range, work, batchId) {
-  const from = range.start ?? (range.minutes ? Math.max(first, last - range.minutes * 60000) : first)
-  const to = range.end ?? last
+export function timelineWindows(first, last, ranges, work, batchId) {
+  const { from, to } = bounds(first, last, ranges.activity)
   const batches = work
     .map((b) => ({ b, ...timing(b, b.updated) }))
     .filter((item) => item.end >= from && item.start <= to)
   const focus = batches.find(({ b }) => b.batchId === batchId)
   const start = focus ? Math.max(from, focus.start) : from
   const end = focus ? Math.min(to, focus.end) : to
-  return { from, to, start, end, batches, focus }
+  return { from, to, start, end, batches, focus, usage: bounds(first, last, ranges.usage) }
 }
 
 export function timeline({
-  range,
-  showRange,
+  linkedBatch,
+  activity,
+  usage,
   context,
   main,
   groups,
@@ -584,6 +624,33 @@ export function timeline({
     ...groups.flatMap((g) => g.roles.map((p) => label(g, p.id))),
     ...events.map(who),
   ])
+  if (!events.length) {
+    panel('Event timeline', small('No events recorded.'))
+    return
+  }
+  const search = $('#tools input')
+  const allLines = contextSeries(groups, label, main, context)
+  let last = Date.parse(events.at(-1).time)
+  if (groups.some((g) => g.active)) {
+    for (const line of allLines) last = Math.max(last, line.points.at(-1)?.time ?? last)
+  }
+  const {
+    from,
+    to,
+    start,
+    end,
+    batches,
+    focus,
+    usage: usageRange,
+  } = timelineWindows(
+    Date.parse(events[0].time),
+    last,
+    { activity: activity.range, usage: usage.range },
+    work,
+    search.value,
+  )
+  // An automatically linked batch can slide out of a rolling Activity window.
+  if (!focus && linkedBatch && linkedBatch === search.value) search.value = ''
   const { person, kind, match } = controls(
     [],
     names,
@@ -603,51 +670,12 @@ export function timeline({
         ))
     )
   }
-  if (!events.length) {
-    panel('Event timeline', small('No events recorded.'))
-    return
-  }
-  const allLines = contextSeries(groups, label, main, context)
-  let last = Date.parse(events.at(-1).time)
-  if (groups.some((g) => g.active)) {
-    for (const line of allLines) last = Math.max(last, line.points.at(-1)?.time ?? last)
-  }
-  const { from, to, start, end, batches, focus } = timelineWindow(
-    Date.parse(events[0].time),
-    last,
-    range,
-    work,
-    $('#tools input').value,
-  )
-  showRange(from, to)
-  const crossDay = new Date(start).toDateString() !== new Date(end).toDateString()
-  const tick = (t) =>
-    crossDay
-      ? date(t)
-      : clock(t) +
-        (end - start < 10000 ? '.' + String(new Date(t).getMilliseconds()).padStart(3, '0') : '')
+  activity.show(from, to)
+  usage.show(usageRange.from, usageRange.to)
   const { svg, draw } = chart(names.length * 45 + 48)
   svg.classList.add('lanes')
-  const scale = (t) => 155 + 725 * Math.min(1, Math.max(0, (t - start) / Math.max(end - start, 1)))
   const y = (id) => 50 + names.indexOf(id) * 45
-  function axis(draw, bottom) {
-    const divisions = end - start >= 4 ? 4 : 1
-    for (let i = 0; i <= divisions; i++) {
-      const time = start + ((end - start) * i) / divisions
-      const x = scale(time)
-      const anchor = i === 0 ? 'start' : i === divisions ? 'end' : 'middle'
-      draw('text', { x, y: 18, 'text-anchor': anchor, class: 'axis' }, tick(time))
-      draw('line', {
-        x1: x,
-        x2: x,
-        y1: 30,
-        y2: bottom,
-        stroke: '#e7ebe9',
-        'stroke-dasharray': '3 4',
-      })
-      if (end <= start) break
-    }
-  }
+  const { scale, axis, tick } = timeAxis(start, end)
   axis(draw, y(names.at(-1)) + 17)
   for (const name of names) {
     const label = draw('text', { x: 6, y: y(name) + 5 }, name.length > 18 ? short(name) : name)
@@ -671,8 +699,7 @@ export function timeline({
     ['recovered', 'Recovered'],
   ]
   const legend = el('div', 'row legend', ...phases.map(([cls, label]) => el('span', cls, label)))
-  panel(
-    'Activity',
+  $('#activity .plot').replaceChildren(
     ...(batches.length ? [batchControls(batches, focus, openTime)] : []),
     legend,
     svg,
@@ -681,7 +708,7 @@ export function timeline({
     ),
   )
   const lines = person ? contextSeries(groups, label, main, context, person) : allLines
-  contextChart(lines, start, end, scale, axis)
+  contextChart(lines, usageRange)
   for (const item of batches) {
     const { b } = item
     if (!names.includes(b.role) || (focus && item !== focus && (item.end <= start || item.start >= end)))

@@ -97,11 +97,14 @@ DSH supports Boards without enabling the recorder.
 ## Reading the timeline
 
 Timeline combines recorded events and Board operations in chronological order.
-Choose **From** and **To** in local time and select **Apply** to fix the
-range for Activity, Context usage and the event list. **15m**, **1h** and
-**6h** follow the latest observation in the selected Playbook scope, including
-when you revisit an old session. **All time** resets the range. Changing
-sessions or Playbooks also resets it.
+**Activity** and **Context usage** have independent time ranges. The event
+list follows Activity. For example, select **15m** in Activity and keep
+**All time** in Context usage to compare recent work with the full session.
+
+In either panel, choose **From** and **To** in local time and select **Apply**
+to fix the range. **15m**, **1h** and **6h** follow the latest observation
+in the selected Playbook scope. **All time** resets only that panel. Changing
+sessions or Playbooks resets both.
 
 Filter by participant, zone or event type. To find completed goals, choose
 **Goals** and `board.goal_completed`. Expand an entry to inspect the actor,
@@ -109,7 +112,7 @@ timestamp and details. Links to messages open their originating Board.
 The CLI's `--history` option and the `board_history` tool still return the
 underlying operations in append order.
 
-**Context usage** shares the Activity time axis and batch zoom. Each row shows
+Each **Context usage** row shows
 the last sampled token count in range and, when available, its percentage of
 the model window. Hover over a point for the exact numbers. Selecting a
 participant isolates their traces. Main is shared across Playbooks. Replacing a
@@ -131,8 +134,9 @@ overstate elapsed time.
 
 Select a bar or choose a batch from **Focus batch** to zoom to its interval
 and see concurrent work. The picker includes short batches that overlap at
-the full scale. Zoom stays inside the selected time range.
-**Show all** returns to that range. Batch durations describe the complete batch. An unfinished interval
+the full scale. Zoom stays inside the Activity range and leaves
+Context usage unchanged. **Show all** returns to the selected Activity range.
+Batch durations describe the complete batch. An unfinished interval
 ends at its own activation's last recorded event. Failure before pickup shows time waiting
 for receipt and leaves work unmeasured.
 
