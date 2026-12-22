@@ -37,15 +37,17 @@ test('fan-in retains both causes, queue evidence survives budget exhaustion and 
       notify() {},
       log() {},
     },
-    1,
+    2,
   )
+  run.delegate('developer', 'start', 'developer')
+  await tick()
   const submit = (text) => run.board.publish('developer', 'submit-change', { text })
   assert.throws(() => submit(''))
   const posts = [submit('a'), submit('b')]
   await tick()
   run.board.read('reviewer', posts[0].id)
   run.board.list('reviewer', undefined, undefined, 'b')
-  run.delegate('developer', 'next')
+  run.delegate('developer', 'next', 'developer')
   await tick()
   assert.equal(run.status().paused, true)
   run.close()
@@ -55,13 +57,13 @@ test('fan-in retains both causes, queue evidence survives budget exhaustion and 
   const [stats] = summarize(events)
   assert.equal(stats.closed, 'exit')
   assert.equal(stats.posts, 2)
-  assert.equal(stats.dispatches, 1)
+  assert.equal(stats.dispatches, 2)
   assert.equal(stats.bySource.subscription, 1)
   assert.equal(stats.queued, 1)
   assert.equal(stats.paused, true)
   assert.equal(stats.remaining, 0)
   assert.deepEqual(
-    stats.batches[0].triggers.map((t) => t.postId),
+    stats.batches[1].triggers.map((t) => t.postId),
     posts.map((p) => p.id),
   )
   assert.deepEqual(
@@ -96,7 +98,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
     return members
   }
   const api = run.delegate('developer', 'test', 'api')
-  run.delegate('developer', 'review')
+  run.delegate('developer', 'review', 'developer')
   await tick()
   assert.deepEqual(check(), [])
   run.bound(api, 'test', 'first')
@@ -108,31 +110,31 @@ test('live and recorded rosters follow actual membership across receipts and rec
   t.mock.timers.tick(10)
   run.received(api)
   run.received('developer')
-  const [first, second] = check()
-  assert.equal(first.id, 'developer')
-  assert.equal(first.lastWakeAt, first.joinedAt)
-  assert.equal(second.state, 'working')
-  assert.ok(second.lastWakeAt > joined.joinedAt)
+  const [apiMember, developer] = check()
+  assert.equal(developer.id, 'developer')
+  assert.equal(developer.lastWakeAt, developer.joinedAt)
+  assert.equal(apiMember.state, 'working')
+  assert.ok(apiMember.lastWakeAt > joined.joinedAt)
   t.mock.timers.tick(10)
   run.received(api)
   run.fault(api, 'disconnected')
   turn.resolve('done')
   await tick()
-  assert.equal(check()[1].state, 'faulted')
+  assert.equal(check()[0].state, 'faulted')
   run.recover(api, run.status().members.find((m) => m.id === api).fault.id)
   run.bound(api, 'test', 'replacement')
-  assert.deepEqual(check()[1], { ...second, state: 'idle' })
+  assert.deepEqual(check()[0], { ...apiMember, state: 'idle' })
   turn = Promise.withResolvers()
   run.delegate('developer', 'follow-up', 'api')
-  assert.equal(check()[1].state, 'queued')
+  assert.equal(check()[0].state, 'queued')
   await tick()
-  assert.equal(check()[1].lastWakeAt, second.lastWakeAt)
+  assert.equal(check()[0].lastWakeAt, apiMember.lastWakeAt)
   run.received(api)
   turn.resolve('done')
   await tick()
-  const final = check()[1]
+  const final = check()[0]
   assert.equal(final.joinedAt, joined.joinedAt)
-  assert.ok(final.lastWakeAt > second.lastWakeAt)
+  assert.ok(final.lastWakeAt > apiMember.lastWakeAt)
   assert.equal(final.state, 'idle')
   assert.deepEqual(run.board.members(api), check())
 })
@@ -230,7 +232,7 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
     notify() {},
     log() {},
   })
-  run.delegate('developer', 'test')
+  run.delegate('developer', 'test', 'developer')
   await tick()
   run.close()
   const [stats] = summarize(events)

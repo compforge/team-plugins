@@ -16,6 +16,7 @@ export function memberState(member: {
 
 export interface BoardMember {
   id: string
+  name: string
   role: string
   state: ReturnType<typeof memberState>
   joinedAt: string
@@ -37,21 +38,22 @@ interface Post {
 export class TeamBoard {
   private recentGoals: string[] = []
   private readonly posts = new Map<string, Post>()
-  private readonly topics = new Map<string, Set<string>>()
+  private readonly topics = new Map<string, Set<Role>>()
   constructor(
     team: Team,
     signal: AbortSignal,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
-    private deliver: (role: string, post: Post) => void,
+    private subscriber: (role: Role) => string,
+    private deliver: (id: string, post: Post) => void,
     private record: (
       event: Extract<Observation, { type: 'board.published' | 'board.read' | 'board.goals' }>,
     ) => void,
   ) {
-    const roles = [team.leader, ...team.members.values()]
+    const roles = [team.leader, ...team.roles.values()]
     for (const role of roles)
       for (const writer of role.writers.values()) this.topics.set(writer.topic, new Set())
-    for (const role of roles) for (const topic of role.subscribe) this.topics.get(topic)!.add(role.id)
+    for (const role of roles) for (const topic of role.subscribe) this.topics.get(topic)!.add(role)
     signal.addEventListener('abort', () => this.posts.clear(), { once: true })
   }
 
@@ -88,7 +90,9 @@ export class TeamBoard {
     }
     const post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) }
     this.posts.set(post.id, post)
-    const subscribers = [...this.topics.get(post.topic)!].filter((subscriber) => subscriber !== role.id)
+    const subscribers = [...this.topics.get(post.topic)!]
+      .map(this.subscriber)
+      .filter((subscriber) => subscriber !== id)
     this.record({
       type: 'board.published',
       role: id,
@@ -97,7 +101,7 @@ export class TeamBoard {
       input: post.input,
       subscribers,
     })
-    for (const role of subscribers) this.deliver(role, post)
+    for (const recipient of subscribers) this.deliver(recipient, post)
     return structuredClone(post)
   }
 
@@ -109,8 +113,13 @@ export class TeamBoard {
     return structuredClone(post)
   }
 
-  list(id: string, topic?: string, after?: string, query?: string) {
+  subscriptions(id: string) {
     const role = this.role(id)
+    return this.subscriber(role) === id ? [...role.subscribe] : []
+  }
+
+  list(id: string, topic?: string, after?: string, query?: string) {
+    const subscriptions = this.subscriptions(id)
     if (topic !== undefined && !this.topics.has(topic)) throw new Error('Unknown Board topic')
     if (after !== undefined && !this.posts.has(after)) throw new Error('Unknown Board cursor')
     const needle = query === undefined ? undefined : required(query, 'query').toLowerCase()
@@ -138,7 +147,7 @@ export class TeamBoard {
     })
     return {
       topics: [...this.topics.keys()],
-      subscriptions: role.id === id ? [...role.subscribe] : [],
+      subscriptions,
       messages: structuredClone(messages),
       cursor,
     }

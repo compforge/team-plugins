@@ -1,8 +1,8 @@
 ---
-spec: "0.2"
+spec: "0.3"
 name: patch-review
 description: Implement a small patch and have another agent independently review each revision.
-members: [developer, reviewer]
+roles: [developer, reviewer]
 ---
 
 Agree on the requested outcome, scope and checks. Use team_delegate once to

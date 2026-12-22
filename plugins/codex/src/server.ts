@@ -18,7 +18,7 @@ import { resolveProfiles, memberSessions, boardTools, diagnostic, output } from 
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.8.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.9.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -174,7 +174,7 @@ server.registerTool(
     if (stopping) throw new Error('Teamwork is shutting down')
     if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Team before switching')
     const seat = new Activation(id, team, args.goal, directory, commands)
-    if (commands.size < team.members.size) {
+    if (commands.size < team.roles.size) {
       try {
         seat.native = await nativeMembers(
           seat.run,
@@ -203,10 +203,10 @@ server.registerTool(
       'Teamwork activated',
       team.name,
       seat.run.id,
-      'ACP members',
+      'ACP roles',
       commands.size,
-      'native members',
-      team.members.size - commands.size,
+      'native roles',
+      team.roles.size - commands.size,
     )
     return output({
       activation: seat.run.id,
@@ -229,12 +229,12 @@ server.registerTool(
   'team_delegate',
   {
     description:
-      'Queue work for a declared role. Optional instance selects a parallel member, e.g. api for developer@api. Reuse the label for follow-ups. Only default members subscribe.',
-    inputSchema: z.object({ member: str, task: str, instance: z.string().optional() }),
+      'Assign work to a member by role and name. Reuse the same name for follow-ups. Choose a new name only for independent work within maxMembers.',
+    inputSchema: z.strictObject({ role: str, name: str, task: str }),
   },
-  ({ member, task, instance }, ctx) => {
+  ({ role, name, task }, ctx) => {
     const seat = active(ctx)
-    const queued = seat.run.delegate(member, task, instance)
+    const queued = seat.run.delegate(role, task, name)
     return output({ queued, native: seat.native?.bindings() })
   },
 )
@@ -254,7 +254,7 @@ server.registerTool(
   'team_recover',
   {
     description:
-      'Leader only. After stopping the old child and checking side effects, release one faulted native member by full ID (role or role@instance). Only queued work continues. Use the current members[].fault.id from team_status.',
+      'Leader only. After stopping the old child and checking side effects, release one faulted native member by full ID (role or role@name). Only queued work continues. Use the current members[].fault.id from team_status.',
     inputSchema: z.strictObject({
       member: str,
       faultId: str,

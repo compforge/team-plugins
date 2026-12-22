@@ -32,7 +32,8 @@ export function summarize(events: TeamEvent[]) {
   }
   return [...groups.values()].map((group) => {
     const activation = group.find((e) => e.type === 'team.activated')
-    const participants = new Map(activation?.roles.map((p) => [p.id, p]))
+    const definitions = new Map(activation?.roles.map((p) => [p.id, p]))
+    const participants = new Map(definitions)
     const membership = new Map<string, { joinedAt: string; lastWakeAt?: string }>()
     let goals: string[] | undefined, goalsUpdatedAt: string | undefined
     const pending = new Map<string, Queued>()
@@ -64,14 +65,18 @@ export function summarize(events: TeamEvent[]) {
           if (e.action === 'followup') coordination.followups++
           if (e.action === 'interrupt') coordination.interrupts++
           break
-        case 'member.created':
+        case 'member.created': {
+          const definition = definitions.get(e.definition)
+          if (e.first) participants.delete(e.definition)
           participants.set(e.role, {
-            ...participants.get(e.definition),
+            ...definition,
             id: e.role,
+            name: e.name ?? e.role.slice(e.definition.length + 1),
             role: e.definition,
-            subscribe: [],
+            subscribe: e.first && definition ? definition.subscribe : [],
           })
           break
+        }
         case 'member.bound':
           bindings.set(e.role, { backend: e.backend, session: e.session })
           break
@@ -161,6 +166,7 @@ export function summarize(events: TeamEvent[]) {
         const active = jobs.findLast((b) => !b.outcome)
         roster.push({
           id: role.id,
+          name: role.name ?? role.id,
           role: role.role ?? role.id,
           ...member,
           state: memberState({ fault, running: !!active, receivedAt: active?.received, queue }),

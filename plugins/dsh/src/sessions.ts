@@ -62,7 +62,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     if (seat(parent)) throw new Error('Exit the current Team before activating another')
     const spawn = ctx.subagents.getProvider('spawn')
     const reusable = Boolean(ctx.get('sessionPersistence') && ctx.get('sessionQuery'))
-    for (const role of team.members.values()) {
+    for (const role of team.roles.values()) {
       if (commands.has(role.id)) continue
       // DSH reserves child IDs only for local Agents. External start() receives no tool bindings.
       if (!spawn?.continuable)

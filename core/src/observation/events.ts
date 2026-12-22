@@ -1,17 +1,16 @@
 import { createHash } from 'node:crypto'
-import type { Team } from '../loader/index.js'
+import type { RoleConfig, Team } from '../loader/index.js'
 
 export type Trigger =
   | { kind: 'assignment' }
   | { kind: 'subscription'; postId: string; by: string; topic: string }
   | { kind: 'answer'; questionId: string }
 
-export interface Participant {
+export interface Participant extends RoleConfig {
   id: string
+  name?: string
   role?: string
   subscribe: string[]
-  model?: string
-  profile?: string
 }
 
 export type FaultReason = 'disconnected' | 'pickup-timeout' | 'stalled'
@@ -43,7 +42,7 @@ export type Observation =
       postIds: string[]
       batchId?: string
     }
-  | { type: 'member.created'; role: string; definition: string }
+  | { type: 'member.created'; role: string; name?: string; definition: string; first?: boolean }
   | { type: 'member.bound'; role: string; backend: string; session?: string }
   | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason; batchId?: string }
   | { type: 'member.recovered'; role: string; faultId: string }
@@ -62,7 +61,7 @@ export type Observation =
 export type TeamEvent = Observation & { time: string; activationId: string; id: string }
 
 export function activationEvent(team: Team, limit: number): Observation {
-  const roles = [team.leader, ...team.members.values()]
+  const roles = [team.leader, ...team.roles.values()]
   const definition = roles.map(
     ({ id, description, instructions, skills, subscribe, config, writers }) => ({
       id,

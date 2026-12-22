@@ -175,6 +175,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     ['editor@api', 'editor@ui'].map((id) => ({
       id,
       role: 'editor',
+      name: id.split('@')[1],
       state: 'idle',
       joinedAt: second.time,
     })),

@@ -10,7 +10,7 @@ import { discover, loadTeam, readEvents, sessions, summarize } from '@compforge/
 const usage = `Usage: teamwork <command>
 
   list                  List project and user Teams
-  validate <directory>  Check a Team definition and its members
+  validate <directory>  Check a Team definition and its roles
   sessions              List recorded Codex sessions
   board <session> [--activation <id>] [--format markdown|json]
                         Export Board messages with their origins (default markdown)
@@ -84,7 +84,8 @@ async function main(args: string[]) {
       description: '',
     })
     for (const warning of team.warnings) console.error(warning)
-    console.log(`Valid Team ${team.name} (${team.members.size} members)`)
+    const count = team.roles.size
+    console.log(`Valid Team ${team.name} (${count} ${count === 1 ? 'role' : 'roles'})`)
   } else {
     console.error(usage)
     process.exitCode = 2

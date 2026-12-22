@@ -88,10 +88,10 @@ alone leaves the connection usable.
 
 [TeamRun](../core/src/runtime/index.ts) sees a logical member and an inbox.
 The host looks up the model, profile and tools by role. It routes work by
-activation and member address. For example, use `member: "developer"` and
-`instance: "api"` to delegate to `developer@api`. Reuse both fields on
-follow-ups. Answers return to the member that asked. Only the default
-member receives role subscriptions.
+activation and member address. For example, use `role: "developer"` and
+`name: "api"` to delegate to `developer@api`. Reuse both fields on follow-ups.
+Answers return to the member that asked. See [member routing](architecture.md#from-an-inbox-to-a-turn)
+for the first assignment and subscription rules.
 
 Reuse a session when available. When a new session is needed, keep the
 member's address, original join time, open questions and Board access.
@@ -136,24 +136,33 @@ The adapter filters these duplicates only for its own children. If a filtered
 message starts an empty parent turn, the adapter waits for that turn to end
 before steering the Leader. Otherwise the notice can remain parked.
 
-## Member profiles
+## Upgrading to draft 0.3
+
+Upgrade the Team and plugin together. In `TEAM.md`, change `spec` to `"0.3"`
+and rename the `members` field to `roles`. Move each `members/<id>/MEMBER.md`
+to `roles/<id>/ROLE.md` with its sibling tools and configuration. Update
+relative links. In `~/.teamwork/config.json`, rename the top-level `members`
+map to `roles`. Keep the `team/role` keys. Start a new activation after upgrading.
+Direct tool callers must supply `role`, `name` and `task` to `team_delegate`.
+
+## Role profiles
 
 Both hosts resolve [profiles](../plugins/acp/src/profiles.ts) at activation.
-Keep Team definitions in `.agents/teams/`. To upgrade from a previous release,
-move `~/.agents/teamwork.json` to `~/.teamwork/config.json` before starting
-a new Team. If both files exist, merge your settings into the new file.
-For example, put this in `members/steward/config.json` to select a named
+Keep Team definitions in `.agents/teams/`.
+For example, put this in `roles/steward/config.json` to select a named
 adapter and request a model. The names here are illustrative.
 
 ```json
 {"profile":"delivery","model":"fast-model"}
 ```
 
-Each field in the host's `~/.teamwork/config.json` member override takes
-precedence over the corresponding Team field. Omitted fields inherit the
-Team choice, then the host default. An absent file or `{}` works.
+A role may also specify `maxMembers`, a positive safe integer limiting the
+number of distinct members assigned during one activation. Omit it for no
+Team-imposed limit. The host's `~/.teamwork/config.json` can override only
+`profile` and `model`. Omitted fields inherit the Team choice, then the host
+default. An absent file or `{}` works.
 Only configure trusted commands. Any trusted Team you activate can request
-a named profile. A member file cannot provide a command or credentials.
+a named profile. A role file cannot provide a command or credentials.
 
 ```json
 {
@@ -161,7 +170,7 @@ a named profile. A member file cannot provide a command or credentials.
     "delivery": ["/opt/agents/stable/bin/codex-acp"],
     "preview": ["/opt/agents/preview/bin/codex-acp"]
   },
-  "members": {
+  "roles": {
     "shipyard/architect": {"profile": "preview"},
     "shipyard/steward": {"profile": "delivery", "model": "fast-model"},
     "shipyard/reviewer": {"profile": "native"}
