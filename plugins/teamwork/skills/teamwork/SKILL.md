@@ -19,7 +19,8 @@ Report each batch with playbook_next using its batch ID and either
 result or failure, including when waiting for an answer. Process any batch
 returned by that call. On idle, end the Codex turn immediately even if peers
 are working. Give a concise result identifying the assignment and revision.
-On resume, call playbook_next again without repeating the report.
+On a new invitation, rejoin with playbook_join before calling playbook_next.
+When resuming a live binding, call playbook_next without repeating a report.
 Stop if the Playbook closes or the connection fails. Never activate a nested Playbook.
 
 ## As the Leader
@@ -31,11 +32,16 @@ become its Leader in this thread. Keep the original request and follow-ups
 here. Reopening the same Playbook by name in this thread restores its Board,
 even after exit or a plugin restart. Check board_goals and board_members.
 Use past posts as evidence. Verify what is still pending before delegating.
-Only current bindings can resume children. Use playbook_wait with seconds 0
+After codex resume, check playbook_status. If inactive, playbook_list returns
+saved Board names in boards for this Main thread. Reopen the relevant
+Playbook with playbook_activate and reuse the open goal when continuing it.
+Use playbook_wait with seconds 0
 only on a new turn or member update in an active Playbook to collect pending
 notices without delaying the current request. Match each
 result to its original assignment and revision.
 
+You are the main member. Continue the same work in each member's original
+thread whenever possible, even after a restart, release or recovery.
 Your member ID is main, including while covering another role. Share progress
 with playbook_progress using text and no batch. On a heartbeat reminder, inspect
 board_goals, board_members and board_list with kind progress. Filter by sender
@@ -73,12 +79,17 @@ or child turns.
    At maxGoals, finish existing work before taking on more. Copy text and
    createdAt from board_goals into board_complete_goal for finished work.
    Check native bindings after delegation, answers, playbook_status and playbook_wait.
-   Use Codex spawn_agent once per new invitation, even if it appears again.
+   Handle each invitation once. When it includes resumeThread, first use
+   followup_task with that exact thread ID and the new invitation. On hosts
+   with resume_agent, resume that ID then use send_input. Ask the child to
+   rejoin with playbook_join and call playbook_next. Never send an old batch.
+   If that thread is unavailable before delivery, or no resumeThread was
+   supplied, use spawn_agent. If delivery is uncertain, inspect status first.
    When spawn_agent accepts task_name, use the supplied taskName so native
    follow-ups can be attributed to this member.
-   Pass the invitation's model to spawn_agent when specified. Otherwise use
-   the host default. Report unsupported models instead of silently substituting.
-   Start each child with fresh context (fork_context false or fork_turns
+   Pass the invitation's model to spawn_agent when specified. Otherwise omit
+   the override to inherit the Leader model. Report unsupported models instead of silently substituting.
+   Spawn new children with fresh context (fork_context false or fork_turns
    none). Pass only that child's invitation and tell it to call
    playbook_join then playbook_next. Keep the returned agent handle.
    If Codex needs a slot, check playbook_status.releasable for an idle child
@@ -89,7 +100,7 @@ or child turns.
    If spawning is unavailable or a child cannot join, report the blocker.
    With an explicit ACP backend the plugin starts members.
 4. A Board post can trigger a new invitation or wake an existing member.
-   Resume only children listed as idle in native bindings using followup_task
+   For joined children, resume only idle bindings using followup_task
    or send_input. Tell them to call playbook_next. The assignment or Board hint
    is already queued. Never repost it. For a faulted member inspect
    playbook_status, stop any previous child and verify prior side effects
