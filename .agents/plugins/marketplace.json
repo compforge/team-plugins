@@ -18,7 +18,7 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Productivity",
-      "description": "Delegate a goal to a Team and coordinate native Codex subagents through a shared Board."
+      "description": "Follow a Playbook to complete a goal in Codex with optional subagents and a shared Board."
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "name": "teamwork",
-  "version": "0.11.0",
-  "description": "Delegate a goal to a Team and coordinate native Codex subagents through a shared Board.",
+  "version": "0.12.0",
+  "description": "Follow a Playbook to complete a goal in Codex. Bring in subagents and share a Board when needed.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
   "mcpServers": "./.mcp.json"

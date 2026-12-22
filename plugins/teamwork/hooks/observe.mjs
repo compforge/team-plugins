@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+var maxHookLength = 1024 * 1024;
 function hookPath(thread) {
   const key = createHash("sha256").update(thread).digest("hex").slice(0, 20);
   return join(homedir(), ".teamwork", "h-" + key);
@@ -16,13 +17,14 @@ async function forward() {
   let raw = "";
   for await (const chunk of process.stdin.setEncoding("utf8")) {
     raw += chunk;
-    if (raw.length > 1024 * 1024) return;
+    if (raw.length > maxHookLength) return;
   }
-  const { session_id, agent_id, hook_event_name, tool_name, tool_input } = JSON.parse(raw);
+  const { session_id, agent_id, hook_event_name, prompt, tool_name, tool_input } = JSON.parse(raw);
   if (!session_id || typeof session_id !== "string" || agent_id) return;
   let signal;
-  if (hook_event_name === "UserPromptSubmit") signal = "input";
-  else if (hook_event_name === "PostToolUse" && typeof tool_name === "string") {
+  if (hook_event_name === "UserPromptSubmit") {
+    signal = typeof prompt === "string" && process.env.TEAMWORK_OBSERVATION !== "metadata" ? "input " + prompt : "input";
+  } else if (hook_event_name === "PostToolUse" && typeof tool_name === "string") {
     const name = tool_name.replace(/^(?:collaboration|multi_agent_v1)[._]*/, "");
     const target = tool_input?.target ?? tool_input?.id;
     if (typeof target !== "string" || !/^(?:\/root\/)?[a-zA-Z0-9_-]{1,128}$/.test(target)) return;
