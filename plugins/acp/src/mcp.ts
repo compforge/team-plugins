@@ -13,22 +13,42 @@ const opt = str.optional()
 export function output(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] }
 }
+/** @why MCP cannot interrupt a running agent. Deliver a pending reminder on its own connection. */
+export function memberOutput({ run, id }: Seat, value: object) {
+  const reminder = id === 'main' ? undefined : run.takeReminder(id)
+  return output(reminder ? { ...value, reminder } : value)
+}
 type Forward = (tool: string, args: Record<string, unknown>) => Promise<CallToolResult>
 export function boardTools(
   mcp: McpServer,
   resolve: (ctx: ServerContext) => Seat | Forward,
   bound?: Seat,
+  onProgress?: () => void,
 ) {
   // The same tool schemas serve local roles and native children connected to a Team over MCP.
-  async function call(
+  function call(
     ctx: ServerContext,
     name: string,
     args: Record<string, unknown>,
-    local: (seat: Seat) => unknown,
+    local: (seat: Seat) => object,
   ) {
     const seat = resolve(ctx)
-    return typeof seat === 'function' ? seat(name, args) : output(await local(seat))
+    return typeof seat === 'function' ? seat(name, args) : memberOutput(seat, local(seat))
   }
+  mcp.registerTool(
+    'team_progress',
+    {
+      description:
+        'Share a short Board update without waking subscribers. Members must pass their current batch and can omit text for liveness only. The Leader supplies text without a batch.',
+      inputSchema: z.strictObject({ batch: opt, text: opt }),
+    },
+    (args, ctx) =>
+      call(ctx, 'team_progress', args, ({ run, id }) => {
+        const post = run.progress(id, args.batch, args.text)
+        onProgress?.()
+        return { batch: args.batch, post }
+      }),
+  )
   mcp.registerTool(
     'board_members',
     { description: 'List members who have joined this activation.', inputSchema: z.strictObject({}) },
@@ -43,25 +63,32 @@ export function boardTools(
     },
     (args, ctx) => call(ctx, 'board_goals', args, ({ run, id }) => ({ goals: run.board.goals(id) })),
   )
-  const filters = { topic: opt, after: opt }
+  const filters = {
+    topic: opt,
+    after: opt,
+    kind: z.enum(['progress', 'collaboration']).optional(),
+    member: opt,
+  }
   mcp.registerTool(
     'board_list',
     {
-      description: 'List Board topics and posts, optionally filtering by exact topic and cursor.',
+      description: 'List Board topics and posts. Filter by topic, kind, author member ID and cursor.',
       inputSchema: z.object(filters),
     },
     (args, ctx) =>
-      call(ctx, 'board_list', args, ({ run, id }) => run.board.list(id, args.topic, args.after)),
+      call(ctx, 'board_list', args, ({ run, id }) =>
+        run.board.list(id, args.topic, args.after, undefined, args.kind, args.member),
+      ),
   )
   mcp.registerTool(
     'board_search',
     {
-      description: 'Search original Board posts, including task labels and evidence.',
+      description: 'Search original Board posts. Filter by topic, kind, author member ID and cursor.',
       inputSchema: z.object({ ...filters, query: str }),
     },
     (args, ctx) =>
       call(ctx, 'board_search', args, ({ run, id }) =>
-        run.board.list(id, args.topic, args.after, args.query),
+        run.board.list(id, args.topic, args.after, args.query, args.kind, args.member),
       ),
   )
   mcp.registerTool(
@@ -82,7 +109,7 @@ export function boardTools(
         },
       }
       mcp.registerTool(tool.name, { description: tool.description, inputSchema }, (args) =>
-        output(run.board.publish(id, tool.name, args)),
+        memberOutput(bound, run.board.publish(id, tool.name, args)),
       )
     }
   } else {
@@ -107,7 +134,7 @@ function tools({ run, id }: Seat) {
       description: 'Ask the Leader a question, then yield if blocked.',
       inputSchema: z.object({ question: str }),
     },
-    ({ question }) => output({ questionId: run.ask(id, question) }),
+    ({ question }) => memberOutput({ run, id }, { questionId: run.ask(id, question) }),
   )
   return mcp
 }

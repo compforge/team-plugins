@@ -14,12 +14,19 @@ import {
   type Role,
   type Team,
 } from '@compforge/teamwork'
-import { resolveProfiles, memberSessions, boardTools, diagnostic, output } from '@compforge/teamwork-acp'
+import {
+  resolveProfiles,
+  memberSessions,
+  boardTools,
+  diagnostic,
+  output,
+  batchPrompt,
+} from '@compforge/teamwork-acp'
 
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.10.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.11.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -49,6 +56,7 @@ class Activation {
   native?: Awaited<ReturnType<typeof nativeMembers>>
   stopHooks?: () => void
   private notices: string[] = []
+  private heartbeat?: string
   private childRequested = false
   private wake?: () => void
 
@@ -70,13 +78,22 @@ class Activation {
           guidance({ run, id: memberId }, skills(role)) +
           '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Team. Report denied permissions or missing tools.'
         try {
-          return await sessions.dispatch(run, memberId, command, cwd, input, instructions, signal)
+          return await sessions.dispatch(
+            run,
+            memberId,
+            command,
+            cwd,
+            batchPrompt(batchId, input),
+            instructions,
+            signal,
+          )
         } catch (error) {
           throw new Error(diagnostic(error), { cause: error })
         }
       },
-      notify: (text) => {
-        this.notices.push(text)
+      notify: (text, kind) => {
+        if (kind === 'heartbeat') this.heartbeat = text
+        else this.notices.push(text)
         this.wake?.()
       },
       log(event, detail) {
@@ -88,8 +105,8 @@ class Activation {
 
   instructions() {
     return guidance(
-      { run: this.run, id: 'leader' },
-      skills(this.run.role('leader')),
+      { run: this.run, id: 'main' },
+      skills(this.run.role('main')),
       (this.native
         ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. For a faulted member stop its old child and check side effects before team_recover. Never replay failed work automatically. '
         : '') +
@@ -113,8 +130,8 @@ class Activation {
     if (
       seconds > 0 &&
       !this.notices.length &&
+      !(this.heartbeat && this.run.mainReminderDue) &&
       !(this.childRequested && status.native?.some((m) => 'invitation' in m || m.state === 'idle')) &&
-      !status.paused &&
       !Object.keys(status.questions).length &&
       this.run.busy
     ) {
@@ -135,7 +152,10 @@ class Activation {
     signal.throwIfAborted()
     if (this.run.closed) throw new Error('Team exited')
     this.childRequested = false
-    return { ...this.status(), notices: this.notices.splice(0) }
+    const notices = this.notices.splice(0)
+    if (this.heartbeat && this.run.mainReminderDue) notices.push(this.heartbeat)
+    this.heartbeat = undefined
+    return { ...this.status(), notices }
   }
 
   async close(reason: string) {
@@ -291,9 +311,22 @@ server.registerTool(
   },
 )
 server.registerTool(
+  'team_resolve_loop',
+  {
+    description:
+      'Leader only. Resume or stop one held subscription chain by its ID from team_status.loops.',
+    inputSchema: z.strictObject({ id: str, action: z.enum(['resume', 'stop']) }),
+  },
+  ({ id, action }, ctx) => {
+    const seat = active(ctx)
+    seat.run.resolveLoop(id, action)
+    return output(seat.status())
+  },
+)
+server.registerTool(
   'team_status',
   {
-    description: 'Inspect this thread’s Team, current assignments, questions and results.',
+    description: 'Inspect this thread’s Team, current assignments, questions, held loops and results.',
     annotations: { readOnlyHint: true },
     inputSchema: z.object({}),
   },
@@ -331,7 +364,7 @@ server.registerTool(
       'Leader only. Append one shared goal without changing earlier entries or waking members.',
     inputSchema: z.strictObject({ text: str }),
   },
-  ({ text }, ctx) => output(active(ctx).run.board.addGoal('leader', text)),
+  ({ text }, ctx) => output(active(ctx).run.board.addGoal('main', text)),
 )
 server.registerTool(
   'board_complete_goal',
@@ -339,9 +372,9 @@ server.registerTool(
     description: 'Leader only. Remove one finished goal. Copy its text and createdAt from board_goals.',
     inputSchema: z.strictObject({ text: str, createdAt: str }),
   },
-  (goal, ctx) => output(active(ctx).run.board.completeGoal('leader', goal)),
+  (goal, ctx) => output(active(ctx).run.board.completeGoal('main', goal)),
 )
-boardTools(server, (ctx) => children.forward(ctx) ?? { run: active(ctx).run, id: 'leader' })
+boardTools(server, (ctx) => children.forward(ctx) ?? { run: active(ctx).run, id: 'main' })
 
 async function shutdown() {
   if (stopping) return

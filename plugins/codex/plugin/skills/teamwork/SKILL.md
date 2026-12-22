@@ -9,8 +9,10 @@ If you received a Teamwork invitation, call team_join with it once and follow
 the returned role instructions. Check referenced skills in your own catalog.
 Call team_next for the assignment or Board reference. Check board_members
 and board_goals on demand. Use team_ask for questions.
-During long work signal real progress with team_progress and
-the received batch ID before 30 minutes of silence. Stop if rejected.
+On a heartbeat reminder, check your assignment and share meaningful progress
+with team_progress using the received batch ID and text. This posts to the
+Board without waking anyone. Omit text only to renew liveness. During long
+work call team_progress before 30 minutes of silence. Stop if rejected.
 Report each batch with team_next using its batch ID and either
 result or failure, including when waiting for an answer. This completes the
 role's turn and waits for the next batch. Repeat on wait. On idle, end the
@@ -27,6 +29,12 @@ here. Each conversation has its own activation and shared Board. On a new
 turn or a member update in an active Team, call team_wait with seconds 0 to
 collect pending notices without delaying the current request. Match each
 result to its original assignment and revision.
+
+Your member ID is main, including while covering another role. Share progress
+with team_progress using text and no batch. On a heartbeat reminder, inspect
+board_goals, board_members and board_list with kind progress. Use member to
+filter by author. Address blockers and missing updates where needed. A reminder
+alone calls for no new assignments or child turns.
 
 1. Call team_list with the absolute local project path. Listing or discussing
    Teams never activates them. Resolve ambiguous names. Use trusted Teams
@@ -72,6 +80,9 @@ result to its original assignment and revision.
    If uncertain leave that member blocked. A fresh child loses private
    context and receives only pending work. Never replay a failed batch.
 5. While required work is pending, call team_wait. Check native bindings and failures.
+   If team_status.loops lists a held subscription, read its postId, check
+   the repeated handoff and call team_resolve_loop with its id and action
+   resume or stop. Check native bindings after resuming. Other work continues.
    Repeat on timeout if busy. Answer questions with team_answer by ID, asking
    the user only when needed. After an interrupted wait, check team_status.
 6. Once required work is complete, check the evidence against the goal.

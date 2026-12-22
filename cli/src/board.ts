@@ -21,7 +21,14 @@ export function boardPosts(session: string, events: TeamEvent[], runs: Run[]) {
     const group = index.get(e.activationId)
     if (!group) continue
     if (e.type === 'board.published') {
-      const entry: Entry = { ...e, team: group.run.team, session, readers: [], batches: [] }
+      const entry: Entry = {
+        ...e,
+        kind: e.kind ?? 'collaboration',
+        team: group.run.team,
+        session,
+        readers: [],
+        batches: [],
+      }
       entries.push(entry)
       group.posts.set(e.postId, entry)
     }
@@ -60,6 +67,7 @@ export function markdown(entries: Entry[]) {
         'Session ' + e.session,
         'Activation ' + e.activationId,
         'Post ' + e.postId,
+        e.kind,
       ].join(' · '),
       '',
     )

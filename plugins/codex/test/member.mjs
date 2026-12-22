@@ -46,7 +46,9 @@ async function handle(method, params) {
     assert.ok(role)
     const { tools } = await client.listTools()
     assert.ok(
-      !tools.some((t) => ['team_delegate', 'board_add_goal', 'board_complete_goal'].includes(t.name)),
+      !tools.some((t) =>
+        ['team_delegate', 'team_resolve_loop', 'board_add_goal', 'board_complete_goal'].includes(t.name),
+      ),
     )
     if (process.argv.includes('--expect-quick')) {
       assert.match(input, /You are developer@api\./)
@@ -56,10 +58,15 @@ async function handle(method, params) {
       )
       assert.deepEqual(
         (await call('board_members', {})).members.map((m) => m.id),
-        ['developer@api'],
+        ['main', 'developer@api'],
       )
     }
   }
+  const batch = input.match(/Current batch for team_progress: ([a-f0-9-]+)/)?.[1]
+  assert.ok(batch)
+  const { post } = await call('team_progress', { batch, text: 'Inspecting input' })
+  assert.equal(post.kind, 'progress')
+  assert.match(post.by, new RegExp('^' + role))
   if (input.includes('fail this turn')) return { stopReason: 'cancelled' }
   if (input.includes('new assignment')) {
     assert.match(input, /You are developer@api\./)

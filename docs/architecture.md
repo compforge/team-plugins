@@ -31,7 +31,7 @@ Listing Teams creates neither a TeamRun nor a Board. Equal names require an
 explicit source. Activation loads the selected Team and all declared roles,
 validates their tools and subscriptions and binds a new [TeamRun](../core/src/runtime/index.ts)
 to the conversation. A definition can serve many conversations. Each activation
-owns its goal, Board, questions, queues and dispatch budget. Two conversations
+owns its goal, Board, questions, queues, timers and subscription history. Two conversations
 using the same Team in the same checkout have independent Boards. A post in
 one conversation cannot wake a subscriber in the other.
 
@@ -43,10 +43,14 @@ context when possible. The member's address survives a session replacement.
 
 ## Board contract
 
-The Leader and every member can read three zones in the active Board.
+The current conversation joins first as `main`, the Main Member. Its default
+role is Leader. Only this member can act as Leader. Temporary cover changes
+its active role while preserving its identity, oversight and access to Leader
+operations. It consumes no member slots. Every member can read three zones.
 
 - **Members** — `board_members` lists members who have joined, with their
-  addresses, roles, states, join times and last wake times. Binding a member
+  addresses, roles, states, join times, last wake times and the most recent
+  activity, progress report and heartbeat timestamps. Binding a member
   can precede its first wake. Receiving a batch advances its last wake time.
 - **Goals** — `board_goals` lists open goals in creation order, starting
   with the activation goal. Each has only `text` and `createdAt`. Only the
@@ -56,14 +60,16 @@ The Leader and every member can read three zones in the active Board.
   without removing an older one. Goals can coexist. Participants decide
   from context which still apply.
 - **Messages** — roles publish original evidence through their declared
-  tools. Only these posts can trigger topic subscriptions.
+  tools. These `collaboration` posts can trigger topic subscriptions.
+  A `progress` post shares an update with no automatic routing. Both retain
+  the author's identity and record `asRole` when the Main Member covers a role.
 
 Reading any zone leaves the queues unchanged. For example, when priorities
 change, the Leader can update Goals and separately assign the next task to
 `developer@api`. Other members can check Goals when they next need context.
 
 `board_list` returns available topics, the caller's subscriptions and up to
-30 posts. Filter by exact topic or pass the last page's cursor as `after`.
+30 posts. Filter by exact `topic`, `kind` or `member`. Pass the last page's cursor as `after`.
 `board_search` adds a case-insensitive substring query across the full post.
 `board_read` retrieves one original post by ID. Joining late, reading and
 searching leave subscriptions unchanged.
@@ -151,7 +157,8 @@ same code in brackets so text-only hosts preserve it.
 | `GOAL_QUOTA_EXCEEDED` | Finish an existing goal before adding another. |
 | `UNKNOWN_GOAL` | Read the exact open entry from `board_goals`. |
 | `MEMBER_QUOTA_EXCEEDED` | Check the Team or role limit, reuse a member in that role or cover the task. |
-| `DISPATCH_BUDGET_EXHAUSTED` | Inspect the paused queue and report the blocker. Reusing a name cannot restore dispatches. |
+| `SUSPECTED_LOOP` | Read the cited post and check `team_status.loops` for held notifications. |
+| `UNKNOWN_LOOP` | Refresh the list before resolving a hold. |
 | `UNKNOWN_ROLE` | Choose a role declared by the active Team. |
 | `UNKNOWN_MEMBER` | Look up the assigned address with `team_status`. |
 
@@ -170,12 +177,50 @@ uses project evidence or asks the user in the original conversation.
 asking member. Other members can keep working. An open question suppresses the
 generic idle reminder.
 
-Each dispatch spends one unit from a finite budget so a cycle of subscriptions
-cannot run indefinitely. If another batch needs a unit and none remain,
-TeamRun pauses dispatch, reports the blocker and lets running turns settle.
 A failed turn records a failure and alerts the Leader. Inspect `team_status`
 and any side effects before retrying. The failed batch is never replayed
 automatically.
+
+## Heartbeat
+
+Time is a first-class trigger for agent behavior. One timer per activation
+checks members every 30 seconds and stops on exit. These intervals belong
+to Teamwork. Team authors do not configure a schedule.
+
+- A member that received a batch gets a reminder after ten minutes without
+  a progress report. Idle, faulted and waiting-for-answer members are skipped.
+  The reminder is coalesced until delivery and cleared on a report or when the
+  batch ends. A delayed delivery starts a fresh interval.
+- The Main Member reviews the team while there are open goals, outstanding
+  work, questions or held notifications, including during temporary cover.
+  Reading Members, Goals or listing or searching Messages counts as review.
+  After ten minutes without a review or reminder, the host gets a review
+  prompt. Ordinary chat does not defer it.
+- `team_progress` with `text` publishes a progress report. Members supply their
+  current batch. The Main Member supplies text alone. A textless batch update
+  only maintains liveness. Board activity, transport liveness, a progress
+  report and the timer firing are distinct signals.
+
+Timer checks run without model calls. DSH can steer the root and deliver
+a member prompt before a step. Native Codex and ACP members receive pending
+prompts on a subsequent Teamwork tool response. Codex buffers a Leader
+prompt for `team_wait` and drops it after review. A timer never assigns
+a new batch or starts a stopped Codex turn.
+
+## Loop Guard
+
+Independent assignments have no lifetime dispatch limit. Teamwork follows
+automatic subscription hops from a batch to its recipients. It counts the
+same author, topic and recipient along that path. Combining inputs takes
+the maximum count per edge and maximum depth across parents, so parallel
+requests do not add up to a cycle.
+
+The third occurrence warns the Leader. The fifth occurrence or hop 20
+holds that notification before dispatch. This is a heuristic. The Leader
+judges progress from the original posts. Other recipients and independent
+assignments continue. Inspect `team_status.loops` and call `team_resolve_loop`
+with the hold ID and action `resume` to enqueue it once with a fresh trace,
+or `stop` to discard just the notification. The Board retains the post.
 
 ## When the Leader acts
 
@@ -194,7 +239,7 @@ end its turn while waiting. Subscribed members continue running independently.
 The [Leader Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) keeps
 the turn open with `team_wait`. The server buffers notices even if they arrive
 before the call. A wait returns current status and drains notices on a
-notification, open question, pause, idle state or timeout (up to 45 seconds).
+notification, open question, idle state or timeout (up to 45 seconds).
 Wait again for required work. After an interrupted wait, inspect `team_status`.
 For advisory work, start the assigned child and continue the conversation.
 On the next turn or member update, `team_wait` with `seconds: 0` drains
@@ -215,5 +260,5 @@ host process also loses the activation, even when the harness retains a
 transcript.
 
 [Core tests](../core/test/teamwork.test.mjs) cover routing, access,
-batching, questions, budget and cancellation. The [host tests](sessions.md#verification)
+batching, questions, reminders, loop detection and cancellation. The [host tests](sessions.md#verification)
 exercise how those decisions reach real plugin interfaces.

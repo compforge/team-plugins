@@ -105,10 +105,12 @@ test(
     const member = model.requests.find((r) => r.sessionId === ids[0])
     assert.ok(member.tools.some((tool) => tool.name === 'team_ask'))
     assert.ok(!member.tools.some((tool) => tool.name === 'team_cover'))
-    for (const name of ['board_search', 'board_members', 'board_goals'])
+    for (const name of ['board_search', 'board_members', 'board_goals', 'team_progress'])
       assert.ok(member.tools.some((tool) => tool.name === name))
     assert.ok(
-      !member.tools.some((tool) => ['board_add_goal', 'board_complete_goal'].includes(tool.name)),
+      !member.tools.some((tool) =>
+        ['board_add_goal', 'board_complete_goal', 'team_resolve_loop'].includes(tool.name),
+      ),
     )
     assert.ok(!member.tools.some((tool) => tool.name === 'submit-change'))
     assert.equal(member.model, 'small')
@@ -186,6 +188,15 @@ for (const scope of ['Team', 'role']) {
         (await invoke('board_goals', {})).goals.map((g) => g.text),
         ['Export'],
       )
+      assert.ok(tools().includes('team_resolve_loop'))
+      const { post: update } = await invoke('team_progress', { text: 'Reviewing candidate' })
+      assert.equal(update.by, 'main')
+      assert.equal(update.asRole, 'developer')
+      const filters = { kind: 'progress', member: 'main' }
+      assert.deepEqual((await invoke('board_list', filters)).messages, [update])
+      assert.deepEqual((await invoke('board_search', { ...filters, query: 'candidate' })).messages, [
+        update,
+      ])
       const writer = ctx.tools.get('submit-change', leader)
       assert.equal((await invoke('team_status', {})).covering, 'developer')
       await invoke('team_cover', { role: 'reviewer' })
@@ -205,6 +216,71 @@ for (const scope of ['Team', 'role']) {
     },
   )
 }
+
+test(
+  'A native DSH member receives a reminder on the next step of its current batch',
+  { timeout: 15000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() })
+    const { leader, model, settle, ids, ctx } = await fixture(t, ({ sessionId, turn, text, call }) => {
+      if (sessionId === 'leader') {
+        if (turn === 1) return call('team_activate', { name: 'patch-review', goal: 'Export' })
+        if (turn === 2) return call('team_delegate', { role: 'developer', name: 'api', task: 'Build' })
+        return
+      }
+      if (turn === 1) {
+        t.mock.timers.tick(1_230_000)
+        return call('board_members', {})
+      }
+      if (turn === 2) {
+        const batch = text.match(/Current batch for team_progress: ([a-f0-9-]+)/)?.[1]
+        return call('team_progress', { batch, text: 'Checked input' })
+      }
+    })
+    prompt(leader, 'Use patch-review')
+    await settle()
+    assert.equal(ids.length, 1)
+    const child = model.requests.filter((r) => r.sessionId === ids[0])
+    assert.equal(child.length, 3)
+    const reminders = (request) =>
+      request.messages.filter(
+        (m) => m.source?.kind === 'teamwork' && JSON.stringify(m).includes('Team heartbeat'),
+      )
+    assert.equal(reminders(child[1]).length, 1)
+    assert.equal(reminders(model.requests.filter((r) => r.sessionId === 'leader').at(-1)).length, 1)
+    const exec = { agent: leader, signal: new AbortController().signal }
+    const result = JSON.parse(
+      await ctx.tools.get('board_list', leader).execute({ kind: 'progress' }, exec),
+    )
+    assert.deepEqual(
+      result.messages.map((m) => [m.by, m.input.text]),
+      [['developer@api', 'Checked input']],
+    )
+  },
+)
+
+test('The DSH Leader can resume one held handoff exactly once', { timeout: 15000 }, async (t) => {
+  const { leader, ids, settle, ctx } = await fixture(t, (req) => {
+    if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined
+    if (req.turn % 2 === 0 || req.turn > 9) return
+    if (req.text.includes('You are developer')) return req.call('submit-change', { text: 'patch' })
+    if (req.turn < 9) return req.call('request-changes', { text: 'revision' })
+  })
+  prompt(leader, 'Use patch-review')
+  await settle()
+  const exec = { agent: leader, signal: new AbortController().signal }
+  const invoke = async (name, args = {}) =>
+    JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
+  const [loop] = (await invoke('team_status')).loops
+  assert.equal(loop.topic, 'changes.ready')
+  assert.equal(ids.length, 9)
+  const resume = () => invoke('team_resolve_loop', { id: loop.id, action: 'resume' })
+  assert.deepEqual((await resume()).loops, [])
+  await settle()
+  assert.equal(ids.length, 10)
+  assert.equal(ids.at(-1), ids[1])
+  await assert.rejects(resume(), /UNKNOWN_LOOP/)
+})
 
 test('returning to Leader releases temporary subscription routing', { timeout: 15000 }, async (t) => {
   const { leader, settle, ctx, ids } = await fixture(t, ({ turn, call, sessionId }) => {

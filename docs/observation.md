@@ -14,9 +14,9 @@ while visible and reloads changed recordings. Use Auto-refresh to pause.
 The Inspector starts at **All teams**. Filter by Team name, Codex session,
 recorded status and time of the last event. The counters use this selection.
 Each row is a distinct activation. **Members** counts entries in its Board
-roster. **Declared roles** counts the role definitions in the Team.
-Two developers working in parallel count as two members sharing one role.
-Both counts exclude the Leader. Select a row to
+roster, including `main` from activation. **Declared roles** counts the
+Team’s role definitions excluding the Leader. Two developers working in
+parallel count as two members sharing one role. Select a row to
 open its details, or the post count to go straight to its Board. Use
 **Activations** to return to the list. Starting with `view <thread-id>`
 opens the most recently updated activation of that session.
@@ -25,16 +25,19 @@ opens the most recently updated activation of that session.
 
 Open **Board** inside an activation to see all three zones.
 
-- **Members** shows each member's ID, role and last recorded state. The first
-  session binding or batch receipt marks when a member joined. **Last wake**
-  shows the latest batch receipt. A dash means no receipt was recorded.
-  Select a member ID to see its events in the timeline.
+- **Members** shows each member's ID, role and last recorded state.
+  The Leader keeps the ID `main` across role switches and never receives a
+  batch. Other members join on their first session binding or batch receipt.
+  **Last wake** shows the latest receipt. **Active** shows the most recent
+  activity, including Board access and batch results. **Reminder** shows the
+  last heartbeat. Select a member ID to see its timeline or a progress
+  preview to read that member’s reports.
 - **Goals** shows open goals with their creation times. In metadata mode
   only the time is retained. Each addition records the shared text once
   in full mode. Completion records the entry’s zero-based position among
   open goals at that moment. Replay preserves the order of remaining entries.
-- **Messages** shows accepted posts in time order. Filter by publisher or
-  topic, search any recorded field, copy a post or export visible messages as
+- **Messages** shows accepted posts in time order. Filter by publisher,
+  kind or topic, search any recorded field, copy a post or export visible messages as
   Markdown. The filters and export apply only to messages. Feed renders local
   Markdown formatting including lists, tables and code. HTML and external
   media stay inert. Missing payloads are marked _Content omitted_.
@@ -50,14 +53,15 @@ selection. Each message names its Team, session and activation.
 
 The Codex Leader's MCP server writes
 `~/.teamwork/sessions/codex/<thread-id>/events.jsonl`. A thread can host
-several activations. Each `activationId` has its own Board, bindings and budget.
+several activations. Each `activationId` has its own Board, bindings and loop history.
 Selecting an older activation only reads the recording. No member is woken.
 Only activations started with a recording-capable plugin are visible. DSH
 does not enable the recorder in this release.
 
-- **Overview** shows observed batch counts, queued inputs, questions and
-  remaining dispatch budget. Member models are requested settings. The native
-  Codex child controls its effective model. A missing close event leaves
+- **Overview** shows batch counts, queued inputs, questions and paused
+  notification chains. Select a chain’s post or loop ID to review its origin
+  or timeline. Other chains can keep running. Member models are requested
+  settings. The native Codex child controls its effective model. A missing close event leaves
   liveness unknown, including after a crash.
 - **Graph** is scoped to one activation. Collaboration shows the causes of
   dispatched batches, questions and optional hook events. Board graph links
@@ -84,7 +88,13 @@ the full scale. **Show all** restores the activation. An unfinished interval
 ends at the last recorded event. Failure before pickup shows time waiting
 for receipt and leaves work unmeasured.
 
-A progress marker records a member signal without its private conversation.
+A **Progress report** marker links to a shared Board update. A textless
+`member.progress` signal records activity only. A **Reminder** marks the
+runtime’s request for a progress update or a Leader review. It cannot
+confirm that the participant saw the reminder. **Loop guard** markers
+identify a warning, a paused notification or the Leader’s decision to resume
+or stop it. Select a marker to see events with the same loop ID.
+
 Select a fault or recovery marker to see both events linked by the same fault
 ID when available. Recovery releases the member's queue. Look for a subsequent
 binding and receipt to confirm a replacement accepted work. The failed batch
@@ -131,10 +141,14 @@ recording directory after its writer stops. This leaves native sessions intact.
 
 Each line contains one [event](../core/src/observation/events.ts) with an ID,
 UTC time, activation ID and type. The activation fingerprint covers loaded
-instructions, authority, tools, subscriptions, the Team limit and resolved role configuration.
-Messages written during temporary coverage record `leader` as author and
-`asRole` as the role used to publish.
-The fingerprint excludes referenced files that the loader has not read.
+instructions, authority, tools, subscriptions, Team limits and resolved role
+configuration. It excludes referenced files that the loader has not read.
+
+A `board.published` event records the creation time in `time` and the
+publisher’s member ID in `role`. Messages written during temporary coverage
+record `main` as author and `asRole` as the role used to publish. Progress
+posts have kind `progress` and carry text in `input.text` in full mode.
+They trigger no subscriptions. Other posts have kind `collaboration`.
 
 A subscription ties a post ID to a queue ID. A dispatch records every queue ID
 in its batch. A mixed batch contributes once to dispatch counts and once per
@@ -152,15 +166,19 @@ teamwork sessions
 teamwork stats <thread-id>
 teamwork board <thread-id> > board.md
 teamwork board <thread-id> --activation <activation-id> --format json
+teamwork board <thread-id> --kind progress --member developer@api
 teamwork tail <thread-id>
 teamwork view <thread-id>
 ```
 
 `board` exports messages as Markdown by default. Without `--activation`, it
 includes all activations in the session. Pass the full activation ID from
-`stats` to select one. JSON includes readers and triggered batches matched
-within the originating activation. Treat exports as private.
+`stats` to select one. Combine `--kind progress|collaboration` with
+`--member <id>` to filter by kind and exact publisher ID. JSON includes
+readers and triggered batches matched within the originating activation. Treat exports as private.
 
-`stats` reports one summary per activation, including `roster` and open
-`goals` when recorded. `tail` prints complete JSON records
+`stats` reports one summary per activation. The `roster` includes
+`lastActiveAt`, `lastProgressAt`, `latestProgress` and `lastHeartbeatAt`
+when recorded. The `goals` array lists open goals. The `loops` array
+lists unresolved pauses. `tail` prints complete JSON records
 from the beginning and follows new appends until interrupted.

@@ -12,11 +12,13 @@ async function describe(session: string) {
     activationId: run.activationId,
     started: run.started,
     updated: run.updated,
-    status: run.closed ? 'Closed' : run.paused ? 'Paused' : 'No close recorded',
+    status: run.closed ? 'Closed' : 'No close recorded',
     posts: run.posts,
     dispatches: run.dispatches,
     members: run.roster.length,
-    declared: new Set(run.roles.filter((r) => r.id !== 'leader').map((r) => r.role ?? r.id)).size,
+    declared: new Set(
+      run.roles.filter((r) => r.id !== 'main' && r.id !== 'leader').map((r) => r.role ?? r.id),
+    ).size,
   }))
   return { runs, skipped }
 }

@@ -22,6 +22,9 @@ export interface BoardMember {
   state: ReturnType<typeof memberState>
   joinedAt: string
   lastWakeAt?: string
+  lastActiveAt?: string
+  lastProgressAt?: string
+  lastHeartbeatAt?: string
 }
 
 export interface Goal {
@@ -30,6 +33,8 @@ export interface Goal {
 }
 
 export interface Post {
+  kind: 'progress' | 'collaboration'
+  createdAt: string
   id: string
   topic: string
   by: string
@@ -78,6 +83,10 @@ export class TeamBoard {
     return this.roster()
   }
 
+  get hasGoals() {
+    return this.openGoals.length > 0
+  }
+
   goals(id: string) {
     this.role(id)
     this.record({ type: 'board.read', role: id, via: 'goals', postIds: [] })
@@ -90,7 +99,7 @@ export class TeamBoard {
    */
   addGoal(id: string, text: string) {
     this.role(id)
-    if (id !== 'leader') throw new Error('Only the Leader can add Board goals')
+    if (id !== 'main') throw new Error('Only the Leader can add Board goals')
     required(text, 'goal')
     if (this.openGoals.length >= this.maxGoals) throw TeamError.goalQuota(this.maxGoals)
     // A completion references text and createdAt. Never reuse a timestamp, even after removal.
@@ -103,7 +112,7 @@ export class TeamBoard {
 
   completeGoal(id: string, goal: Goal) {
     this.role(id)
-    if (id !== 'leader') throw new Error('Only the Leader can complete Board goals')
+    if (id !== 'main') throw new Error('Only the Leader can complete Board goals')
     const index = this.openGoals.findIndex((g) => g.createdAt === goal.createdAt && g.text === goal.text)
     if (index < 0) throw TeamError.unknownGoal()
     const [completed] = this.openGoals.splice(index, 1)
@@ -121,31 +130,58 @@ export class TeamBoard {
         name + ' ' + (issue?.instancePath ?? '') + ' ' + (issue?.message ?? 'invalid input'),
       )
     }
-    const post: Post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) }
-    if (id === 'leader' && role.id !== 'leader') post.asRole = role.id
+    const post = this.post(id, role, 'collaboration', tool.topic, input)
     const roles = [...this.topics.get(post.topic)!]
     this.reserveSubscribers(roles.filter((role) => !this.subscriber(role)))
     // A Leader can receive the same post on behalf of several roles, excluding only the authoring role.
     const recipients = new Map<string, string[]>()
     for (const target of roles) {
-      const recipient = this.subscriber(target) ?? 'leader'
+      const recipient = this.subscriber(target) ?? 'main'
       if (recipient === id && target === role) continue
       const matches = recipients.get(recipient) ?? []
       matches.push(target.id)
       recipients.set(recipient, matches)
     }
-    this.posts.set(post.id, post)
-    this.record({
-      type: 'board.published',
-      role: id,
-      asRole: post.asRole,
-      postId: post.id,
-      topic: post.topic,
-      input: post.input,
-      subscribers: [...recipients.keys()],
-    })
+    this.append(post, [...recipients.keys()])
     for (const [recipient, roles] of recipients) this.deliver(recipient, post, roles)
     return structuredClone(post)
+  }
+
+  /** @spec A progress report is readable by all members and never routed to topic subscribers. */
+  report(id: string, text: string) {
+    const post = this.post(id, this.role(id), 'progress', 'progress', { text: required(text, 'text') })
+    this.append(post, [])
+    return structuredClone(post)
+  }
+
+  private post(id: string, role: Role, kind: Post['kind'], topic: string, input: unknown): Post {
+    const post: Post = {
+      id: randomUUID(),
+      by: id,
+      kind,
+      createdAt: new Date().toISOString(),
+      topic,
+      input: structuredClone(input),
+    }
+    if (id === 'main' && role.id !== 'leader') post.asRole = role.id
+    return post
+  }
+
+  private append(post: Post, subscribers: string[]) {
+    this.posts.set(post.id, post)
+    this.record(
+      {
+        type: 'board.published',
+        kind: post.kind,
+        role: post.by,
+        asRole: post.asRole,
+        postId: post.id,
+        topic: post.topic,
+        input: post.input,
+        subscribers,
+      },
+      post.createdAt,
+    )
   }
 
   read(id: string, message: string) {
@@ -158,16 +194,24 @@ export class TeamBoard {
 
   subscriptions(id: string) {
     const role = this.role(id)
-    if (id !== 'leader') return this.subscriber(role) === id ? [...role.subscribe] : []
+    if (id !== 'main') return this.subscriber(role) === id ? [...role.subscribe] : []
     const subscriptions = []
     for (const [topic, roles] of this.topics)
       if ([...roles].some((target) => this.subscriber(target) === id)) subscriptions.push(topic)
     return subscriptions
   }
 
-  list(id: string, topic?: string, after?: string, query?: string) {
+  list(
+    id: string,
+    topic?: string,
+    after?: string,
+    query?: string,
+    kind?: Post['kind'],
+    member?: string,
+  ) {
     const subscriptions = this.subscriptions(id)
-    if (topic !== undefined && !this.topics.has(topic)) throw new Error('Unknown Board topic')
+    if (topic !== undefined && topic !== 'progress' && !this.topics.has(topic))
+      throw new Error('Unknown Board topic')
     if (after !== undefined && !this.posts.has(after)) throw new Error('Unknown Board cursor')
     const needle = query === undefined ? undefined : required(query, 'query').toLowerCase()
     const messages: Post[] = []
@@ -178,6 +222,8 @@ export class TeamBoard {
         if (post.id === after) skipping = false
         continue
       }
+      if (kind && post.kind !== kind) continue
+      if (member && post.by !== member) continue
       if (topic && post.topic !== topic) continue
       if (needle && !JSON.stringify(post).toLowerCase().includes(needle)) continue
       if (messages.length === 30) {

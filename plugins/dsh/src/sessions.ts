@@ -1,4 +1,4 @@
-import { resolveProfiles } from '@compforge/teamwork-acp'
+import { batchPrompt, resolveProfiles } from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -11,7 +11,7 @@ import { acpProvider } from './acp.js'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    teamwork: { kind: 'teamwork'; activation: string } & ContextFormed
+    teamwork: { kind: 'teamwork'; activation: string; heartbeat?: boolean } & ContextFormed
   }
 }
 
@@ -32,7 +32,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
   const owned = new WeakMap<Agent, Set<SessionId>>()
   function seat(agent: Agent): Seat | undefined {
     const run = leaders.get(agent)
-    if (run) return { run, id: 'leader' }
+    if (run) return { run, id: 'main' }
     return children.get(agent.id)
   }
 
@@ -79,8 +79,9 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     }
     const sessions = new Map<string, SessionId>()
     const run: TeamRun = new TeamRun(team, goal, {
-      async run(role, input, signal, _batchId, memberId) {
+      async run(role, task, signal, batchId, memberId) {
         signal.throwIfAborted()
+        const input = batchPrompt(batchId, task)
         const command = commands.get(role.id)
         if (command) {
           const skills = role.skills.length
@@ -171,11 +172,11 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
           if (!sessions.has(memberId)) children.delete(childId)
         }
       },
-      notify(text) {
+      notify(text, kind) {
         if (leaders.get(parent) !== run) return
         const message = createUserMessage({
           content: [{ type: 'text', text: 'Teamwork: ' + text }],
-          source: { kind: 'teamwork', activation: run.id },
+          source: { kind: 'teamwork', activation: run.id, heartbeat: kind === 'heartbeat' },
         })
         // DSH parks new steering when an empty initial step ends. Wake after that boundary.
         if (settling.has(parent)) {
@@ -218,11 +219,27 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     if (decision.kind === 'reject') return decision
     const sessions = owned.get(agent)
 
+    const run = leaders.get(agent)
+    let heartbeat = false
     const messages = decision.messages.filter(({ source }) => {
       if (source.kind === 'subagent-settled') return !sessions?.has(source.senderSessionId)
-      if (source.kind === 'teamwork') return source.activation === leaders.get(agent)?.id
+      if (source.kind !== 'teamwork') return true
+      if (!run || source.activation !== run.id) return false
+      if (!source.heartbeat) return true
+      if (heartbeat || !run.mainReminderDue) return false
+      heartbeat = true
       return true
     })
+    // Attach context only to the current batch's next model step. Steering could start a new turn.
+    const child = children.get(agent.id)
+    const reminder = child?.run.takeReminder(child.id)
+    if (child && reminder)
+      messages.push(
+        createUserMessage({
+          content: [{ type: 'text', text: reminder }],
+          source: { kind: 'teamwork', activation: child.run.id },
+        }),
+      )
     return { ...decision, messages }
   })
   ctx.effect(() => () => {

@@ -21,11 +21,10 @@ export type Observation =
       team: string
       specHash: string
       roles: Participant[]
-      budget: number
       maxMembers?: number
     }
-  | { type: 'board.goal_completed'; role: 'leader'; index: number }
-  | { type: 'board.goal_added'; role: 'leader'; input?: string }
+  | { type: 'board.goal_completed'; role: 'main'; index: number }
+  | { type: 'board.goal_added'; role: 'main'; input?: string }
   | { type: 'team.closed'; reason: string }
   | { type: 'user.input' }
   | {
@@ -37,6 +36,7 @@ export type Observation =
   | {
       type: 'board.published'
       role: string
+      kind: 'progress' | 'collaboration'
       postId: string
       asRole?: string
       topic: string
@@ -55,9 +55,11 @@ export type Observation =
   | { type: 'member.bound'; role: string; backend: string; session?: string }
   | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason; batchId?: string }
   | { type: 'member.recovered'; role: string; faultId: string }
+  | { type: 'main.cover'; role: string }
+  | { type: 'member.heartbeat'; role: string; batchId?: string }
   | { type: 'member.progress'; role: string; batchId: string }
   | { type: 'member.queued'; role: string; queueId: string; trigger: Trigger }
-  | { type: 'member.dispatched'; role: string; batchId: string; queueIds: string[]; remaining: number }
+  | { type: 'member.dispatched'; role: string; batchId: string; queueIds: string[] }
   | {
       type: 'member.received' | 'member.completed' | 'member.failed'
       role: string
@@ -65,11 +67,22 @@ export type Observation =
       detail?: string
     }
   | { type: 'question.raised' | 'question.answered'; role: string; questionId: string; detail?: string }
-  | { type: 'budget.exhausted'; pending: { role: string; queued: number }[] }
+  | {
+      type: 'loop.warning' | 'loop.paused' | 'loop.resumed' | 'loop.stopped'
+      loopId: string
+      from: string
+      to: string
+      topic: string
+      postId: string
+      repetitions: number
+      depth: number
+    }
 
-export type TeamEvent = Observation & { time: string; activationId: string; id: string }
+// Older journals recorded a snapshot each time the Leader replaced the goals.
+type GoalSnapshot = { type: 'board.goals'; role: 'leader'; input?: string[] }
+export type TeamEvent = (Observation | GoalSnapshot) & { time: string; activationId: string; id: string }
 
-export function activationEvent(team: Team, limit: number): Observation {
+export function activationEvent(team: Team): Observation {
   const roles = [team.leader, ...team.roles.values()]
   const definition = roles.map(
     ({ id, description, instructions, skills, subscribe, config, writers }) => ({
@@ -95,8 +108,11 @@ export function activationEvent(team: Team, limit: number): Observation {
     type: 'team.activated',
     team: team.name,
     specHash,
-    budget: limit,
     maxMembers: team.config.maxMembers,
-    roles: roles.map(({ id, subscribe, config }) => ({ id, subscribe, ...config })),
+    roles: roles.map(({ id, subscribe, config }) => ({
+      id: id === 'leader' ? 'main' : id,
+      subscribe,
+      ...config,
+    })),
   }
 }
