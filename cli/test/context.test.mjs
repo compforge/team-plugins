@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { codexContext } from '../dist/codex-context.js'
-import { contextSeries } from '../web/views.js'
+import { contextRows, contextSeries } from '../web/views.js'
 
 const stamp = (n) => new Date(Date.UTC(2026, 11, 1, 0, 0, n)).toISOString()
 const binding = (session, role = 'editor', backend = 'codex') => ({
@@ -84,4 +84,37 @@ test('Context keeps one Main trace and separates replacements and same-name memb
   ])
   assert.deepEqual(series('b/main'), [['Main', 'root']])
   assert.deepEqual(contextSeries(groups, label, 'root', undefined), [])
+})
+
+test('Context rows use only samples in range and retain separate traces when the range changes', () => {
+  const groups = [{ main: 'main', events: [binding('old'), binding('new'), binding('empty', 'other')] }]
+  const lines = contextSeries(groups, (_, id) => id, 'root', {
+    root: [{ time: 9, used: 900 }],
+    old: [
+      { time: 8, used: 800 },
+      { time: 10, used: 10 },
+    ],
+    new: [
+      { time: 20, used: 20 },
+      { time: 21, used: 210 },
+    ],
+  })
+  const { rows, peak } = contextRows(lines, { from: 10, to: 20 })
+  assert.deepEqual([...rows.keys()], ['editor'])
+  assert.deepEqual(
+    rows.get('editor').map((s) => [s.session, s.points]),
+    [
+      ['old', [{ time: 10, used: 10 }]],
+      ['new', [{ time: 20, used: 20 }]],
+    ],
+  )
+  assert.equal(peak, 20)
+  assert.equal(contextRows(lines, { from: 11, to: 19 }).rows.size, 0)
+  const restored = contextRows(lines, { from: 8, to: 21 })
+  assert.deepEqual([...restored.rows.keys()], ['Main', 'editor'])
+  assert.equal(restored.peak, 900)
+  assert.deepEqual(
+    restored.rows.get('editor').map((s) => s.points.length),
+    [2, 2],
+  )
 })

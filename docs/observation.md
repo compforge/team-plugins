@@ -114,8 +114,8 @@ timestamp and details. Links to messages open their originating Board.
 The CLI's `--history` option and the `board_history` tool still return the
 underlying operations in append order.
 
-Each **Context usage** row shows
-the last sampled token count in range and, when available, its percentage of
+**Context usage** shows only participants with samples in its range. Each
+row shows the last sampled token count and, when available, its percentage of
 the model window. Hover over a point for the exact numbers. Selecting a
 participant isolates their traces. Main is shared across Playbooks. Replacing a
 member's session starts a separate line. A drop alone does not prove compaction.
@@ -128,8 +128,9 @@ counts and window sizes are retained in memory per session. No rollout text
 is sent to the browser or copied to Teamwork storage. Missing samples leave
 a gap. Other harnesses and Board-only sessions still show Activity.
 
-Each member has its own lane. Two assignments to `developer@api` reuse one
-lane, while `developer@ui` has its own. Both can read the same Board. Use
+**Activity** shows a lane for each participant with a visible event marker
+or a batch that overlaps the displayed interval. Two assignments to
+`developer@api` reuse one lane, while `developer@ui` has its own. Use
 **Longest** to jump to the largest queue, pickup or work interval across
 the selection. Parallel intervals can overlap. Adding them together would
 overstate elapsed time.
