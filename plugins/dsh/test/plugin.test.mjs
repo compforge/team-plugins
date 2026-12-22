@@ -118,6 +118,11 @@ test('DSH reopens the Board only for the same root session', async (t) => {
     )
   const goal = { name: 'patch-review', goal: 'Review changes' }
   const first = await invoke(leader, 'playbook_activate', goal)
+  for (const name of ['board_list', 'board_search']) {
+    const { properties } = ctx.tools.get(name, leader).parameters
+    for (const key of ['sender', 'role', 'before', 'after', 'limit']) assert.ok(properties[key])
+    assert.ok(!properties.member)
+  }
   await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer' }), /reason/)
   await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer', reason: ' ' }), /reason/)
   assert.equal((await invoke(leader, 'playbook_status')).covering, undefined)
@@ -128,7 +133,11 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   assert.deepEqual((await invoke(other, 'board_list')).messages, [])
   const reopened = await invoke(leader, 'playbook_activate', goal)
   assert.notEqual(reopened.activation, first.activation)
-  assert.deepEqual((await invoke(leader, 'board_list')).messages, [post])
+  assert.deepEqual(
+    (await invoke(leader, 'board_list')).messages.map((m) => m.id),
+    [post.id],
+  )
+  assert.deepEqual(await invoke(leader, 'board_read', { id: post.id }), post)
   const [main] = (await invoke(leader, 'board_members')).members
   assert.equal(main.identity, 'patch-review/leader/main')
   assert.equal(main.role, 'leader')
@@ -274,20 +283,38 @@ for (const scope of ['Playbook', 'role']) {
       )
       assert.ok(tools().includes('playbook_resolve_loop'))
       const { post: update } = await invoke('playbook_progress', { text: 'Reviewing candidate' })
-      assert.equal(update.by, 'main')
-      assert.equal(update.asRole, 'developer')
-      const filters = { kind: 'progress', member: 'main' }
-      assert.deepEqual((await invoke('board_list', filters)).messages, [update])
-      assert.deepEqual((await invoke('board_search', { ...filters, query: 'candidate' })).messages, [
-        update,
-      ])
+      assert.equal(update.sender, 'main')
+      assert.equal(update.role, 'developer')
+      const filters = { kind: 'progress', sender: 'main', role: 'developer' }
+      const { messages } = await invoke('board_list', filters)
+      assert.equal(messages.length, 1)
+      assert.equal(messages[0].id, update.id)
+      assert.match(messages[0].preview, /Reviewing candidate/)
+      assert.ok(!('input' in messages[0]))
+      assert.deepEqual(
+        (await invoke('board_search', { ...filters, query: 'candidate' })).messages,
+        messages,
+      )
+      assert.deepEqual((await invoke('board_list', { role: 'leader' })).messages, [])
       const writer = ctx.tools.get('submit-change', leader)
       assert.equal((await invoke('playbook_status', {})).covering, 'developer')
       await invoke('playbook_cover', { role: 'reviewer', reason: 'maxMembers=0' })
       await assert.rejects(writer.execute({ text: 'late' }, exec), /Inactive Playbook binding/)
       const post = await invoke('submit-change', { text: 'review' })
       assert.equal(post.topic, 'reviews.ready')
-      assert.equal(post.asRole, 'reviewer')
+      assert.equal(post.role, 'reviewer')
+      const page = { sender: 'main', limit: 1 }
+      const latest = await invoke('board_list', page)
+      assert.deepEqual(
+        latest.messages.map((m) => m.id),
+        [post.id],
+      )
+      const older = await invoke('board_list', { ...page, before: latest.before })
+      assert.deepEqual(older.messages, messages)
+      assert.equal(older.after, update.id)
+      const newer = await invoke('board_list', { ...page, after: older.after })
+      assert.deepEqual(newer.messages, latest.messages)
+      assert.deepEqual(await invoke('board_read', { id: update.id }), update)
       await invoke('playbook_cover', { role: 'leader' })
       assert.equal((await invoke('playbook_status', {})).covering, undefined)
       assert.ok(!tools().includes('submit-change'))
@@ -337,10 +364,10 @@ test(
     const result = JSON.parse(
       await ctx.tools.get('board_list', leader).execute({ kind: 'progress' }, exec),
     )
-    assert.deepEqual(
-      result.messages.map((m) => [m.by, m.input.text]),
-      [['developer@api', 'Checked input']],
-    )
+    assert.equal(result.messages.length, 1)
+    assert.equal(result.messages[0].sender, 'developer@api')
+    assert.equal(result.messages[0].role, 'developer')
+    assert.match(result.messages[0].preview, /Checked input/)
   },
 )
 

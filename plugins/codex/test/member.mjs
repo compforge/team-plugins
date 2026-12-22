@@ -77,7 +77,8 @@ async function handle(method, params) {
   } else assert.doesNotMatch(input, /Fresh session for/)
   const { post } = await call('playbook_progress', { batch, text: 'Inspecting input' })
   assert.equal(post.kind, 'progress')
-  assert.match(post.by, new RegExp('^' + role))
+  assert.equal(post.role, role)
+  assert.match(post.sender, new RegExp('^' + role))
   if (input.includes('fail this turn')) return { stopReason: 'cancelled' }
   if (input.includes('wait for interruption')) {
     await new Promise((resolve) => setTimeout(resolve, 8000))
@@ -92,8 +93,9 @@ async function handle(method, params) {
     await call('submit-change', { text: 'patch ' + ++revision })
   } else {
     assert.match(input, /changes.ready/)
-    const changes = await call('board_list', { topic: 'changes.ready' })
-    assert.match(JSON.stringify(changes), new RegExp('patch ' + ++revision))
+    const changes = await call('board_list', { topic: 'changes.ready', role: 'developer', limit: 1 })
+    const change = await call('board_read', { id: changes.messages[0].id })
+    assert.equal(change.input.text, 'patch ' + ++revision)
     await call(revision === 1 ? 'request-changes' : 'approve', {
       text: 'review ' + revision,
     })

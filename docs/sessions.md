@@ -151,8 +151,10 @@ Every dispatched member receives its batch ID in the prompt or in the
 `playbook_next` response. Pass it to `playbook_progress` with a short `text` update.
 The main member reports with text alone. A text update creates a timestamped
 Board post of kind `progress`. Use `board_list` or `board_search` with
-`kind` and an optional `member` ID to read updates from one author. Omit
-text on a dispatched batch to signal liveness without creating a post.
+`kind: "progress"` and optionally `sender` or `role`. Follow the
+[message cursors](architecture.md#reading-messages) to find older reports
+and use `board_read` for the full update. Omit text on a dispatched batch
+to signal liveness without creating a post.
 
 PlaybookRun checks every 30 seconds for a review or update overdue by ten
 minutes. A working member receives a reminder on its next Teamwork MCP

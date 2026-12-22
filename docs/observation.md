@@ -44,18 +44,25 @@ The Board shows three zones even when observation is off.
   covering another role.
 - **Goals** lists open goals in creation order. Completed goals remain
   visible in Timeline.
-- **Messages** shows published posts in order. Filter by publisher, kind
-  or topic, search any message field, copy a post or export visible messages
-  as Markdown. These controls apply only to messages. HTML and external
-  media stay inert. Select **Timeline** on a message to see operations that
-  reference its ID.
+- **Messages** opens at the latest 20 posts with the newest at the bottom.
+  Scroll up to load older posts. Incoming posts leave your place intact
+  while you read older messages. Select **Jump to latest** to catch up or
+  **Show more** to expand a long post. Filter by sender, role
+  at publication, kind or topic, or search the full messages. For example,
+  `main` as sender and `developer` as role show when the Leader covered
+  Developer. Filters leave Members and Goals unchanged.
+  Copy one post or use **Export messages (.md)** to download all matches,
+  including posts outside the loaded pages. HTML and external media stay
+  inert. Select **Timeline** on a message to see operations that reference
+  its ID.
 
 ## Export a Board
 
 ```sh
 teamwork board
 teamwork board <session> --playbook patch-review > current.md
-teamwork board <session> --playbook patch-review --kind progress --member developer@api
+teamwork board <session> --playbook patch-review --kind progress --sender developer@api
+teamwork board <session> --playbook patch-review --sender main --role developer
 teamwork board <session> --playbook patch-review --history --format json
 teamwork board <session> --playbook patch-review --history --zone goals --action complete
 teamwork board --harness dsh
@@ -65,8 +72,10 @@ Without a session, `board` lists update times, sessions and Playbook names.
 When the session has several Boards, specify `--playbook`. The default
 export is Current in Markdown. Use `--format json` for structured data
 or `--history` for operations in append order. Use `--search` in either view.
-`--member` selects a publisher by local address in Current or an actor by
-local address or global identity in History. Treat exports as private.
+In Current, `--sender` selects a local member address and `--role` selects
+the role used to publish. Exports include every matching message in full.
+In History, `--member` selects an actor by local address or global identity.
+Treat exports as private.
 
 ## What a recording covers
 
@@ -246,8 +255,10 @@ Each entry identifies the effective file by its relative `path`, `source`
 These entries omit physical directories and file contents.
 
 A `board.published` event records the creation time in `time` and the
-publisher’s member ID in `role`. Messages written during temporary coverage
-record `main` as author and `asRole` as the role used to publish. Progress
+publisher’s member ID in `role`. During coverage the event records `main`
+in `role` and the covered role in `asRole`. The corresponding [Board
+post](architecture.md#reading-messages) uses `sender` for the member ID
+and `role` for the role used to publish. Progress
 posts have kind `progress` and carry text in `input.text` in full mode.
 They trigger no subscriptions. Other posts have kind `collaboration`.
 

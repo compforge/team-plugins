@@ -12,6 +12,7 @@ import {
 } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { discover, loadPlaybook, guidance, type Role } from '@compforge/teamwork'
+import { boardPageHelp } from '@compforge/teamwork-acp'
 
 import { nativeSessions } from './sessions.js'
 
@@ -284,27 +285,25 @@ export function apply(ctx: Context) {
     },
   )
   const filters = {
+    sender: optional,
+    role: optional,
     topic: optional,
-    after: optional,
-    member: optional,
     kind: { type: 'string', enum: ['progress', 'collaboration'] },
+    before: optional,
+    after: optional,
+    limit: { type: 'integer' },
   } as const
-  tool(
-    'board_list',
-    'List Board topics and posts. Filter by topic, kind, author member ID and cursor.',
-    filters,
-    (agent, args) => {
-      const { run, id } = active(agent)
-      return run.board.list(id, args.topic, args.after, undefined, args.kind, args.member)
-    },
-  )
+  tool('board_list', 'List Board topics and subscriptions. ' + boardPageHelp, filters, (agent, args) => {
+    const { run, id } = active(agent)
+    return run.board.list(id, args)
+  })
   tool(
     'board_search',
-    'Search original Board posts. Filter by topic, kind, author member ID and cursor.',
+    'Search full Board posts by case-insensitive substring. ' + boardPageHelp,
     { query: str, ...filters },
     (agent, args) => {
       const { run, id } = active(agent)
-      return run.board.list(id, args.topic, args.after, args.query, args.kind, args.member)
+      return run.board.list(id, args)
     },
   )
   tool('board_read', 'Read the original Board message by ID.', { id: str }, (agent, args) => {

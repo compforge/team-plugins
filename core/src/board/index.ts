@@ -1,7 +1,8 @@
 import { PlaybookError } from '../errors.js'
 import { randomUUID } from 'node:crypto'
 import { required, type Playbook, type Role } from '../loader/index.js'
-import type { BoardSnapshot } from './store.js'
+import type { BoardStore } from './store.js'
+import type { BoardQuery } from './messages.js'
 import type { Observation } from '../observation/events.js'
 
 export function memberState(member: {
@@ -38,8 +39,8 @@ export interface Post {
   createdAt: string
   id: string
   topic: string
-  by: string
-  asRole?: string
+  sender: string
+  role: string
   input: unknown
 }
 
@@ -52,11 +53,10 @@ export class Board {
   readonly maxGoals: number
   private readonly openGoals: Goal[] = []
   private lastGoalTime = -1
-  private readonly posts = new Map<string, Post>()
   private readonly topics = new Map<string, Set<Role>>()
   constructor(
     playbook: Playbook,
-    signal: AbortSignal,
+    private store: BoardStore,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
     private subscriber: (role: Role) => string | undefined,
@@ -68,7 +68,7 @@ export class Board {
         { type: 'board.published' | 'board.read' | 'board.goal_added' | 'board.goal_completed' }
       >,
       time?: string,
-      completed?: Goal,
+      detail?: Goal | Post,
     ) => void,
   ) {
     this.maxGoals = playbook.config.maxGoals ?? 5
@@ -76,7 +76,6 @@ export class Board {
     for (const role of roles)
       for (const writer of role.writers.values()) this.topics.set(writer.topic, new Set())
     for (const role of roles) for (const topic of role.subscribe) this.topics.get(topic)!.add(role)
-    signal.addEventListener('abort', () => this.posts.clear(), { once: true })
   }
 
   members(id: string) {
@@ -85,12 +84,9 @@ export class Board {
     return this.roster()
   }
 
-  // Hydration bypasses publish and its subscriptions. Past posts are evidence, never fresh work.
-  restore(saved: BoardSnapshot) {
+  restore(saved: { goals: Goal[]; lastGoalTime: number }) {
     this.openGoals.push(...saved.goals)
-    const latest = saved.history.findLast((op) => op.action === 'add')
-    if (latest) this.lastGoalTime = Date.parse(latest.time)
-    for (const message of saved.messages) this.posts.set(message.id, message)
+    this.lastGoalTime = saved.lastGoalTime
   }
 
   get hasGoals() {
@@ -166,16 +162,15 @@ export class Board {
   }
 
   private post(id: string, role: Role, kind: Post['kind'], topic: string, input: unknown): Post {
-    const post: Post = {
+    return {
       id: randomUUID(),
-      by: id,
+      sender: id,
+      role: role.id,
       kind,
       createdAt: new Date().toISOString(),
       topic,
       input: structuredClone(input),
     }
-    if (id === 'main' && role.id !== 'leader') post.asRole = role.id
-    return post
   }
 
   private append(post: Post, subscribers: string[]) {
@@ -183,24 +178,23 @@ export class Board {
       {
         type: 'board.published',
         kind: post.kind,
-        role: post.by,
-        asRole: post.asRole,
+        role: post.sender,
+        asRole: post.sender === 'main' && post.role !== 'leader' ? post.role : undefined,
         postId: post.id,
         topic: post.topic,
         input: post.input,
         subscribers,
       },
       post.createdAt,
+      post,
     )
-    this.posts.set(post.id, post)
   }
 
   read(id: string, message: string) {
     this.role(id)
-    const post = this.posts.get(message)
-    if (!post) throw new Error('Unknown Board message')
+    const post = this.store.read(message)
     this.record({ type: 'board.read', role: id, via: 'read', postIds: [message] })
-    return structuredClone(post)
+    return post
   }
 
   subscriptions(id: string) {
@@ -212,48 +206,24 @@ export class Board {
     return subscriptions
   }
 
-  list(
-    id: string,
-    topic?: string,
-    after?: string,
-    query?: string,
-    kind?: Post['kind'],
-    member?: string,
-  ) {
+  /**
+   * @spec Board queries return chronological previews. Before and after are exclusive
+   * post IDs in publication order, independent of timestamps and current role changes.
+   * @case id=large-post,desc=a report exceeds the preview budget,expect=the next page resumes without a gap
+   * @link docs/architecture.md#board-contract
+   */
+  list(id: string, options: BoardQuery = {}) {
     const subscriptions = this.subscriptions(id)
+    const { topic, query } = options
     if (topic !== undefined && topic !== 'progress' && !this.topics.has(topic))
       throw new Error('Unknown Board topic')
-    if (after !== undefined && !this.posts.has(after)) throw new Error('Unknown Board cursor')
-    const needle = query === undefined ? undefined : required(query, 'query').toLowerCase()
-    const messages: Post[] = []
-    let skipping = after !== undefined
-    let cursor: string | undefined
-    for (const post of this.posts.values()) {
-      if (skipping) {
-        if (post.id === after) skipping = false
-        continue
-      }
-      if (kind && post.kind !== kind) continue
-      if (member && post.by !== member) continue
-      if (topic && post.topic !== topic) continue
-      if (needle && !JSON.stringify(post).toLowerCase().includes(needle)) continue
-      if (messages.length === 30) {
-        cursor = messages.at(-1)!.id
-        break
-      }
-      messages.push(post)
-    }
+    const page = this.store.list(options)
     this.record({
       type: 'board.read',
       role: id,
-      via: needle === undefined ? 'list' : 'search',
-      postIds: messages.map((m) => m.id),
+      via: query === undefined ? 'list' : 'search',
+      postIds: page.messages.map((m) => m.id),
     })
-    return {
-      topics: [...this.topics.keys()],
-      subscriptions,
-      messages: structuredClone(messages),
-      cursor,
-    }
+    return { topics: [...this.topics.keys()], subscriptions, ...page }
   }
 }

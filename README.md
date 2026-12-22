@@ -119,13 +119,16 @@ Select a **Main Session** or run `teamwork view <thread-id>` to open
 which layer supplied each file. Explore relationships in **Graph** and follow events and
 Board operations in **Timeline**. These views span activations and support
 filtering by Playbook. Open **Board** for one Playbook's Members, open
-Goals and original Messages. For example, `developer@api`
-in Shipyard has the identity `shipyard/developer/api`. The same identity
-can participate in two conversations with separate histories.
+Goals and original Messages. The [conversation](docs/observation.md#reading-the-board)
+opens at the latest messages. Scroll up for older posts or filter by sender,
+role, kind or topic. Export all matches as Markdown. For example, filter by
+sender `developer@api` for one member or role `developer` for all developers.
+The same member identity, `shipyard/developer/api`, can participate in two
+conversations with separate histories.
 
 ```sh
 teamwork board
-teamwork board <thread-id> --playbook shipyard
+teamwork board <thread-id> --playbook shipyard --role developer
 teamwork board <thread-id> --playbook shipyard --history
 ```
 

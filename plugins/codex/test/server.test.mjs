@@ -282,7 +282,7 @@ test(
       /cannot write/,
     )
     await call('playbook_call', { name: 'scope', input: { text: 'CSV only' } })
-    assert.equal((await dev('board_search', { query: 'CSV' })).messages[0].by, 'main')
+    assert.equal((await dev('board_search', { query: 'CSV' })).messages[0].sender, 'main')
     const work = await dev('playbook_next')
     assert.match(work.input, /Fix export/)
     const { questionId } = await dev('playbook_ask', { question: 'Which delimiter?' })
@@ -491,7 +491,8 @@ test('Progress is scoped to the bound author and cannot dispatch a native child'
   const { call, activate } = await connect(t)
   await call('playbook_activate', activate)
   const { post } = await call('playbook_progress', { text: 'Checking requirements' })
-  assert.equal(post.by, 'main')
+  assert.equal(post.sender, 'main')
+  assert.equal(post.role, 'leader')
   assert.equal(post.kind, 'progress')
   assert.equal(new Date(post.createdAt).toISOString(), post.createdAt)
   await assert.rejects(call('playbook_progress'))
@@ -509,12 +510,19 @@ test('Progress is scoped to the bound author and cannot dispatch a native child'
   await assert.rejects(call('playbook_resolve_loop', { id: 'missing', action: 'resume' }))
   assert.deepEqual(await child.call('playbook_progress', { batch }), { batch })
   const report = await child.call('playbook_progress', { batch, text: 'Checking implementation' })
-  assert.equal(report.post.by, 'developer@api')
-  const filters = { member: 'developer@api', kind: 'progress' }
-  assert.deepEqual((await call('board_list', filters)).messages, [report.post])
-  assert.deepEqual((await child.call('board_search', { ...filters, query: 'Checking' })).messages, [
-    report.post,
-  ])
+  assert.equal(report.post.sender, 'developer@api')
+  assert.equal(report.post.role, 'developer')
+  const filters = { sender: 'developer@api', kind: 'progress' }
+  const { messages } = await call('board_list', filters)
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].id, report.post.id)
+  assert.match(messages[0].preview, /Checking implementation/)
+  assert.ok(!('input' in messages[0]))
+  assert.deepEqual(
+    (await child.call('board_search', { role: 'developer', query: 'Checking' })).messages,
+    messages,
+  )
+  assert.deepEqual(await call('board_read', { id: messages[0].id }), report.post)
   assert.deepEqual((await call('board_list', { kind: 'collaboration' })).messages, [])
   const status = await call('playbook_wait', { seconds: 0 })
   assert.deepEqual(status.notices, [])
@@ -523,6 +531,34 @@ test('Progress is scoped to the bound author and cannot dispatch a native child'
     ['developer@api'],
   )
   assert.ok(status.members[1].lastProgressAt)
+  await call('playbook_exit')
+})
+
+test('Board tools page through matching progress and read full evidence beyond the preview', async (t) => {
+  const { call, activate } = await connect(t)
+  await call('playbook_activate', activate)
+  const { post: first } = await call('playbook_progress', { text: 'Checkpoint one' })
+  await call('playbook_progress', { text: 'Unrelated update' })
+  const { post: last } = await call('playbook_progress', { text: 'x'.repeat(9000) + 'Checkpoint two' })
+  const filters = { query: 'checkpoint', sender: 'main', role: 'leader', limit: 1 }
+  const recent = await call('board_search', filters)
+  assert.deepEqual(
+    recent.messages.map((m) => m.id),
+    [last.id],
+  )
+  assert.doesNotMatch(recent.messages[0].preview, /Checkpoint two/)
+  assert.deepEqual(await call('board_read', { id: last.id }), last)
+  const older = await call('board_search', { ...filters, before: recent.before })
+  assert.deepEqual(
+    older.messages.map((m) => m.id),
+    [first.id],
+  )
+  assert.equal(older.after, first.id)
+  const newer = await call('board_search', { ...filters, after: older.after })
+  assert.deepEqual(newer.messages, recent.messages)
+  await assert.rejects(call('board_list', { before: last.id, after: first.id }))
+  await assert.rejects(call('board_list', { limit: 51 }))
+  await assert.rejects(call('board_list', { member: 'main' }))
   await call('playbook_exit')
 })
 
@@ -562,8 +598,8 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
   assert.match(dev.instructions, /covering developer/)
   assert.match(dev.instructions, /submit-change/)
   const post = await call('playbook_call', { name: 'submit-change', input: { text: 'candidate' } })
-  assert.equal(post.by, 'main')
-  assert.equal(post.asRole, 'developer')
+  assert.equal(post.sender, 'main')
+  assert.equal(post.role, 'developer')
   const status = await call('playbook_wait', { seconds: 0 })
   assert.equal(status.maxMembers, 0)
   assert.equal(status.covering, 'developer')
@@ -584,7 +620,7 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
     call('playbook_call', { name: 'submit-change', input: { text: 'stale' } }),
     /cannot write/,
   )
-  assert.equal((await call('board_read', { id: post.id })).asRole, 'developer')
+  assert.equal((await call('board_read', { id: post.id })).role, 'developer')
   await call('playbook_exit')
 })
 
@@ -681,7 +717,7 @@ test(
     const { questionId } = await api.call('playbook_ask', { question: 'Which version?' })
     await call('playbook_answer', { questionId, answer: 'v3' })
     const post = await ui.call('playbook_call', { name: 'submit-change', input: { text: 'UI patch' } })
-    assert.equal(post.by, 'developer@ui')
+    assert.equal(post.sender, 'developer@ui')
     const review = await connect(t, 'review')
     const bindings = (await call('playbook_wait')).native
     await review.call('playbook_join', {
@@ -737,7 +773,7 @@ test(
     assert.match(next.input, /v3/)
     assert.match(next.input, /Continue/)
     assert.doesNotMatch(next.input, /Build API/)
-    assert.equal((await call('board_read', { id: reply.id }, 'new-child')).by, 'reviewer')
+    assert.equal((await call('board_read', { id: reply.id }, 'new-child')).sender, 'reviewer')
     await assert.rejects(
       call('playbook_next', { batch: first.batch, result: 'late' }, 'new-child'),
       /current batch/,
@@ -996,7 +1032,7 @@ test(
     const reviewer = await connect(t, 'reviewer')
     await reviewer.call('playbook_join', { invitation: pending.native[0].invitation })
     const posts = await reviewer.call('board_search', { query: 'patch 1' })
-    assert.equal(posts.messages[0].by, job.queued)
+    assert.equal(posts.messages[0].sender, job.queued)
     await call('playbook_exit')
   },
 )
@@ -1189,7 +1225,11 @@ test('the Board survives a Codex process restart with observation off', async (t
     (await other.call('board_goals')).goals.map((g) => g.text),
     [activate.goal, 'Check dates'],
   )
-  assert.deepEqual((await other.call('board_list')).messages, [post])
+  assert.deepEqual(
+    (await other.call('board_list')).messages.map((m) => m.id),
+    [post.id],
+  )
+  assert.deepEqual(await other.call('board_read', { id: post.id }), post)
   const { operations } = await other.call('board_history')
   assert.equal(operations.find((op) => op.action === 'publish').activationId, first.activation)
   assert.equal(operations.at(-1).activationId, reopened.activation)

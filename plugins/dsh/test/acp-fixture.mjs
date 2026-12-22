@@ -35,9 +35,11 @@ async function handle(method, params) {
       assert.match(text, /reviews.changes_requested/)
       const answer = await client.callTool({
         name: 'board_list',
-        arguments: { topic: 'reviews.changes_requested' },
+        arguments: { topic: 'reviews.changes_requested', role: 'reviewer', limit: 1 },
       })
-      assert.match(JSON.stringify(answer), /Missing case/)
+      const [review] = JSON.parse(answer.content[0].text).messages
+      const post = await client.callTool({ name: 'board_read', arguments: { id: review.id } })
+      assert.equal(JSON.parse(post.content[0].text).input.text, 'Missing case')
     }
     const batch = text.match(/Current batch for playbook_progress: ([a-f0-9-]+)/)?.[1]
     assert.ok(batch)
