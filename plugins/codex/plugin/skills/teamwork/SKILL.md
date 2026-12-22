@@ -37,9 +37,10 @@ result to its original assignment and revision.
    instructions and check referenced skills against your catalog.
 3. Decide as work arises whether to delegate or cover a role yourself.
    Consider existing members, maxMembers and any need for independent work.
-   Use team_cover for one role at a time. Follow its instructions and return
-   with team_cover using role leader when done. A notice never switches your
-   role. Keep approvals and independence requirements in force.
+   Use team_cover for one role at a time. Consult ROLE.md as needed and
+   choose your approach. Share necessary evidence and handoffs on the Board.
+   Return with team_cover using role leader when done. A notice never switches
+   your role. Keep approvals and independence requirements in force.
    Check native subagent availability when needed.
    For delegation, call team_delegate with role, name and task. Normally choose
    one member per role. Check team_status

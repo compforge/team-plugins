@@ -333,6 +333,9 @@ test('zero Team capacity routes each matching role to one Leader notice without 
   assert.match(notices.shift(), /Matching roles: developer/)
   assert.equal(run.status().covering, undefined)
   assert.equal(run.cover('developer'), developer)
+  const reference = /Role reference for temporary coverage/
+  assert.match(guidance({ run, id: 'leader' }, ''), reference)
+
   assert.throws(() => run.delegate('developer', 'write', 'api'), /maxMembers=0.*team_cover/)
   assert.throws(() => run.board.publish('leader', 'announce', { text: 'start' }), /cannot write/)
   assert.throws(() => run.board.publish('leader', 'approve', { text: 'ok' }), /cannot write/)
@@ -352,6 +355,7 @@ test('zero Team capacity routes each matching role to one Leader notice without 
   assert.equal(recorded.asRole, 'developer')
   assert.deepEqual(recorded.subscribers, ['leader'])
   assert.equal(run.cover('leader'), team.leader)
+  assert.doesNotMatch(guidance({ run, id: 'leader' }, ''), reference)
   assert.throws(() => run.board.publish('leader', 'submit-change', { text: 'patch' }), /cannot write/)
   assert.deepEqual(run.status().members, [])
   assert.equal(run.status().remaining, 8)

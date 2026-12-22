@@ -53,7 +53,7 @@ export function guidance(
     ),
     skills,
     covering &&
-      'The following role instructions apply while covering. Keep the Team goal and authority in force.',
+      'Role reference for temporary coverage. Choose your approach and skip reports to yourself. Share what others need on the Board. Keep required handoffs, checks and approvals.',
     role.instructions,
   ]
     .filter(Boolean)
