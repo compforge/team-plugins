@@ -23,8 +23,8 @@ const usage = `Usage: teamwork <command>
   sessions              List recorded Codex sessions
   board [session] [--playbook <name>] [--harness codex|dsh] [--format markdown|json]
                         List Boards, or show Current for one session and Playbook
-    [--kind progress|collaboration] [--member <id>] [--search <text>]
-                        Filter Current messages by kind, publisher or content
+    [--kind progress|collaboration] [--sender <id>] [--role <name>] [--search <text>]
+                        Filter Current messages by kind, sender, role or content
     --history [--zone members|goals|messages] [--action <name>]
               [--member <id>] [--search <text>]
                         Show Board operations in order
@@ -65,6 +65,8 @@ function board(args: string[]) {
       action: { type: 'string' },
       search: { type: 'string' },
       member: { type: 'string' },
+      sender: { type: 'string' },
+      role: { type: 'string' },
       kind: { type: 'string' },
       format: { type: 'string', default: 'markdown' },
     },
@@ -78,12 +80,13 @@ function board(args: string[]) {
     throw new Error('Expected progress or collaboration')
   if (values.zone !== undefined && !['members', 'goals', 'messages'].includes(values.zone))
     throw new Error('Expected members, goals or messages')
-  if (values.history && values.kind) throw new Error('--kind filters Current messages only')
-  if (!values.history && (values.zone || values.action))
-    throw new Error('--zone and --action require --history')
+  if (values.history && (values.kind || values.sender || values.role))
+    throw new Error('--kind, --sender and --role filter Current messages only')
+  if (!values.history && (values.zone || values.action || values.member))
+    throw new Error('--zone, --action and --member require --history')
   const json = values.format === 'json'
   if (!session) {
-    if (values.history || values.member || values.search || values.kind)
+    if (values.history || values.sender || values.role || values.search || values.kind)
       throw new Error('Specify a session to read a Board')
     const boards = listBoards(harness).filter((b) => !values.playbook || b.playbook === values.playbook)
     if (json) console.log(JSON.stringify(boards, null, 2))
@@ -114,7 +117,8 @@ function board(args: string[]) {
   } else {
     current.messages = current.messages.filter(
       (post) =>
-        (!values.member || values.member === post.by) &&
+        (!values.sender || values.sender === post.sender) &&
+        (!values.role || values.role === post.role) &&
         (!values.kind || values.kind === post.kind) &&
         matches(post),
     )

@@ -407,6 +407,9 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   })
   await reading.flush()
   assert.equal((await recorded()).roster[0].latestProgress, 'Lighting checked')
+  const linked = await (await get('events/reading?board=gallery')).json()
+  assert.doesNotMatch(JSON.stringify(linked), /Summer|Lighting checked/)
+  assert.equal(linked.runs[0].posts, 2)
   assert.ok(!JSON.stringify(await catalog()).includes('Lighting checked'))
 })
 
@@ -464,7 +467,13 @@ test(
     assert.match(md, /main as developer/)
     assert.match(md, /~~~~text\nSummer \*\*exhibit\*\*\n~~~\nsecond\n~~~~/)
     assert.doesNotMatch(md, /Original goal|Other harness/)
-    assert.deepEqual(json('thread', '--kind', 'progress', '--member', 'main').messages, [progress])
+    assert.deepEqual(
+      json('thread', '--kind', 'progress', '--sender', 'main', '--role', 'leader').messages,
+      [progress],
+    )
+    assert.deepEqual(json('thread', '--role', 'developer').messages, [message])
+    assert.equal(run('thread', '--member', 'main').status, 1)
+    assert.equal(run('thread', '--history', '--sender', 'main').status, 1)
     assert.equal(json('thread', '--kind', 'collaboration').messages.length, 1)
     const history = json('thread', '--history')
     assert.deepEqual(
@@ -518,7 +527,44 @@ test(
     assert.deepEqual(totals(row), { members: 2, goals: 2, messages: 2 })
     assert.doesNotMatch(JSON.stringify(catalog), /Check lighting|Second Board/)
     const board = await (await get('boards/thread/patch-review')).json()
-    assert.deepEqual(board, { ...current, history })
+    assert.deepEqual(board.messages, current.messages)
+    assert.deepEqual(board.goals, current.goals)
+    assert.deepEqual(board.members, current.members)
+    assert.equal(board.history, undefined)
+    const activity = await (await get('activity/thread/patch-review')).json()
+    assert.equal(activity.history.length, history.length)
+    assert.doesNotMatch(JSON.stringify(activity), /Summer|Lighting checked/)
+    const view = project({ boards: [activity], events: [], runs: [] })
+    assert.ok(view.groups[0].saved.has(message.id))
+    assert.equal(view.groups[0].posts.length, 2)
+
+    const live = new PlaybookRun(playbook, 'Labels', host, scope)
+    const reports = Array.from({ length: 42 }, (_, i) => live.board.report('main', 'Label ' + i))
+    const path = 'boards/thread/patch-review'
+    const page = async (params = {}) => (await get(path + '?' + new URLSearchParams(params))).json()
+    const latest = await page()
+    assert.equal(latest.total, 44)
+    assert.deepEqual(latest.messages, reports.slice(-20))
+    assert.equal(latest.before, reports[22].id)
+    assert.equal(latest.after, undefined)
+    assert.doesNotMatch(JSON.stringify(latest), /Summer|Lighting checked/)
+    assert.equal(totals((await (await get('sessions')).json()).sessions[0]).messages, 44)
+    const query = { sender: 'main', role: 'leader', topic: 'progress', kind: 'progress', query: 'LABEL' }
+    const older = await page({ ...query, before: latest.before })
+    assert.equal(older.matched, 42)
+    assert.deepEqual(older.messages, reports.slice(2, 22))
+    assert.deepEqual(
+      (await page({ ...query, after: older.after, limit: 2 })).messages,
+      reports.slice(22, 24),
+    )
+    assert.deepEqual((await page({ query: message.id })).messages, [message])
+    for (const key of ['sender', 'role', 'kind', 'topic']) {
+      const value = key === 'kind' ? 'collaboration' : 'absent'
+      assert.equal((await page({ ...query, [key]: value })).matched, 0)
+    }
+    assert.equal((await get(path + '?limit=51')).status, 404)
+    assert.equal((await get(path + '?before=' + latest.before + '&after=' + older.after)).status, 404)
+    live.close()
     assert.equal((await get('boards/thread/..%2Fgallery')).status, 404)
     assert.equal((await get('boards/thread/absent')).status, 404)
   },

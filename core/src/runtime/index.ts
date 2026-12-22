@@ -9,13 +9,7 @@ import { redactFreeText } from '../observation/store.js'
 import { Heartbeat, reviewReminder, progressReminder } from './heartbeat.js'
 import { LoopGuard, ancestry, type Trace } from './loop-guard.js'
 import { PlaybookError } from '../errors.js'
-import {
-  BoardStore,
-  identity,
-  type BoardOperation,
-  type BoardScope,
-  type BoardSnapshot,
-} from '../board/store.js'
+import { BoardStore, identity, type BoardOperation, type BoardScope } from '../board/store.js'
 import { randomUUID } from 'node:crypto'
 import { Board, memberState, type BoardMember } from '../board/index.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
@@ -92,7 +86,7 @@ export class PlaybookRun {
   private readonly questions = new Map<string, Question>()
   private readonly controller = new AbortController()
   private readonly main: Member
-  private readonly store?: BoardStore
+  private readonly store: BoardStore
   private readonly loops = new LoopGuard((action, loop) => {
     const { id, ...edge } = loop
     this.record({ type: `loop.${action}`, loopId: id, ...edge })
@@ -135,9 +129,10 @@ export class PlaybookRun {
     }
     this.main.heartbeat.lastActiveAt = joinedAt
     this.members.set(this.main.id, this.main)
+    this.store = new BoardStore(scope, playbook.name, this.id)
     this.board = new Board(
       playbook,
-      this.controller.signal,
+      this.store,
       (id) => this.role(id),
       () => this.roster(),
       (role) => {
@@ -152,7 +147,8 @@ export class PlaybookRun {
         for (const role of missing) this.reserve(role, role.id)
       },
       (id, post, roles) => {
-        const author = post.asRole ? `leader as ${post.asRole}` : post.by
+        const author =
+          post.sender === 'main' && post.role !== 'leader' ? `leader as ${post.role}` : post.sender
         const hint = `${author} published ${post.topic}. Read it via board_read(id="${post.id}").`
         if (id === 'main') {
           const blocked = roles.filter((role) => role !== 'leader' && role !== this.covering?.id)
@@ -162,14 +158,14 @@ export class PlaybookRun {
           const trigger = {
             kind: 'subscription' as const,
             postId: post.id,
-            by: post.by,
+            by: post.sender,
             topic: post.topic,
           }
-          const trace = this.loops.follow(this.member(post.by).trace, id, trigger, hint)
+          const trace = this.loops.follow(this.member(post.sender).trace, id, trigger, hint)
           if (trace) this.enqueue(id, hint, trigger, { trace, task: taskOf(post.input) })
         }
       },
-      (event, time = new Date().toISOString(), completed) => {
+      (event, time = new Date().toISOString(), detail) => {
         const m = this.member(event.role)
         const heartbeat = m.heartbeat
         if (event.type !== 'board.read') heartbeat.lastActiveAt = time
@@ -191,41 +187,25 @@ export class PlaybookRun {
         ) {
           heartbeat.reviewedAt = time
         }
-        if (this.store) {
-          switch (event.type) {
-            case 'board.goal_added':
-              this.operation(m, 'goals', 'add', { text: event.input, createdAt: time }, time)
-              break
-            case 'board.goal_completed':
-              this.operation(m, 'goals', 'complete', completed, time)
-              break
-            case 'board.published':
-              this.operation(
-                m,
-                'messages',
-                'publish',
-                {
-                  id: event.postId,
-                  createdAt: time,
-                  by: m.id,
-                  kind: event.kind,
-                  asRole: event.asRole,
-                  topic: event.topic,
-                  input: event.input,
-                },
-                time,
-              )
-              break
-            case 'board.read': {
-              const zone = event.via === 'members' || event.via === 'goals' ? event.via : 'messages'
-              this.operation(
-                m,
-                zone,
-                zone === 'messages' ? event.via : 'read',
-                zone === 'messages' ? { postIds: event.postIds } : undefined,
-                time,
-              )
-            }
+        switch (event.type) {
+          case 'board.goal_added':
+            this.operation(m, 'goals', 'add', { text: event.input, createdAt: time }, time)
+            break
+          case 'board.goal_completed':
+            this.operation(m, 'goals', 'complete', detail, time)
+            break
+          case 'board.published':
+            this.operation(m, 'messages', 'publish', detail, time)
+            break
+          case 'board.read': {
+            const zone = event.via === 'members' || event.via === 'goals' ? event.via : 'messages'
+            this.operation(
+              m,
+              zone,
+              zone === 'messages' ? event.via : 'read',
+              zone === 'messages' ? { postIds: event.postIds } : undefined,
+              time,
+            )
           }
         }
         this.record(
@@ -236,9 +216,8 @@ export class PlaybookRun {
         )
       },
     )
-    if (scope) this.store = new BoardStore(scope, playbook.name, this.id)
     try {
-      const saved = scope && this.store?.restore(scope, playbook.name)
+      const saved = this.store.restore()
       if (host.observe) this.record(activationEvent(playbook), joinedAt)
       if (saved) this.resume(saved, joinedAt)
       if (!saved?.goals.some((g) => g.text === goal)) {
@@ -250,7 +229,7 @@ export class PlaybookRun {
         } else this.board.addGoal('main', goal)
       }
     } catch (error) {
-      this.store?.close()
+      this.store.close()
       throw error
     }
     const timer = setInterval(() => this.tick(), 30_000)
@@ -268,7 +247,7 @@ export class PlaybookRun {
     detail?: unknown,
     time = new Date().toISOString(),
   ) {
-    this.store?.save(this.roster(), {
+    this.store.save(this.roster(), {
       time,
       activationId: this.id,
       zone,
@@ -283,7 +262,7 @@ export class PlaybookRun {
   /** @spec Restore shared evidence and identities. Bindings, work queues and capabilities belong to the new activation.
    * @link docs/architecture.md#board-contract
    */
-  private resume(saved: BoardSnapshot, time: string) {
+  private resume(saved: NonNullable<ReturnType<BoardStore['restore']>>, time: string) {
     this.board.restore(saved)
     for (const previous of saved.members) {
       let member = this.main
@@ -304,8 +283,8 @@ export class PlaybookRun {
       member.heartbeat.lastProgressAt = previous.lastProgressAt
       member.heartbeat.lastHeartbeatAt = previous.lastHeartbeatAt
     }
-    for (const post of saved.messages) {
-      const m = this.members.get(post.by)
+    for (const post of saved.latest) {
+      const m = this.members.get(post.sender)
       if (!m) continue
       if (post.kind === 'progress') m.latestProgress = post.id
       else m.latestCollaboration = post.id
@@ -318,7 +297,6 @@ export class PlaybookRun {
   history(id: string, after = 0) {
     this.member(id)
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid Board history cursor')
-    if (!this.store) throw new Error('Board history requires a Main Session')
     return this.store.history(after)
   }
 
@@ -344,7 +322,7 @@ export class PlaybookRun {
       if (main ? !this.needsReview : !m.batchId || this.waiting(m.id)) continue
       const time = new Date(now).toISOString()
       m.heartbeat.lastHeartbeatAt = time
-      this.store?.save(this.roster())
+      this.store.save(this.roster())
       this.record({ type: 'member.heartbeat', role: m.id, batchId: m.batchId }, time)
       try {
         if (main) this.host.notify(reviewReminder, 'heartbeat')
@@ -515,7 +493,7 @@ export class PlaybookRun {
     const post = text === undefined ? undefined : this.board.report(id, text)
     m.progressAt = post?.createdAt ?? new Date().toISOString()
     m.heartbeat.lastActiveAt = m.progressAt
-    if (!post) this.store?.save(this.roster())
+    if (!post) this.store.save(this.roster())
     this.record({ type: 'member.progress', role: id, batchId }, m.progressAt)
     return post
   }
@@ -532,7 +510,7 @@ export class PlaybookRun {
     m.heartbeat.pending = false
     const faultId = randomUUID()
     m.fault = { id: faultId, reason, batchId: m.batchId }
-    this.store?.save(this.roster())
+    this.store.save(this.roster())
     this.record({ type: 'member.faulted', role, faultId, reason, batchId: m.batchId })
     this.host.log('member fault', role + ' ' + reason)
     // A rejected turn delivers the failure notice at settlement.
@@ -544,7 +522,7 @@ export class PlaybookRun {
       throw new Error('Recovery requires the current settled member fault')
     m.fault = undefined
     if (m.queue.length) this.dirty = true
-    this.store?.save(this.roster())
+    this.store.save(this.roster())
     this.record({ type: 'member.recovered', role, faultId })
     this.host.log('member recovered', role)
     this.schedule()
@@ -616,7 +594,7 @@ export class PlaybookRun {
     if (m === this.main) throw new Error('Main member cannot ask itself')
     m.heartbeat.pending = false
     m.heartbeat.lastActiveAt = new Date().toISOString()
-    this.store?.save(this.roster())
+    this.store.save(this.roster())
     const key = randomUUID()
     this.questions.set(key, { member: id, question: required(question, 'question'), batchId: m.batchId })
     this.record(
@@ -712,7 +690,7 @@ export class PlaybookRun {
     const queueId = randomUUID()
     const updateFor = delivery.task && m.tasks?.has(delivery.task) ? m.batchId : delivery.updateFor
     m.queue.push({ id: queueId, text: input, ...delivery, updateFor })
-    if (m.joinedAt && !m.running) this.store?.save(this.roster())
+    if (m.joinedAt && !m.running) this.store.save(this.roster())
     this.record({ type: 'member.queued', role: id, queueId, trigger })
     this.dirty = true
     this.schedule()
@@ -755,7 +733,7 @@ export class PlaybookRun {
     const input = batch.map((item) => item.text).join('\n')
     const batchId = randomUUID()
     m.batchId = batchId
-    if (m.joinedAt) this.store?.save(this.roster())
+    if (m.joinedAt) this.store.save(this.roster())
     this.record({
       type: 'member.dispatched',
       role: id,
@@ -794,7 +772,7 @@ export class PlaybookRun {
       m.batchId = undefined
       m.running = false
       if (!this.closed) {
-        this.store?.save(this.roster())
+        this.store.save(this.roster())
         this.host.log('settled', id)
         this.schedule()
       }
@@ -804,6 +782,6 @@ export class PlaybookRun {
     if (this.closed) return
     this.record({ type: 'playbook.closed', reason })
     this.controller.abort()
-    this.store?.close()
+    this.store.close()
   }
 }

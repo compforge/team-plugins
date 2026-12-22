@@ -12,6 +12,7 @@ export {
   roleConfig,
   executionConfig,
 } from './loader/index.js'
+export type { BoardQuery, PostPreview } from './board/messages.js'
 export type { BoardMember, Post } from './board/index.js'
 export { PlaybookError } from './errors.js'
 export { PlaybookRun, delegationDisabled, type Host } from './runtime/index.js'
@@ -28,6 +29,10 @@ export { summarize } from './observation/summary.js'
 export type { Goal } from './board/index.js'
 export {
   readBoard,
+  readBoardCounts,
+  readBoardActivity,
+  readBoardPage,
+  type BoardPage,
   listBoards,
   type BoardInfo,
   type BoardScope,

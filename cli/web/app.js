@@ -15,6 +15,7 @@ let catalog = [],
   harness,
   selected,
   detail,
+  conversation,
   page = 'Overview',
   filter = '',
   boardName = '',
@@ -104,6 +105,7 @@ function go(tab, text = '', filters) {
     activity.reset()
     usage.reset()
   }
+  conversation = undefined
   page = tab
   mode = 0
   pending = filters
@@ -217,7 +219,7 @@ function controls(modes, people, kinds, kindLabel, peopleLabel = 'All participan
 
 function render() {
   const expanded = new Set([...content.querySelectorAll('details[open]')].map((n) => n.dataset.id))
-  content.replaceChildren()
+  if (!conversation || !selected) content.replaceChildren()
   $('#board').replaceChildren()
   const title = $('#title')
   title.replaceChildren()
@@ -225,7 +227,8 @@ function render() {
   $('.navigation').hidden = !selected
   $('#metrics').hidden = !selected || page !== 'Overview'
   $('#tools').hidden = !selected || page === 'Overview'
-  $('#kind').hidden = $('#download').hidden = page !== 'Board'
+  participant.setAttribute('aria-label', page === 'Board' ? 'Sender' : 'Participant')
+  $('#role').hidden = $('#kind').hidden = $('#download').hidden = page !== 'Board'
   $('#zone').hidden = page !== 'Timeline'
   $('#charts').hidden = !selected || page !== 'Timeline'
   if (!selected) {
@@ -255,15 +258,16 @@ function render() {
   const names = playbooks(detail)
   const choices = names.map((p) => [p, p])
   if (!isBoard) choices.unshift(['', 'All Playbooks'])
-  if (isBoard && !names.includes(boardName)) boardName = detail.boards[0]?.playbook ?? names[0] ?? ''
   if (!isBoard && !names.includes(filter)) filter = ''
   scope.hidden = !names.length
   options(scope, choices, isBoard ? boardName : filter)
   search.placeholder = isBoard ? 'Search messages, topics or IDs…' : 'Filter by member, topic or ID…'
   if (isBoard) {
-    const board = detail.boards.find((b) => b.playbook === boardName)
-    if (board) current({ board, controls, openTime })
-    else {
+    if (detail.board) {
+      conversation = current({ ...detail, controls, openTime, conversation })
+    } else {
+      content.replaceChildren()
+      conversation = undefined
       $('#tools').hidden = true
       panel(
         'Board',
@@ -288,21 +292,41 @@ function render() {
 
 async function load(row) {
   const session = encodeURIComponent(row.session)
-  const journal = row.recorded && !row.unavailable ? get('events/' + session) : { events: [], runs: [] }
-  const [recording, ...boards] = await Promise.all([
+  const boards = row.boards.filter((b) => !b.unavailable)
+  if (page === 'Board') {
+    const names = playbooks(row)
+    if (!names.includes(boardName)) boardName = boards[0]?.playbook ?? names[0] ?? ''
+    if (!boards.some((b) => b.playbook === boardName)) return row
+    const params = new URLSearchParams()
+    const filters = {
+      sender: pending?.participant ?? participant.value,
+      role: $('#role').value,
+      kind: $('#kind').value,
+      topic: pending?.category ?? category.value,
+      query: search.value.trim(),
+    }
+    for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)
+    const path = 'boards/' + session + '/' + encodeURIComponent(boardName) + '?' + params
+    const read = (before) =>
+      get(before ? path + (params.size ? '&' : '') + 'before=' + encodeURIComponent(before) : path)
+    return { ...row, path, read, board: await read() }
+  }
+  const params = new URLSearchParams()
+  for (const b of boards) params.append('board', b.playbook)
+  const journal =
+    row.recorded && !row.unavailable ? get('events/' + session + '?' + params) : { events: [], runs: [] }
+  const [recording, ...activities] = await Promise.all([
     journal,
-    ...row.boards
-      .filter((b) => !b.unavailable)
-      .map((b) => get('boards/' + session + '/' + encodeURIComponent(b.playbook))),
+    ...boards.map((b) => get('activity/' + session + '/' + encodeURIComponent(b.playbook))),
   ])
-  return { ...recording, boards }
+  return { ...recording, boards: activities }
 }
-async function refresh(navigate = false) {
-  if (loading && !navigate) return
+async function refresh(navigate = false, filtering = false) {
+  if (loading && !navigate && !filtering) return
   loading = true
   const id = ++revision
   try {
-    const data = await get('sessions')
+    const data = filtering ? { sessions: catalog, harness } : await get('sessions')
     if (id !== revision) return
     catalog = data.sessions
     harness = data.harness
@@ -320,6 +344,7 @@ async function refresh(navigate = false) {
     const usageStamp = JSON.stringify(context)
     if (
       !navigate &&
+      !filtering &&
       stamp === version &&
       usageStamp === contextStamp &&
       (row || $('#range').value === '0')
@@ -327,7 +352,7 @@ async function refresh(navigate = false) {
       return
     const names = unique(catalog.flatMap(playbooks)).sort()
     options(playbook, [['', 'All Playbooks'], ...names.map((p) => [p, p])], playbook.value)
-    if (row && (version !== stamp || !detail)) {
+    if (row && (version !== stamp || !detail || page === 'Board' || !detail.events)) {
       const next = await load(row)
       if (id !== revision) return
       detail = next
@@ -344,17 +369,10 @@ async function refresh(navigate = false) {
     ]
       .filter(Boolean)
       .join(' ')
-    const anchor =
-      !navigate &&
-      [...content.querySelectorAll('article')].find((n) => n.getBoundingClientRect().bottom > 0)
-    const top = anchor && anchor.getBoundingClientRect().top
     render()
-    if (navigate) window.scrollTo(0, 0)
-    else if (anchor) {
-      const replacement = [...content.querySelectorAll('article')].find(
-        (n) => n.dataset.id === anchor.dataset.id,
-      )
-      if (replacement) window.scrollBy(0, replacement.getBoundingClientRect().top - top)
+    if (navigate) {
+      window.scrollTo(0, 0)
+      conversation?.resize()
     }
     stamp = version
   } catch (e) {
@@ -372,6 +390,7 @@ async function refresh(navigate = false) {
   }
 }
 
+window.onresize = () => conversation?.resize()
 scope.onchange = () => {
   filter = boardName = scope.value
   go(page)
@@ -379,12 +398,16 @@ scope.onchange = () => {
 query.oninput = playbook.onchange = $('#range').onchange = () => render()
 search.oninput =
   participant.onchange =
+  $('#role').onchange =
   $('#kind').onchange =
   $('#zone').onchange =
   category.onchange =
     (event) => {
       if (event.target === search) linkedBatch = undefined
-      if (!loading) render()
+      if (page === 'Board') {
+        $('#download').disabled = true
+        void refresh(false, true)
+      } else if (!loading) render()
       else refresh(true)
     }
 live.onclick = () => {

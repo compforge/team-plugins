@@ -3,7 +3,16 @@ import { codexSessionNames } from './codex-names.js'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { codexContext } from './codex-context.js'
-import { listBoards, readBoard, readEvents, sessions, summarize } from '@compforge/teamwork'
+import {
+  listBoards,
+  readBoardActivity,
+  readBoardCounts,
+  readBoardPage,
+  readEvents,
+  sessions,
+  summarize,
+  type BoardQuery,
+} from '@compforge/teamwork'
 
 async function describe(harness: string, session: string) {
   const { events, skipped } = await readEvents(harness, session)
@@ -17,13 +26,24 @@ async function describe(harness: string, session: string) {
   return { runs, skipped }
 }
 
-function counts(harness: string, session: string, playbook: string) {
-  const { members, goals, messages } = readBoard(harness, session, playbook)
-  return { members: members.length, goals: goals.length, messages: messages.length }
+function boardQuery(params: URLSearchParams): BoardQuery {
+  const kind = params.get('kind') ?? undefined
+  if (kind !== undefined && kind !== 'progress' && kind !== 'collaboration')
+    throw new Error('Invalid message kind')
+  return {
+    sender: params.get('sender') ?? undefined,
+    role: params.get('role') ?? undefined,
+    topic: params.get('topic') ?? undefined,
+    kind,
+    query: params.get('query') ?? undefined,
+    before: params.get('before') ?? undefined,
+    after: params.get('after') ?? undefined,
+    limit: params.has('limit') ? Number(params.get('limit')) : undefined,
+  }
 }
 
 type BoardRow = ReturnType<typeof listBoards>[number] &
-  Partial<ReturnType<typeof counts>> & { unavailable?: boolean }
+  Partial<ReturnType<typeof readBoardCounts>> & { unavailable?: boolean }
 type SessionRow = Awaited<ReturnType<typeof describe>> & {
   session: string
   name?: string
@@ -64,7 +84,7 @@ function catalog(harness: string) {
       let board = boards.get(key)
       if (!board || board.updated !== updated || board.activationId !== info.activationId) {
         try {
-          board = { ...info, ...counts(harness, session, playbook) }
+          board = { ...info, ...readBoardCounts(harness, session, playbook) }
           boards.set(key, board)
         } catch {
           board = { ...info, unavailable: true }
@@ -106,7 +126,7 @@ export async function inspect(harness: string, session?: string) {
     )
     const deny = () => res.writeHead(404).end()
     if (req.method !== 'GET' || req.headers.host !== host || !req.url?.startsWith(prefix)) return deny()
-    const route = req.url.slice(prefix.length) || 'index.html'
+    const [route = '', query] = (req.url.slice(prefix.length) || 'index.html').split('?', 2)
     if (assets.has(route)) {
       res.setHeader(
         'Content-Type',
@@ -126,20 +146,30 @@ export async function inspect(harness: string, session?: string) {
             sessions: await list(),
           }),
         )
-      } else if (route.startsWith('boards/')) {
+      } else if (route.startsWith('boards/') || route.startsWith('activity/')) {
         const parts = route.split('/')
         if (parts.length !== 3) return deny()
-        res.end(
-          JSON.stringify(
-            readBoard(harness, decodeURIComponent(parts[1]!), decodeURIComponent(parts[2]!)),
-          ),
-        )
+        const main = decodeURIComponent(parts[1]!)
+        const playbook = decodeURIComponent(parts[2]!)
+        const result =
+          parts[0] === 'boards'
+            ? readBoardPage(harness, main, playbook, boardQuery(new URLSearchParams(query)))
+            : readBoardActivity(harness, main, playbook)
+        res.end(JSON.stringify(result))
       } else if (context && route.startsWith('context/')) {
         const main = route.slice('context/'.length)
         const { events } = await readEvents(harness, main)
         res.end(JSON.stringify(await context(main, events)))
       } else if (route.startsWith('events/')) {
         const data = await readEvents(harness, route.slice(7))
+        // Saved publications open on the Board. Keep journal-only messages readable here.
+        const saved = new Set(new URLSearchParams(query).getAll('board'))
+        const linked = new Set<string>()
+        for (const event of data.events)
+          if (event.type === 'playbook.activated' && saved.has(event.playbook))
+            linked.add(event.activationId)
+        for (const event of data.events)
+          if (event.type === 'board.published' && linked.has(event.activationId)) delete event.input
         res.end(JSON.stringify({ ...data, runs: summarize(data.events) }))
       } else deny()
     } catch {

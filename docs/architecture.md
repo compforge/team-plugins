@@ -110,18 +110,42 @@ independently. Every member can read three zones.
   from context which still apply.
 - **Messages** — roles publish original evidence through their declared
   tools. These `collaboration` posts can trigger topic subscriptions.
-  A `progress` post shares an update with no automatic routing. Both retain
-  the author's identity and record `asRole` when the Main Member covers a role.
+  A `progress` post shares an update with no automatic routing. Each post
+  records the member's local address in `sender` and the role used to publish
+  in `role`. For example, when the Main Member covers Developer, its posts
+  have `sender: "main"` and `role: "developer"` even after it returns to Leader.
 
 Reading any zone leaves the queues unchanged. For example, when priorities
 change, the Leader can update Goals and separately assign the next task to
 `developer@api`. Other members can check Goals when they next need context.
 
-`board_list` returns available topics, the caller's subscriptions and up to
-30 posts. Filter by exact `topic`, `kind` or `member`. Pass the last page's cursor as `after`.
-`board_search` adds a case-insensitive substring query across the full post.
-`board_read` retrieves one original post by ID. Joining late, reading and
-searching leave subscriptions unchanged.
+### Reading messages
+
+The Board preserves the full history of collaboration. Members consume
+only the context they need. Messages have no time to live (TTL). Paging
+and previews limit what a member receives in one call without discarding
+the original evidence.
+
+`board_list` and `board_search` return available topics, the caller's
+subscriptions and a page of message previews. Filter by exact `sender`,
+`role`, `topic` or `kind`. For example, `board_list({sender: "developer@api"})`
+shows one member's work. `board_list({role: "developer", kind: "progress"})`
+includes all developers' updates, including those from a covering Leader.
+`board_search` requires a case-insensitive substring `query` and searches
+the full post, including text beyond the preview.
+
+By default a page contains the latest 20 matches, oldest first. Set `limit`
+from 1 to 50. The serialized `messages` array fits in 8192 UTF-8 bytes, so
+a page can be shorter. Keep the same filters and pass the returned `before`
+for older matches or `after` for newer ones. These mutually exclusive post
+IDs exclude the anchor post and appear only when more matches exist in
+that direction.
+
+Use `board_read({id})` to verify the original `input`. The full post also
+includes `createdAt`, `sender`, `role`, `topic`, `kind` and `id`. Joining late,
+reading and searching leave subscriptions unchanged.
+
+### Publishing messages
 
 A role contributes through its own `tools/*.md` files. For example, the
 [developer](../examples/patch-review/roles/developer/ROLE.md) uses

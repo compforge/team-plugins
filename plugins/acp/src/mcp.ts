@@ -19,6 +19,9 @@ export function memberOutput({ run, id }: Seat, value: object) {
   return output({ ...value, updates: run.takeUpdates(id), reminder: run.takeReminder(id) })
 }
 type Forward = (tool: string, args: Record<string, unknown>) => Promise<CallToolResult>
+export const boardPageHelp =
+  'Return the latest matching previews (default 20, limit 1–50), oldest first. Filter by sender (member ID), role at publication, topic or kind. Reuse filters with before for older or after for newer posts, never both. Use board_read for full input.'
+
 export function boardTools(
   mcp: McpServer,
   resolve: (ctx: ServerContext) => Seat | Forward,
@@ -73,32 +76,29 @@ export function boardTools(
     (args, ctx) => call(ctx, 'board_history', args, ({ run, id }) => run.history(id, args.after)),
   )
   const filters = {
+    sender: opt,
+    role: opt,
     topic: opt,
-    after: opt,
     kind: z.enum(['progress', 'collaboration']).optional(),
-    member: opt,
+    before: opt,
+    after: opt,
+    limit: z.number().int().min(1).max(50).optional(),
   }
   mcp.registerTool(
     'board_list',
     {
-      description: 'List Board topics and posts. Filter by topic, kind, author member ID and cursor.',
-      inputSchema: z.object(filters),
+      description: 'List Board topics and subscriptions. ' + boardPageHelp,
+      inputSchema: z.strictObject(filters),
     },
-    (args, ctx) =>
-      call(ctx, 'board_list', args, ({ run, id }) =>
-        run.board.list(id, args.topic, args.after, undefined, args.kind, args.member),
-      ),
+    (args, ctx) => call(ctx, 'board_list', args, ({ run, id }) => run.board.list(id, args)),
   )
   mcp.registerTool(
     'board_search',
     {
-      description: 'Search original Board posts. Filter by topic, kind, author member ID and cursor.',
-      inputSchema: z.object({ ...filters, query: str }),
+      description: 'Search full Board posts by case-insensitive substring. ' + boardPageHelp,
+      inputSchema: z.strictObject({ ...filters, query: str }),
     },
-    (args, ctx) =>
-      call(ctx, 'board_search', args, ({ run, id }) =>
-        run.board.list(id, args.topic, args.after, args.query, args.kind, args.member),
-      ),
+    (args, ctx) => call(ctx, 'board_search', args, ({ run, id }) => run.board.list(id, args)),
   )
   mcp.registerTool(
     'board_read',

@@ -3,6 +3,14 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { BoardMember, Goal, Post } from './index.js'
+import {
+  indexPosts,
+  operation,
+  prepareQueries,
+  readPost,
+  selectPosts,
+  type BoardQuery,
+} from './messages.js'
 
 export interface BoardScope {
   harness: string
@@ -23,11 +31,23 @@ export interface BoardOperation {
   role: string
   detail?: unknown
 }
-export interface BoardSnapshot extends BoardInfo {
+interface BoardState extends BoardInfo {
   members: BoardMember[]
   goals: Goal[]
+}
+export interface BoardSnapshot extends BoardState {
   messages: Post[]
   history: BoardOperation[]
+}
+export interface BoardPage extends BoardState {
+  messages: Post[]
+  before?: string
+  after?: string
+  total: number
+  matched: number
+  senders: string[]
+  roles: string[]
+  topics: string[]
 }
 
 export function identity(playbook: string, role: string, name: string) {
@@ -40,15 +60,16 @@ function directory(...ids: string[]) {
   return join(homedir(), '.teamwork', 'sessions', ...ids)
 }
 
-function open(scope: BoardScope, playbook: string, readOnly: boolean) {
+function open(scope: BoardScope | undefined, playbook: string, readOnly: boolean) {
+  // Discovery and validation never open a database.
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
+  if (!scope) return new DatabaseSync(':memory:')
   const dir = directory(scope.harness, scope.session, playbook)
   const file = join(dir, 'board.sqlite')
   if (!readOnly) {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     closeSync(openSync(file, 'a', 0o600))
   }
-  // Load only for persistent Boards. Ordinary discovery and validation never open a database.
-  const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
   const db = new DatabaseSync(file, { readOnly })
   db.exec('PRAGMA busy_timeout = 3000')
   return db
@@ -71,7 +92,7 @@ function info(db: DatabaseSync) {
     { activationId: string; updated: string; owner: number | null; members: string } | undefined
 }
 
-function snapshot(db: DatabaseSync, scope: BoardScope, playbook: string): BoardSnapshot {
+function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
   const meta = info(db)
   if (!meta) throw new Error('No saved Board')
   const members: BoardMember[] = JSON.parse(meta.members)
@@ -80,41 +101,105 @@ function snapshot(db: DatabaseSync, scope: BoardScope, playbook: string): BoardS
       member.state = 'idle'
       if (member.id === 'main') member.role = 'leader'
     }
-  const history: BoardOperation[] = []
   const goals: Goal[] = []
-  const messages: Post[] = []
-  for (const row of db.prepare('SELECT payload FROM operations ORDER BY seq').iterate()) {
-    const op: BoardOperation = JSON.parse(String(row.payload))
-    history.push(op)
-    if (op.action === 'publish') messages.push(op.detail as Post)
-    if (op.action === 'add') goals.push(op.detail as Goal)
-    if (op.action === 'complete') {
+  let lastGoalTime = -1
+  for (const row of db
+    .prepare(
+      "SELECT payload FROM operations WHERE json_extract(payload,'$.action') IN ('add','complete') ORDER BY seq",
+    )
+    .iterate()) {
+    const op = operation(row.payload)
+    if (op.action === 'add') {
+      goals.push(op.detail as Goal)
+      lastGoalTime = Date.parse(op.time)
+    } else {
       const i = goals.findIndex((g) => g.createdAt === (op.detail as Goal).createdAt)
       if (i < 0) throw new Error('Invalid Board goal history')
       goals.splice(i, 1)
     }
   }
-  return {
+  const board = {
     ...scope,
     playbook,
     activationId: meta.activationId,
     updated: meta.updated,
     members,
-    history,
     goals,
-    messages,
   }
+  return { board, lastGoalTime }
 }
 
-export function readBoard(harness: string, session: string, playbook: string) {
+function inspect<T>(
+  harness: string,
+  session: string,
+  playbook: string,
+  read: (db: DatabaseSync, board: BoardState) => T,
+) {
   const scope = { harness, session }
   const db = open(scope, playbook, true)
   try {
     db.exec('BEGIN')
-    return snapshot(db, scope, playbook)
+    prepareQueries(db)
+    return read(db, state(db, scope, playbook).board)
   } finally {
     db.close()
   }
+}
+
+export function readBoard(harness: string, session: string, playbook: string): BoardSnapshot {
+  return inspect(harness, session, playbook, (db, board) => {
+    const history = db
+      .prepare('SELECT payload FROM operations ORDER BY seq')
+      .all()
+      .map((row) => operation(row.payload))
+    const messages = history.filter((op) => op.action === 'publish').map((op) => op.detail as Post)
+    return { ...board, history, messages }
+  })
+}
+
+export function readBoardActivity(harness: string, session: string, playbook: string) {
+  return inspect(harness, session, playbook, (db, board) => {
+    const history = db
+      .prepare(
+        'SELECT coalesce(posts.activity,operations.payload) AS payload FROM operations LEFT JOIN posts USING(seq) ORDER BY operations.seq',
+      )
+      .all()
+      .map((row) => operation(row.payload))
+    return { ...board, history }
+  })
+}
+
+function totalPosts(db: DatabaseSync) {
+  return Number(db.prepare('SELECT count(*) AS n FROM posts').get()!.n)
+}
+export function readBoardCounts(harness: string, session: string, playbook: string) {
+  return inspect(harness, session, playbook, (db, board) => ({
+    members: board.members.length,
+    goals: board.goals.length,
+    messages: totalPosts(db),
+  }))
+}
+export function readBoardPage(
+  harness: string,
+  session: string,
+  playbook: string,
+  options: BoardQuery = {},
+): BoardPage {
+  return inspect(harness, session, playbook, (db, board) => {
+    const choices = (key: 'sender' | 'role' | 'topic') =>
+      db
+        .prepare('SELECT DISTINCT ' + key + ' AS value FROM posts ORDER BY value')
+        .all()
+        .map((row) => String(row.value))
+    return {
+      ...board,
+      ...selectPosts(db, options).full(),
+      total: totalPosts(db),
+      senders: choices('sender'),
+      roles: choices('role'),
+      topics: choices('topic'),
+    }
+  })
 }
 
 function dirs(path: string) {
@@ -151,12 +236,17 @@ export function listBoards(harness: string): BoardInfo[] {
  */
 export class BoardStore {
   private db: DatabaseSync
-  constructor(scope: BoardScope, playbook: string, activationId: string) {
+  constructor(
+    private scope: BoardScope | undefined,
+    private playbook: string,
+    activationId: string,
+  ) {
     this.db = open(scope, playbook, false)
     try {
       this.db.exec(`BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY, activation TEXT, updated TEXT, owner INTEGER, members TEXT);
         CREATE TABLE IF NOT EXISTS operations (seq INTEGER PRIMARY KEY, payload TEXT NOT NULL);`)
+      indexPosts(this.db)
       const previous = info(this.db)
       if (previous && active(previous.owner))
         throw new Error('Board already active for this session and Playbook')
@@ -172,20 +262,37 @@ export class BoardStore {
     }
   }
 
-  restore(scope: BoardScope, playbook: string) {
-    return snapshot(this.db, scope, playbook)
+  restore() {
+    if (!this.scope) return
+    const { board, lastGoalTime } = state(this.db, this.scope, this.playbook)
+    const latest = this.db
+      .prepare(
+        'SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind)',
+      )
+      .all() as Pick<Post, 'sender' | 'kind' | 'id'>[]
+    return { ...board, lastGoalTime, latest }
+  }
+
+  read(id: string) {
+    return readPost(this.db, id)
+  }
+
+  list(options: BoardQuery) {
+    return selectPosts(this.db, options).previews()
   }
 
   history(after: number) {
+    if (!this.scope) throw new Error('Board history requires a Main Session')
     const rows = this.db
       .prepare('SELECT seq,payload FROM operations WHERE seq>? ORDER BY seq LIMIT 31')
       .all(after)
     const next = rows.length > 30 ? Number(rows[29]!.seq) : undefined
-    const operations = rows.slice(0, 30).map((row) => JSON.parse(String(row.payload)) as BoardOperation)
+    const operations = rows.slice(0, 30).map((row) => operation(row.payload))
     return { operations, next }
   }
 
   save(members: BoardMember[], operation?: BoardOperation) {
+    if (!this.scope && operation?.action !== 'publish') return
     const updated = new Date().toISOString()
     this.db.exec('BEGIN IMMEDIATE')
     try {

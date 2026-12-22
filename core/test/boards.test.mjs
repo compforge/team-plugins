@@ -6,7 +6,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
-import { PlaybookRun, loadPlaybook, readBoard, listBoards } from '../dist/index.js'
+import {
+  PlaybookRun,
+  loadPlaybook,
+  readBoard,
+  readBoardCounts,
+  readBoardPage,
+  readBoardActivity,
+  listBoards,
+} from '../dist/index.js'
 
 const definition = {
   directory: fileURLToPath(new URL('../../examples/patch-review', import.meta.url)),
@@ -195,4 +203,156 @@ test('a dead host leaves committed Board writes and no live claim or role cover'
   assert.equal(snapshot().messages.length, 1)
   assert.equal(run.busy, false)
   run.close()
+})
+
+const page = (options) => readBoardPage(scope.harness, scope.session, playbook.name, options)
+
+test('Board previews page both ways in publication order, even with identical timestamps and long Unicode inputs', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const run = new PlaybookRun(playbook, 'Check reports', host)
+  try {
+    const posts = Array.from({ length: 55 }, (_, i) =>
+      run.board.report('main', '📦报告"\n'.repeat(100) + 'Éclair ' + i),
+    )
+    const list = (options) => {
+      const { messages, before, after } = run.board.list('main', { limit: 50, ...options })
+      assert.ok(Buffer.byteLength(JSON.stringify(messages)) <= 8192)
+      for (const m of messages) {
+        assert.ok(!('input' in m))
+        assert.doesNotMatch(m.preview, /Éclair|�/)
+      }
+      return { ids: messages.map((m) => m.id), before, after }
+    }
+    const last = list()
+    assert.ok(last.ids.length > 0 && last.ids.length < 50)
+    assert.equal(last.after, undefined)
+    const ids = [...last.ids]
+    let current = last
+    while (current.before) {
+      assert.equal(current.before, current.ids[0])
+      current = list({ before: current.before })
+      assert.equal(current.after, current.ids.at(-1))
+      ids.unshift(...current.ids)
+    }
+    assert.deepEqual(
+      ids,
+      posts.map((p) => p.id),
+    )
+    const forward = [...current.ids]
+    while (current.after) {
+      current = list({ after: current.after })
+      forward.push(...current.ids)
+    }
+    assert.deepEqual(forward, ids)
+    assert.deepEqual(list({ query: 'éCLAIR 51' }).ids, [posts[51].id])
+    assert.deepEqual(run.board.read('main', posts[51].id), posts[51])
+  } finally {
+    run.close()
+  }
+})
+
+test('pages retain sender and acting role across activation and omit unrelated bodies from summaries', async (t) => {
+  let run = new PlaybookRun(
+    playbook,
+    'Check reports',
+    {
+      ...host,
+      async run(_role, _input, _signal, _batch, id) {
+        run.received(id)
+        return 'ok'
+      },
+    },
+    scope,
+  )
+  const api = run.delegate('developer', 'Check API', 'api')
+  await tick()
+  const older = run.board.report(api, 'unrelated-payload-' + 'x'.repeat(100000))
+  const patch = run.board.publish(api, 'submit-change', { text: 'Checked patch' })
+  await tick()
+  run.cover('developer', 'Member unavailable')
+  const covered = run.board.report('main', 'Checked locally')
+  run.cover('leader')
+  const leader = run.board.report('main', 'Checked all')
+  run.close()
+  const args = [scope.harness, scope.session, playbook.name]
+  const all = snapshot()
+  assert.deepEqual(all.messages, [older, patch, covered, leader])
+  assert.deepEqual(
+    all.messages.map((p) => [p.sender, p.role]),
+    [
+      [api, 'developer'],
+      [api, 'developer'],
+      ['main', 'developer'],
+      ['main', 'leader'],
+    ],
+  )
+  const parse = JSON.parse
+  t.mock.method(JSON, 'parse', (value, ...rest) => {
+    assert.ok(!String(value).includes('unrelated-payload-'), 'unexpected history hydration')
+    return parse(value, ...rest)
+  })
+  run = new PlaybookRun(playbook, 'Check reports', host, scope)
+  try {
+    assert.deepEqual(readBoardCounts(...args), { members: 3, goals: 1, messages: 4 })
+    const activity = readBoardActivity(...args)
+    assert.ok(!('messages' in activity))
+    assert.deepEqual(
+      activity.history.filter((op) => op.action === 'publish').map((op) => op.detail),
+      all.messages.map(({ input, ...metadata }) => metadata),
+    )
+    const filter = { role: 'developer', query: 'checked', limit: 1 }
+    const newest = page(filter)
+    assert.deepEqual(newest.messages, [covered])
+    assert.equal(newest.before, covered.id)
+    assert.equal(newest.after, undefined)
+    assert.equal(newest.total, 4)
+    assert.equal(newest.matched, 2)
+    assert.deepEqual(newest.senders, [api, 'main'])
+    assert.deepEqual(newest.roles, ['developer', 'leader'])
+    assert.deepEqual(newest.topics, ['changes.ready', 'progress'])
+    const previous = page({ ...filter, before: newest.before })
+    assert.deepEqual(previous.messages, [patch])
+    assert.equal(previous.before, undefined)
+    assert.equal(previous.after, patch.id)
+    assert.deepEqual(page({ ...filter, after: previous.after }).messages, [covered])
+    assert.deepEqual(
+      page({ sender: 'main', role: 'developer', kind: 'progress', topic: 'progress' }).messages,
+      [covered],
+    )
+    assert.deepEqual(page({ query: patch.id }).messages, [patch])
+    assert.deepEqual(page({ sender: api, role: 'leader' }).messages, [])
+    assert.deepEqual(
+      run.board.list('main', { role: 'developer', sender: 'main' }).messages.map((m) => m.id),
+      [covered.id],
+    )
+    assert.deepEqual(run.board.read('main', covered.id), covered)
+    assert.equal(run.busy, false)
+  } finally {
+    run.close()
+  }
+})
+
+test('invalid filters and foreign or ambiguous cursors fail without recording a read', () => {
+  const run = new PlaybookRun(playbook, 'Check reports', host, scope)
+  try {
+    const { id } = run.board.report('main', 'Checked')
+    const count = snapshot().history.length
+    for (const invalid of [
+      { before: id, after: id },
+      { before: 'unknown' },
+      { after: '' },
+      { sender: ' ' },
+      { role: null },
+      { kind: 'other' },
+      { query: ' ' },
+      { member: 'main' },
+      ...[-1, 0, 1.5, 51, '5', null].map((limit) => ({ limit })),
+    ]) {
+      assert.throws(() => run.board.list('main', invalid))
+      assert.throws(() => page(invalid))
+    }
+    assert.equal(snapshot().history.length, count)
+  } finally {
+    run.close()
+  }
 })

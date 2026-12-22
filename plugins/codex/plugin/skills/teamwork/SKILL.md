@@ -38,9 +38,12 @@ result to its original assignment and revision.
 
 Your member ID is main, including while covering another role. Share progress
 with playbook_progress using text and no batch. On a heartbeat reminder, inspect
-board_goals, board_members and board_list with kind progress. Use member to
-filter by author. Address blockers and missing updates where needed. A reminder
-alone calls for no new assignments or child turns.
+board_goals, board_members and board_list with kind progress. Filter by sender
+(member ID) or role at publication. board_list and board_search return recent
+previews. Follow before for older posts or after for newer ones with the same
+filters. Read original evidence by ID with board_read. Address blockers and
+missing updates where needed. A reminder alone calls for no new assignments
+or child turns.
 
 1. Call playbook_list with the absolute local project path. Listing or discussing
    Playbooks never activates them. Use trusted Playbooks and workspaces only.

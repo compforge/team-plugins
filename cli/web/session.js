@@ -75,9 +75,8 @@ function timelineEvents(events, board) {
 }
 
 // IDs for durable messages belong to a Board. Journal-only references remain local to the run.
-function linkPosts(events, batches, board) {
+function linkPosts(events, batches, saved) {
   const posts = new Map()
-  const saved = new Set(board?.messages.map((p) => p.id))
   const key = (e, id) => (saved.has(id) ? id : e.activationId + '/' + id)
   for (const e of events) {
     if (e.type === 'board.published') posts.set(key(e, e.postId), { ...e, readers: [], batches: [] })
@@ -106,7 +105,8 @@ function group(playbook, board, runs, recorded) {
       closed: run.closed,
     })),
   )
-  const posts = linkPosts(events, batches, board)
+  const saved = new Set(board?.history.filter((op) => op.action === 'publish').map((op) => op.detail.id))
+  const posts = linkPosts(events, batches, saved)
   const roles = new Map()
   const joined = new Set((board?.members ?? runs.flatMap((r) => r.roster)).map((m) => m.id))
   for (const run of runs)
@@ -141,6 +141,7 @@ function group(playbook, board, runs, recorded) {
     joined: joined.size,
     events,
     posts,
+    saved,
     batches,
     active,
   }

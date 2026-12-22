@@ -436,6 +436,7 @@ th:first-child {
   margin: 0;
   min-width: 0;
   overflow-x: auto;
+  max-height: 260px;
 }
 .zones th,
 .zones td {
@@ -459,26 +460,67 @@ th:first-child {
     grid-template-columns: 1fr;
   }
 }
-article.panel {
-  padding: 22px clamp(16px, 4vw, 42px);
+.conversation {
+  scroll-margin-bottom: 14px;
+  padding: 0;
+  position: relative;
+}
+.messages {
+  height: clamp(320px, 62vh, 800px);
+  overflow: auto;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+.messages > button {
+  display: block;
+  margin: 12px auto 0;
+  font-size: 13px;
+}
+.jump {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 24px;
+  padding: 8px 16px;
+  color: white;
+  background: var(--green);
+  box-shadow: 0 2px 8px #173d2933;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+article {
+  padding: 16px 22px;
   overflow-wrap: anywhere;
+}
+article + article {
+  border-top: 1px solid var(--line);
 }
 article time {
   margin-left: auto;
 }
-article .role {
-  font-size: 15px;
+.post-head small {
+  margin-left: 0;
+}
+.post-body {
+  margin: 6px 0;
+}
+.post-body:not(.expanded) {
+  max-height: 12em;
+  overflow: hidden;
 }
 .origin {
-  margin: 9px 0 20px;
+  gap: 16px;
   font-size: 13px;
 }
 .origin small {
-  margin-left: 0;
+  font:
+    12px ui-monospace,
+    monospace;
 }
 .field {
-  margin: 18px 0;
-  max-width: 92ch;
+  margin: 6px 0;
 }
 .field > strong {
   color: var(--green);

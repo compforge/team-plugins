@@ -99,12 +99,15 @@ Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可
 **Graph** 展示协作关系，**Timeline** 按时间展示运行事件和 Board 操作。
 这三个视图涵盖该会话中的多次激活，可以按 Playbook 筛选。
 **Board** 每次展示一个 Playbook 的成员、未完成的目标和消息原文。
-比如 Shipyard 中的 `developer@api`，全局身份是 `shipyard/developer/api`。
+[消息区](docs/observation.md#reading-the-board)默认定位到最新消息，上滑可加载更早的内容。
+可以按发送者、发送时的角色、消息类型和主题筛选，再将全部匹配消息导出为 Markdown。
+例如，按发送者 `developer@api` 查看某位成员的消息，按角色 `developer` 查看所有开发者的消息。
+在 Shipyard 中，`developer@api` 的全局身份是 `shipyard/developer/api`。
 同一个身份可以参与多个主会话，各自保留独立的协作记录。
 
 ```sh
 teamwork board
-teamwork board <thread-id> --playbook shipyard
+teamwork board <thread-id> --playbook shipyard --role developer
 teamwork board <thread-id> --playbook shipyard --history
 ```
 

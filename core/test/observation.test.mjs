@@ -67,7 +67,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   const posts = [submit('a'), submit('b')]
   await tick()
   run.board.read('reviewer', posts[0].id)
-  run.board.list('reviewer', undefined, undefined, 'b')
+  run.board.list('reviewer', { query: 'b' })
   run.delegate('developer', 'next', 'developer')
   await tick()
   run.close()

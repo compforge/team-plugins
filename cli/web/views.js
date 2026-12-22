@@ -814,7 +814,7 @@ export function timeline({
       e.id,
       [el('time', '', date(e.time)), role(who(e)), e.type, small(eventSummary(e))],
       ...ids
-        .filter((id) => byName.get(e.playbook).board?.messages.some((m) => m.id === id))
+        .filter((id) => byName.get(e.playbook).saved.has(id))
         .map((id) => button('Board · ' + short(id), () => openBoard(byName.get(e.playbook), id))),
       e.type === 'user.input' && typeof e.input === 'string' ? el('pre', '', e.input) : json(e),
     )
