@@ -152,6 +152,26 @@ ID when available. Recovery releases the member's queue. Look for a subsequent
 binding and receipt to confirm a replacement accepted work. The failed batch
 keeps its own outcome.
 
+## Delegation and temporary coverage
+
+Overview groups delegation by Playbook and role across activations. It counts
+one direct assignment or subscription wakeup per recorded `member.queued`
+trigger, including pending work and inputs added to a running batch. Answers
+contribute to neither count. Two posts can wake the same member twice in a
+single batch. **Dispatch sources** counts batches separately. Board history
+alone cannot show how many tasks entered a queue.
+
+Expand Main coverage to see reasons and follow a switch to Timeline.
+A non-Leader `main.cover` starts an interval. The next switch, including a
+return to Leader, ends it. Without a switch, the interval ends at that
+activation's last observation. This measures time in the role, including
+idle time. A switch recorded by both Board and journal counts once.
+Older switches can lack reasons.
+
+`stats` reports journal data per activation. Its `delegation` object includes
+`assignments`, `subscriptions`, `coverCount`, `coverMs`, a `byRole` breakdown
+and individual `covers` with the recorded reason when available.
+
 ## Leader coordination
 
 To enable the optional Codex hooks, review the two Teamwork commands in
@@ -190,21 +210,21 @@ sockets can leave gaps.
 Each Board is saved in
 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`.
 It preserves shared goals, membership, messages and operation details
-independently of the optional recording. Observation settings and journal
+independently of the optional recording, including temporary coverage reasons. Observation settings and journal
 redaction apply only to the recording. Keep secrets out of Board content.
 Removing the event journal leaves Boards intact. Removing a session directory
 also discards every Board saved under it.
 
-The default recording includes Board goals and messages, member results, failures
+The default recording includes coverage reasons, Board goals and messages, member results, failures
 and questions and answers. With Leader hooks enabled it also includes human
 submissions. It omits raw assignments, assembled model prompts, private
 transcripts, command lines and child invitations. The writer masks known
 credential fields, invitation strings, bearer tokens and common key/value
-secrets in submitted text. Free text can still
+secrets in submitted text and coverage reasons. Free text can still
 contain sensitive data. Only share recordings after checking them.
 
 Set `TEAMWORK_OBSERVATION=metadata` in the **MCP server environment** to omit
-human input text, goals, message payloads, results and question text, or `off` to disable the journal.
+human input text, coverage reasons, goals, message payloads, results and question text, or `off` to disable the journal.
 An environment variable in a parent shell must reach that server to take effect.
 The CLI reads existing data in either case. Files are owner-only on creation.
 There is no automatic expiry. To discard a recording, remove that thread's

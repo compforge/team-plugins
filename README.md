@@ -7,10 +7,10 @@
 Teamwork brings [Playbooks](https://github.com/compforge/playbooks) to Codex and
 DeepSeek Harness (DSH). A Playbook describes how to carry a kind of work
 through to completion. The agent you talk to stays responsible for the result.
-It can handle the work itself or bring in members when useful.
+It delegates specialist work by default, including simple edits.
 
 Members publish selected work to a shared Board. Teamwork reuses their sessions when possible.
-The current session joins as the Main Member (`main`) and normally acts as Leader.
+The current session joins as the Main Member (`main`). Only Main holds the implicit Leader role.
 A collaboration post can wake a subscriber directly. Progress reports are
 visible to everyone without waking subscribers. [Heartbeat](docs/architecture.md#heartbeat)
 prompts active members to share updates and the Leader to review outstanding work.
@@ -36,15 +36,15 @@ when upgrading both the plugin and CLI.
 
 ## Configure a role
 
-The Leader normally names one member per role and reuses that name for
-follow-ups. Independent tasks can go to separate members. For example, use
+The Leader reuses a suitable member by name and queues follow-ups if busy. Independent tasks can go to separate members. For example, use
 `researcher@acme` and `researcher@contoso` to analyze two annual reports.
 Set `{"maxMembers":10}` in `config.json` beside `PLAYBOOK.md` to allow ten
 members across all roles per Board, excluding the Leader. A separate
 `{"maxMembers":1}` in `roles/researcher/config.json` allows one researcher
 within that total. Omit either limit to leave that scope uncapped. Zero
-disables members in that scope. The Leader can [cover a role temporarily](docs/architecture.md#from-an-inbox-to-a-turn)
-as work arises.
+disables members in that scope. Only when delegation is unavailable can Main
+[cover a role temporarily](docs/architecture.md#from-an-inbox-to-a-turn).
+The Board records the reason. Required independent checks still apply.
 
 Use `maxGoals` in the Playbook configuration to limit open goals. The default
 is five, including the initial goal. At capacity the Leader must finish

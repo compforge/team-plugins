@@ -36,7 +36,7 @@ const operationTypes = {
 // @link docs/observation.md#reading-the-timeline
 function timelineEvents(events, board) {
   if (!board) return events
-  // Cover is observed after the write commits, so its two timestamps may differ.
+  // Older cover records may have separate Board and journal timestamps.
   const key = (e) =>
     JSON.stringify([
       e.activationId,
@@ -146,6 +146,33 @@ function group(playbook, board, runs, recorded) {
   }
 }
 
+// Coverage comes only from the merged timeline, which can include Board-only switches.
+function delegation(groups, timeline) {
+  const rows = new Map()
+  function row(playbook, role) {
+    const key = playbook + '/' + role
+    if (!rows.has(key))
+      rows.set(key, { playbook, role, assignments: 0, subscriptions: 0, covers: [], coverMs: 0 })
+    return rows.get(key)
+  }
+  for (const g of groups) {
+    for (const run of g.runs) {
+      for (const entry of run.delegation.byRole) {
+        const r = row(g.playbook, entry.role)
+        r.assignments += entry.assignments
+        r.subscriptions += entry.subscriptions
+      }
+    }
+  }
+  for (const e of timeline) {
+    if (e.type !== 'main.cover' || e.role === 'leader') continue
+    const r = row(e.playbook, e.role)
+    r.covers.push(e)
+    r.coverMs += e.durationMs
+  }
+  return [...rows.values()]
+}
+
 // @spec Keep the Playbook boundary even when two roles, topics or members have the same name.
 export function project({ boards, runs, events }, filter = '') {
   const names = new Map(runs.map((r) => [r.activationId, r.playbook]))
@@ -171,5 +198,18 @@ export function project({ boards, runs, events }, filter = '') {
   const batches = groups
     .flatMap((g) => g.batches.map((b) => ({ ...b, role: label(g, b.role) })))
     .sort((a, b) => a.started.localeCompare(b.started))
-  return { groups, label, events: timeline, batches }
+  // Board-only activations and partial journals also have switches. Measure after merging both sources.
+  const ends = new Map()
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const e = timeline[i]
+    const time = Date.parse(e.time)
+    if (!ends.has(e.activationId)) ends.set(e.activationId, time)
+    if (e.type !== 'main.cover') continue
+    if (e.role !== 'leader') {
+      e.reason ??= e.operation?.detail?.reason
+      e.durationMs = ends.get(e.activationId) - time
+    }
+    ends.set(e.activationId, time)
+  }
+  return { groups, label, events: timeline, batches, delegation: delegation(groups, timeline) }
 }

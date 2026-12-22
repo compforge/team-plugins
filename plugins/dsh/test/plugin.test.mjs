@@ -93,7 +93,10 @@ test('DSH reopens the Board only for the same root session', async (t) => {
     )
   const goal = { name: 'patch-review', goal: 'Review changes' }
   const first = await invoke(leader, 'playbook_activate', goal)
-  await invoke(leader, 'playbook_cover', { role: 'developer' })
+  await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer' }), /reason/)
+  await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer', reason: ' ' }), /reason/)
+  assert.equal((await invoke(leader, 'playbook_status')).covering, undefined)
+  await invoke(leader, 'playbook_cover', { role: 'developer', reason: '  Backend unavailable  ' })
   const { post } = await invoke(leader, 'playbook_progress', { text: 'Reviewed imports' })
   await invoke(leader, 'playbook_exit')
   await invoke(other, 'playbook_activate', goal)
@@ -112,6 +115,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
     [leader.id, other.id],
   )
   const saved = readBoard('dsh', leader.id, goal.name)
+  assert.equal(saved.history.find((op) => op.action === 'cover').detail.reason, 'Backend unavailable')
   assert.deepEqual(saved.messages, [post])
   assert.deepEqual(
     saved.goals.map((g) => g.text),
@@ -201,7 +205,7 @@ for (const scope of ['Playbook', 'role']) {
         t,
         ({ turn, call }) => {
           if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
-          if (turn === 2) return call('playbook_cover', { role: 'developer' })
+          if (turn === 2) return call('playbook_cover', { role: 'developer', reason: 'maxMembers=0' })
           if (turn === 3) return call('submit-change', { text: 'patch A' })
         },
         undefined,
@@ -255,7 +259,7 @@ for (const scope of ['Playbook', 'role']) {
       ])
       const writer = ctx.tools.get('submit-change', leader)
       assert.equal((await invoke('playbook_status', {})).covering, 'developer')
-      await invoke('playbook_cover', { role: 'reviewer' })
+      await invoke('playbook_cover', { role: 'reviewer', reason: 'maxMembers=0' })
       await assert.rejects(writer.execute({ text: 'late' }, exec), /Inactive Playbook binding/)
       const post = await invoke('submit-change', { text: 'review' })
       assert.equal(post.topic, 'reviews.ready')
@@ -372,7 +376,7 @@ test('returning to Leader releases temporary subscription routing', { timeout: 1
   const { leader, settle, ctx, ids } = await fixture(t, ({ turn, call, sessionId }) => {
     if (sessionId !== 'leader') return
     if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
-    if (turn === 2) return call('playbook_cover', { role: 'reviewer' })
+    if (turn === 2) return call('playbook_cover', { role: 'reviewer', reason: 'Backend unavailable' })
   })
   prompt(leader, 'Use patch-review')
   await settle()

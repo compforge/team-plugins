@@ -52,7 +52,9 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
   run.board.report(developer, 'Check historic dates')
   run.ask(developer, 'private question')
-  run.cover('reviewer')
+  assert.throws(() => run.cover('reviewer', ' '), /reason/)
+  assert.ok(!snapshot().history.some((op) => op.action === 'cover'))
+  run.cover('reviewer', '  Backend unavailable token=private  ')
   run.board.report('main', 'Review in progress')
   const goal = run.board.goals('main')[0]
   run.board.completeGoal('main', goal)
@@ -84,7 +86,9 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     assert.deepEqual(current.messages, previous.messages)
     assert.equal(current.messages.length, 3)
     assert.deepEqual(current.history.find((op) => op.action === 'complete').detail, goal)
-    assert.equal(current.history.find((op) => op.action === 'cover').identity, main.identity)
+    const cover = current.history.find((op) => op.action === 'cover')
+    assert.equal(cover.identity, main.identity)
+    assert.deepEqual(cover.detail, { role: 'reviewer', reason: 'Backend unavailable token=[redacted]' })
     assert.equal(current.history.at(-1).activationId, run.id)
     assert.equal(current.history.at(-1).action, 'read')
     assert.doesNotMatch(JSON.stringify(current), /private|Late post/)
@@ -174,7 +178,7 @@ test('a dead host leaves committed Board writes and no live claim or role cover'
       `
     import { loadPlaybook, PlaybookRun } from '${new URL('../dist/index.js', import.meta.url).href}'
     const run=new PlaybookRun(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){},notify(){}},${JSON.stringify(scope)})
-    run.cover('developer')
+    run.cover('developer', 'No developer slot')
     run.board.report('main','Before crash')
     process.exit(0)
   `,

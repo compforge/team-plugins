@@ -17,11 +17,13 @@ function redact(key: string, value: unknown) {
     )
   )
     return '[redacted]'
-  return typeof value === 'string'
-    ? value
-        .replace(/tw-[a-zA-Z0-9]{6}\.[a-f0-9-]{36}/g, '[invitation]')
-        .replace(/Bearer\s+[^\s"']+/gi, 'Bearer [redacted]')
-    : value
+  return typeof value === 'string' ? redactText(value) : value
+}
+
+function redactText(value: string) {
+  return value
+    .replace(/tw-[a-zA-Z0-9]{6}\.[a-f0-9-]{36}/g, '[invitation]')
+    .replace(/Bearer\s+[^\s"']+/gi, 'Bearer [redacted]')
 }
 
 /** @why Mask the whole assignment value, including any Bearer prefix and escaped quotes.
@@ -41,6 +43,11 @@ const promptCredential = new RegExp(
   'gis',
 )
 
+// Board history and the journal both retain coverage reasons.
+export function redactFreeText(text: string) {
+  return redactText(text.replace(promptCredential, '$1[redacted]'))
+}
+
 /** @spec Observation never gates scheduling. Serialize appends in emission order and drain at exit.
  * @link docs/observation.md
  */
@@ -58,9 +65,13 @@ export function journal(harness: string, session: string, mode = process.env.TEA
       try {
         const line =
           JSON.stringify(event, (key, value) => {
-            if (mode === 'metadata' && (key === 'input' || key === 'detail')) return undefined
-            if (event.type === 'user.input' && key === 'input' && typeof value === 'string')
-              value = value.replace(promptCredential, '$1[redacted]')
+            const reason = event.type === 'main.cover' && key === 'reason'
+            if (mode === 'metadata' && (key === 'input' || key === 'detail' || reason)) return undefined
+            if (
+              (reason || (event.type === 'user.input' && key === 'input')) &&
+              typeof value === 'string'
+            )
+              return redactFreeText(value)
             return redact(key, value)
           }) + '\n'
         tail = tail

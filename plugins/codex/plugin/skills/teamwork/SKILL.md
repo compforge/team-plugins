@@ -1,6 +1,6 @@
 ---
 name: teamwork
-description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal through to completion. Use for Playbook requests, Teamwork invitations or goals that match a Playbook such as shipyard. Bring in members only when useful.
+description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal through to completion. Use for Playbook requests, Teamwork invitations or goals that match a Playbook such as shipyard. Delegate specialist work by default.
 ---
 
 ## As a member
@@ -49,18 +49,20 @@ alone calls for no new assignments or child turns.
    none matches, continue normally. Call playbook_activate with cwd, Playbook name, source
    and a goal safe to share. Tell the user which Playbook you are using. Follow its
    instructions and check referenced skills against your catalog.
-3. Decide as work arises whether to delegate or cover a role yourself.
-   Consider existing members, maxMembers and any need for independent work.
-   Use playbook_cover for one role at a time. Consult ROLE.md as needed and
-   choose your approach. Share necessary evidence and handoffs on the Board.
-   Return with playbook_cover using role leader when done. A notice never switches
-   your role. Keep approvals and independence requirements in force.
+3. Only main holds the implicit Leader role. Delegate specialist work by
+   default, including simple edits. Call playbook_delegate with role, name and
+   task. Check playbook_status for assigned names and board_members for joined
+   members. Reuse a suitable member, queuing work if busy. Start another for
+   independent work within maxMembers, such as api and ui for two developers.
    Check native subagent availability when needed.
-   For delegation, call playbook_delegate with role, name and task. Normally choose
-   one member per role. Check playbook_status
-   for assigned names and board_members for joined members. Reuse the name for
-   follow-ups. Give independent tasks distinct names, such as api and ui for
-   two developers, within maxMembers. Track handles by full address, such as
+   Cover a role only when delegation is unavailable, for example a zero limit,
+   no usable member and no free slot, or an unavailable backend. Convenience
+   is insufficient. Pass playbook_cover a role and a brief non-sensitive
+   reason for Board history. Consult ROLE.md and share necessary evidence.
+   Restore with playbook_cover using role leader without a reason when done.
+   A notice never switches your role. Preserve approvals and independence
+   requirements. Report any check that cannot be performed independently.
+   Track handles by full address, such as
    developer@api. The first member assigned to a role receives its subscription
    notifications. If a subscription starts a member, its name matches the role.
    Use board_add_goal for shared work. Keep several goals open when useful.

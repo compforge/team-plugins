@@ -223,15 +223,15 @@ export function apply(ctx: Context) {
   )
   tool(
     'playbook_cover',
-    'Temporarily cover one role in this conversation without spawning a member. Use role "leader" to restore Leader instructions and writers.',
-    { role: str },
+    'Main only. Cover a role temporarily only when delegation is unavailable. Give a brief non-sensitive reason for Board history. Restore leader without a reason.',
+    { role: str, reason: optional },
     async (agent, args, signal) => {
       const run = leader(agent)
       const target = args.role === 'leader' ? run.playbook.leader : run.playbook.roles.get(args.role)
       const info = target ? await skills(agent, target) : ''
       signal.throwIfAborted()
       if (leader(agent) !== run) throw new Error('Inactive Playbook binding')
-      const role = run.cover(args.role)
+      const role = run.cover(args.role, args.reason)
       roleSkills.set(agent, info)
       expose(agent)
       return { role: role.id, skills: info }
@@ -239,7 +239,7 @@ export function apply(ctx: Context) {
   )
   tool(
     'playbook_delegate',
-    'Assign work to a member by role and name. Reuse the same name for follow-ups. Choose a new name only for independent work within maxMembers.',
+    'Delegate specialist work by default. Reuse a suitable member by role and name, queuing work if busy. Choose a new name only for independent work within maxMembers.',
     { role: str, name: str, task: str },
     (agent, args) => 'Queued for ' + leader(agent).delegate(args.role, args.task, args.name),
   )

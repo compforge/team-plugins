@@ -187,7 +187,10 @@ test('one slot lasts from enqueue through idle, fault, answer and session replac
   playbook.config.maxMembers = 1
   playbook.roles.get('developer').config.maxMembers = 1
   const { run, calls, events } = await setup(t, undefined, playbook)
-  assert.match(guidance({ run, id: 'main' }, ''), /developer.*maxMembers=1/)
+  const instructions = guidance({ run, id: 'main' }, '')
+  assert.match(instructions, /Delegate specialist work by default, including simple edits/)
+  assert.match(instructions, /playbook_cover.*only when delegation is unavailable/)
+  assert.match(instructions, /developer.*maxMembers=1/)
   assert.match(guidance({ run, id: 'main' }, ''), /Playbook maxMembers=1/)
   assert.throws(() => run.delegate('developer', ' ', 'other'), /task/)
   assert.deepEqual(
@@ -345,7 +348,13 @@ test('zero Playbook capacity routes each matching role to one Leader notice with
   await tick()
   assert.match(notices.shift(), /Matching roles: developer/)
   assert.equal(run.status().covering, undefined)
-  assert.equal(run.cover('developer'), developer)
+  for (const reason of [undefined, '  ', 123]) {
+    assert.throws(() => run.cover('developer', reason), /reason/)
+    assert.equal(run.status().covering, undefined)
+  }
+  assert.ok(!events.some((e) => e.type === 'main.cover'))
+  assert.equal(run.cover('developer', '  maxMembers=0  '), developer)
+  assert.equal(events.at(-1).reason, 'maxMembers=0')
   const reference = /Role reference for temporary coverage/
   assert.match(guidance({ run, id: 'main' }, ''), reference)
 
@@ -367,7 +376,10 @@ test('zero Playbook capacity routes each matching role to one Leader notice with
   assert.equal(recorded.role, 'main')
   assert.equal(recorded.asRole, 'developer')
   assert.deepEqual(recorded.subscribers, ['main'])
+  assert.throws(() => run.cover('reviewer', ' '), /reason/)
+  assert.equal(run.role('main'), developer)
   assert.equal(run.cover('leader'), playbook.leader)
+  assert.equal(events.at(-1).reason, undefined)
   assert.doesNotMatch(guidance({ run, id: 'main' }, ''), reference)
   assert.throws(() => run.board.publish('main', 'submit-change', { text: 'patch' }), /cannot write/)
   assert.deepEqual(
@@ -383,7 +395,7 @@ test('temporary coverage ends on return and never steals an assigned subscriptio
   const { run, calls, notices, assign } = await setup(t, undefined, playbook)
   await assign('developer')
   assert.throws(() => run.cover('missing'), { code: 'UNKNOWN_ROLE' })
-  run.cover('reviewer')
+  run.cover('reviewer', 'Reviewer unavailable')
   assert.deepEqual(run.board.list('main').subscriptions, ['changes.ready'])
   const publish = () => run.board.publish('developer', 'submit-change', { text: 'patch' })
   publish()
@@ -396,7 +408,7 @@ test('temporary coverage ends on return and never steals an assigned subscriptio
   await tick()
   assert.equal(calls[0].id, 'reviewer')
   assert.ok(calls[0].input.includes(post.id))
-  run.cover('reviewer')
+  run.cover('reviewer', 'Reviewer unavailable')
   publish()
   await tick()
   assert.equal(calls[1].id, 'reviewer')
@@ -415,7 +427,7 @@ test('a zero role limit requires coverage even with free Playbook slots', async 
   await tick()
   assert.match(notices[0], /Matching roles: reviewer/)
   assert.deepEqual(calls, [])
-  run.cover('reviewer')
+  run.cover('reviewer', 'Reviewer unavailable')
   run.cover('leader')
   assert.throws(() => run.delegate('reviewer', 'review', 'api'), /maxMembers=0.*playbook_cover/)
   assert.equal(run.status().covering, undefined)
@@ -948,7 +960,7 @@ test('main joins immediately and retains its identity and review duty during cov
   const { run, notices, calls, events } = await setup(t)
   const [main] = run.board.members('main')
   assert.equal(main.role, 'leader')
-  run.cover('developer')
+  run.cover('developer', 'No developer slot')
   const [acting] = run.board.members('main')
   assert.equal(acting.id, 'main')
   assert.equal(acting.role, 'developer')
