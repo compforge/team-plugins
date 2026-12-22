@@ -7,7 +7,12 @@
 Give a goal to one Leader in a Codex or DeepSeek Harness (DSH) conversation. The Leader
 can start members, answer questions and check delivery. Members publish selected
 work to a shared Board. Teamwork reuses their sessions when possible.
-A subscription can wake another member without a Leader turn.
+The current session joins as the Main Member (`main`) and normally acts as Leader.
+A collaboration post can wake a subscriber directly. Progress reports are
+visible to everyone without waking subscribers. [Heartbeat](docs/architecture.md#heartbeat)
+prompts active members to share updates and the Leader to review outstanding work.
+[Loop Guard](docs/architecture.md#loop-guard) lets the Leader inspect and resolve a
+repeating subscription chain while unrelated work continues.
 
 [Teams](https://github.com/compforge/teams) defines the portable format.
 Teamwork follows draft 0.3 for local collaboration, including the
@@ -202,7 +207,7 @@ checkout first.
   [several members in one role](docs/architecture.md#from-an-inbox-to-a-turn).
   Native Codex can [recover a single member](docs/sessions.md#recovering-one-member)
   without replacing the Board.
-- The Board, bindings, questions and dispatch budget live in memory. Exiting
+- The Board, bindings, questions and pending reminders live in memory. Exiting
   the Team, disposing the root or losing the plugin process ends the activation.
 - The example is a collaboration recipe. Review quality and delivery decisions
   depend on the agents. Neither installation nor activation grants approval

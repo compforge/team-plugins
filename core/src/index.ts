@@ -11,6 +11,7 @@ export {
   roleConfig,
   executionConfig,
 } from './loader/index.js'
+export type { BoardMember, Post } from './board/index.js'
 export { TeamError } from './errors.js'
 export { TeamRun, delegationDisabled, type Host } from './runtime/index.js'
 export { guidance, type Seat } from './runtime/guidance.js'

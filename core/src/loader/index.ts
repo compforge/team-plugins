@@ -303,7 +303,7 @@ export async function loadTeam(entry: Entry): Promise<Team> {
     if (!identifier.test(entry.name) || data.name !== entry.name) throw new Error('Invalid team name')
     if ('members' in data) throw new Error('Unsupported Team field members. Declare roles instead.')
     const ids = list(data.roles, 'roles')
-    if (!ids.length || ids.some((id) => id === 'leader' || !identifier.test(id)))
+    if (!ids.length || ids.some((id) => id === 'leader' || id === 'main' || !identifier.test(id)))
       throw new Error('Invalid roles')
     return ids
   })

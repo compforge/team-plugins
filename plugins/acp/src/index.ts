@@ -9,7 +9,11 @@ import type { TeamRun, Seat } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
 export { resolveProfiles } from './profiles.js'
-export { boardTools, output, listenMcp } from './mcp.js'
+export function batchPrompt(batchId: string, input: string) {
+  return 'Current batch for team_progress: ' + batchId + '\n' + input
+}
+
+export { boardTools, output, memberOutput, listenMcp } from './mcp.js'
 
 class MemberError extends Error {}
 
