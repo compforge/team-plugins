@@ -18,7 +18,7 @@ import { resolveProfiles, memberSessions, boardTools, diagnostic, output } from 
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.7.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.8.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -66,10 +66,10 @@ class Activation {
         const command = commands.get(role.id)
         if (!command) return this.native!.dispatch(memberId, input, batchId)
         const instructions =
-          guidance({ run, id: role.id }, skills(role)) +
+          guidance({ run, id: memberId }, skills(role)) +
           '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Team. Report denied permissions or missing tools.'
         try {
-          return await sessions.dispatch(run, role, command, cwd, input, instructions, signal)
+          return await sessions.dispatch(run, memberId, command, cwd, input, instructions, signal)
         } catch (error) {
           throw new Error(diagnostic(error), { cause: error })
         }
@@ -229,13 +229,11 @@ server.registerTool(
   'team_delegate',
   {
     description:
-      'Queue work for a declared role. Optional instance selects a parallel native member, e.g. api for developer@api. Reuse the label for follow-ups. Only default members subscribe.',
+      'Queue work for a declared role. Optional instance selects a parallel member, e.g. api for developer@api. Reuse the label for follow-ups. Only default members subscribe.',
     inputSchema: z.object({ member: str, task: str, instance: z.string().optional() }),
   },
   ({ member, task, instance }, ctx) => {
     const seat = active(ctx)
-    if (instance !== undefined && seat.commands.has(member))
-      throw new Error('Named members require native Codex. This role uses ACP.')
     const queued = seat.run.delegate(member, task, instance)
     return output({ queued, native: seat.native?.bindings() })
   },
@@ -243,7 +241,7 @@ server.registerTool(
 server.registerTool(
   'team_answer',
   {
-    description: 'Resume the original member with the answer to its question.',
+    description: 'Send the answer to the member who asked the question.',
     inputSchema: z.object({ questionId: str, answer: str }),
   },
   ({ questionId, answer }, ctx) => {
@@ -304,6 +302,14 @@ server.registerTool(
     await seat.close('exit')
     return output({ closed: seat.run.id })
   },
+)
+server.registerTool(
+  'board_update_goals',
+  {
+    description: 'Leader only. Replace near-term goals for this activation. Send [] to clear them.',
+    inputSchema: z.strictObject({ goals: z.array(str) }),
+  },
+  ({ goals }, ctx) => output({ goals: active(ctx).run.board.updateGoals('leader', goals) }),
 )
 boardTools(server, (ctx) => children.forward(ctx) ?? { run: active(ctx).run, id: 'leader' })
 

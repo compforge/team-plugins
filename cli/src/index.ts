@@ -13,7 +13,7 @@ const usage = `Usage: teamwork <command>
   validate <directory>  Check a Team definition and its members
   sessions              List recorded Codex sessions
   board <session> [--activation <id>] [--format markdown|json]
-                        Export Board posts with their origins (default markdown)
+                        Export Board messages with their origins (default markdown)
   stats <session>       Print per-activation statistics as JSON
   tail <session>        Follow recorded events as JSON lines
   view [session]        Open the local, read-only Inspector in your browser

@@ -2,11 +2,12 @@
 
 Teamwork lets a user delegate a goal to a Team in the conversation they already
 have open. The current agent becomes the Leader and handles follow-ups. Each
-member works in its own session. Members share selected work through a Board
-and can wake each other without a Leader turn.
+member has an address within the activation. Reuse its session when possible.
+Members share selected work through a Board and can wake each other without
+a Leader turn.
 
 Keep ordinary work in the current thread. Activation creates a Board shared
-by roles in that conversation. Two threads in the same project must never
+by participants in that conversation. Two threads in the same project must never
 share messages or wakeups. Codex uses native subagents by default.
 
 ## Where changes belong
@@ -15,7 +16,7 @@ share messages or wakeups. Codex uses native subagents by default.
 core/src/
   loader/                 Discovery, roles, authority and writer schemas
   runtime/                TeamRun, member queues, Leader notices and guidance
-  board/                  Shared history, scoped writes and exact subscriptions
+  board/                  Members, goals, messages, scoped writes and subscriptions
   observation/            Event contract, session journals and batch summaries
 plugins/
   codex/
@@ -37,18 +38,18 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   a patch and what counts as evidence, in the Team. Keep the core independent
   of role names, delivery stages and harness SDKs.
 - Activation binds one validated Team and shared goal to a live conversation.
-  `TeamRun` queues assignments, Board notifications and answers by role.
-  The host runs each batch to completion in that role's session. Keep ordering,
-  permissions and routing in core so both hosts behave consistently.
+  `TeamRun` queues assignments, Board notifications and answers by member.
+  Hosts bind sessions to member addresses and select tools and profiles by role.
+  Keep ordering, permissions and routing in core so both hosts behave consistently.
 - Plugins and the CLI consume the public Core entry point. Keep the CLI
   independent of host SDKs. Listing and validating Teams leave sessions untouched.
 - [Observation](docs/observation.md) follows the Leader thread across activations.
-  Keep queue and batch IDs intact. Record only explicit handoffs. Keep trace
-  writes independent of scheduling and credentials out of recorded events.
+  Keep queue and batch IDs intact. Record only shared goals and handoffs. Keep
+  trace writes independent of scheduling and credentials out of recorded events.
 - Choose the Leader host and member backend separately. For a Codex member
   under DSH, start in `plugins/dsh/src/acp.ts` and `plugins/acp/src/`.
   Changes to how a Codex conversation leads belong in `plugins/codex/`.
-- Derive the acting role from the host session or connection. Scope work to
+- Resolve the acting member and role from the host binding. Scope work to
   the activation so late results cannot reach its successor. Role write tools
   govern collaboration only. Execution permissions stay with the harness.
 

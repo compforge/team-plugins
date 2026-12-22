@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import type { SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
+import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import { TeamRun, type Team, type Seat } from '@compforge/teamwork'
 
 import { acpProvider } from './acp.js'
@@ -19,7 +19,11 @@ interface Child extends Seat {
   pending?: ReturnType<typeof Promise.withResolvers<SubagentRunEndInfo>>
 }
 
-/** Owns the binding between a logical Team member and a DSH child across cold resumes. */
+/**
+ * @spec Bind tools before the first child prompt. Retire an unavailable binding before replacing it.
+ * @why Only a rejected inbox admission can safely move the same input to a fresh child.
+ * @link docs/sessions.md#native-dsh-children
+ */
 export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: string) => string) {
   const acp = acpProvider(ctx)
   const leaders = new Map<Agent, TeamRun>()
@@ -56,18 +60,26 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     const commands = await resolveProfiles(team)
     signal.throwIfAborted()
     if (seat(parent)) throw new Error('Exit the current Team before activating another')
+    const spawn = ctx.subagents.getProvider('spawn')
+    const reusable = Boolean(ctx.get('sessionPersistence') && ctx.get('sessionQuery'))
     for (const role of team.members.values()) {
       if (commands.has(role.id)) continue
-      if (role.config.model && !ctx.subagents.getProvider('spawn')?.capabilities.agentOptions)
-        throw new Error(role.id + ' requires native model selection')
-      if (!ctx.subagents.getProvider('spawn')?.continuable)
+      // DSH reserves child IDs only for local Agents. External start() receives no tool bindings.
+      if (!spawn?.continuable)
         throw new Error(
-          `${team.name}/${role.id} requires a continuable DSH spawn provider for follow-ups and wakeups`,
+          team.name + '/' + role.id + ' requires a local DSH spawn provider for bound Team tools',
+        )
+      if (role.config.model && !spawn.capabilities.agentOptions)
+        throw new Error(role.id + ' requires native model selection')
+      if (!reusable)
+        team.warnings.push(
+          role.id +
+            ' uses a fresh DSH session for each batch. Include any necessary context in follow-ups.',
         )
     }
     const sessions = new Map<string, SessionId>()
     const run: TeamRun = new TeamRun(team, goal, {
-      async run(role, input, signal) {
+      async run(role, input, signal, _batchId, memberId) {
         signal.throwIfAborted()
         const command = commands.get(role.id)
         if (command) {
@@ -77,58 +89,86 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
               '. Report unavailable skills to the Leader.'
             : ''
           const instructions =
-            guidance({ run, id: role.id }, skills) +
+            guidance({ run, id: memberId }, skills) +
             '\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.'
-          return acp.dispatch(parent, run, role, command, input, instructions, signal)
+          return acp.dispatch(parent, run, memberId, command, input, instructions, signal)
         }
-        let childId = sessions.get(role.id)
-        if (!childId) {
-          childId = SessionId(randomUUID())
-          // Bind identity before spawn. DSH can assemble the first tool set during startActivation.
-          children.set(childId, { run, id: role.id })
-          const ids = owned.get(parent) ?? new Set<SessionId>()
-          owned.set(parent, ids)
-          ids.add(childId)
+        const previous = sessions.get(memberId)
+        if (previous) {
+          const child = children.get(previous)!
+          const pending = Promise.withResolvers<SubagentRunEndInfo>()
+          child.pending = pending
           try {
-            const activation = await ctx.subagents.startActivation({
-              childId,
-              parent,
-              provider: 'spawn',
-              agentOptions: role.config.model ? { model: role.config.model } : undefined,
-              label: team.name + ' / ' + role.id,
-              signal,
-              prompt: [{ type: 'text', text: input }],
-              delivery: 'caller',
-              maxDepth: ctx.subagents.resolveMaxDepth(),
-            })
-            sessions.set(role.id, childId)
-            const result = await activation.result
+            const [, result] = await Promise.all([
+              ctx.subagents
+                .sendMessage(parent, previous, [{ type: 'text', text: input }], { signal })
+                .then(() => run.received(memberId)),
+              pending.promise,
+            ])
             if (result.stopReason !== 'completed')
-              throw new Error(`${role.id} stopped: ${result.stopReason}`)
-            return result.output
+              throw new Error(memberId + ' stopped: ' + result.stopReason)
+            return (result.lastAssistantMessage ?? [])
               .filter((b) => b.type === 'text')
               .map((b) => b.text)
               .join('\n')
+          } catch (error) {
+            if (
+              !(error instanceof SubagentError) ||
+              (error.code !== 'NOT_RESUMABLE' && error.code !== 'NOT_CONTINUABLE')
+            )
+              throw error
+            signal.throwIfAborted()
+            children.delete(previous)
+            sessions.delete(memberId)
+            ctx.logger.warn(
+              'teamwork %s %s replacing DSH session %s: %s',
+              run.id,
+              memberId,
+              previous,
+              error.code,
+            )
+            this.notify(
+              memberId +
+                ' could not resume its DSH session. Starting a fresh child without prior private context.',
+            )
           } finally {
-            if (!sessions.has(role.id)) children.delete(childId)
+            child.pending = undefined
           }
         }
-        const child = children.get(childId)!
-        const pending = Promise.withResolvers<SubagentRunEndInfo>()
-        child.pending = pending
+        const childId = SessionId(randomUUID())
+        children.set(childId, { run, id: memberId })
+        const ids = owned.get(parent) ?? new Set<SessionId>()
+        owned.set(parent, ids)
+        ids.add(childId)
         try {
-          const [, result] = await Promise.all([
-            ctx.subagents.sendMessage(parent, childId, [{ type: 'text', text: input }], { signal }),
-            pending.promise,
-          ])
+          const text =
+            previous || !reusable
+              ? 'Fresh DSH session. Check Board evidence or ask the Leader for missing context.\n' +
+                input
+              : input
+          const activation = await ctx.subagents.startActivation({
+            childId,
+            parent,
+            provider: 'spawn',
+            agentOptions: role.config.model ? { model: role.config.model } : undefined,
+            label: team.name + ' / ' + memberId,
+            signal,
+            prompt: [{ type: 'text', text }],
+            delivery: 'caller',
+            maxDepth: ctx.subagents.resolveMaxDepth(),
+          })
+          if (reusable) sessions.set(memberId, childId)
+          run.bound(memberId, 'dsh', childId)
+          run.received(memberId)
+          const result = await activation.result
           if (result.stopReason !== 'completed')
-            throw new Error(`${role.id} stopped: ${result.stopReason}`)
-          return (result.lastAssistantMessage ?? [])
+            throw new Error(memberId + ' stopped: ' + result.stopReason)
+          return result.output
             .filter((b) => b.type === 'text')
             .map((b) => b.text)
             .join('\n')
         } finally {
-          child.pending = undefined
+          if (!sessions.has(memberId)) children.delete(childId)
         }
       },
       notify(text) {

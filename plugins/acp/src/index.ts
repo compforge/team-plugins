@@ -5,15 +5,15 @@ import {
   isAcpRuntimeError,
   type AcpSessionRecord,
 } from 'acpx/runtime'
-import type { Role, TeamRun, Seat } from '@compforge/teamwork'
+import type { TeamRun, Seat } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
 export { resolveProfiles } from './profiles.js'
 export { boardTools, output, listenMcp } from './mcp.js'
 
-class MemberSetupError extends Error {}
+class MemberError extends Error {}
 
-async function connect(seat: Seat, cwd: string, command: string[]) {
+async function connect(seat: Seat, cwd: string, command: string[], onError: (error: unknown) => void) {
   const relay = await serveMember(seat)
   const records = new Map<string, AcpSessionRecord>()
   try {
@@ -53,7 +53,7 @@ async function connect(seat: Seat, cwd: string, command: string[]) {
           if (!acp.setModel) throw new Error('Unsupported model selection')
           await acp.setModel({ handle, model })
         } catch (error) {
-          throw new MemberSetupError(seat.id + ' could not select ACP model ' + model, { cause: error })
+          throw new MemberError(seat.id + ' could not select ACP model ' + model, { cause: error })
         }
       }
       seat.run.bound(
@@ -89,18 +89,18 @@ async function connect(seat: Seat, cwd: string, command: string[]) {
             throw new Error('Codex stopped: ' + (result.stopReason ?? result.status))
           // Some ACP adapters start MCP servers lazily during the first turn.
           if (!relay.initialized)
-            throw new MemberSetupError(
+            throw new MemberError(
               'ACP member finished without initializing the Teamwork MCP tools. Check adapter support before retrying.',
             )
           return output
         },
       }
     } catch (error) {
-      await acp.shutdown?.()
+      await acp.shutdown?.().catch(onError)
       throw error
     }
   } catch (error) {
-    await relay.close()
+    await relay.close().catch(onError)
     throw error
   }
 }
@@ -109,12 +109,12 @@ type Client = Awaited<ReturnType<typeof connect>>
 
 export function diagnostic(error: unknown) {
   const code = isAcpRuntimeError(error) ? error.code : error instanceof Error ? error.name : 'UNKNOWN'
-  return error instanceof MemberSetupError
+  return error instanceof MemberError
     ? error.message
     : `ACP member failed (${code}). Check the adapter command, login and workspace permissions.`
 }
 
-/** Each activation owns one persistent ACP session per assigned role. */
+/** Each activation owns one persistent ACP session per member address. */
 export function memberSessions(onError: (error: unknown) => void) {
   const clients = new Map<TeamRun, Map<string, { cwd: string; client: Promise<Client> }>>()
 
@@ -138,7 +138,7 @@ export function memberSessions(onError: (error: unknown) => void) {
     runs: () => clients.keys(),
     async dispatch(
       run: TeamRun,
-      role: Role,
+      memberId: string,
       command: string[],
       cwd: string,
       input: string,
@@ -151,19 +151,32 @@ export function memberSessions(onError: (error: unknown) => void) {
         group = new Map()
         clients.set(run, group)
       }
-      let session = group.get(role.id)
+      let session = group.get(memberId)
       const first = !session
       if (!session) {
-        session = { cwd, client: connect({ id: role.id, run }, cwd, command) }
-        group.set(role.id, session)
+        session = { cwd, client: connect({ id: memberId, run }, cwd, command, onError) }
+        group.set(memberId, session)
       }
-      if (session.cwd !== cwd) throw new Error('Workspace changed during Codex assignment')
+      if (session.cwd !== cwd) throw new Error('Workspace changed during ACP assignment')
       const client = await session.client.catch((error) => {
         // A failed handshake never established a session. Allow explicit reassignment.
-        group.delete(role.id)
+        group.delete(memberId)
         throw error
       })
-      return client.invoke(first ? instructions + '\n\n' + input : input, active)
+      try {
+        return await client.invoke(first ? instructions + '\n\n' + input : input, active)
+      } catch (error) {
+        // The adapter may already have acted. Only a later batch may open another session.
+        if (clients.has(run)) {
+          group.delete(memberId)
+          await client.close().catch(onError)
+        }
+        throw new MemberError(
+          diagnostic(error) +
+            ' The next batch will start a fresh ACP session. Check side effects and supply any missing context.',
+          { cause: error },
+        )
+      }
     },
   }
 }

@@ -6,7 +6,7 @@ import {
   type Trigger,
 } from '../observation/events.js'
 import { randomUUID } from 'node:crypto'
-import { TeamBoard } from '../board/index.js'
+import { TeamBoard, memberState, type BoardMember } from '../board/index.js'
 import { required, type Team, type Role } from '../loader/index.js'
 
 /** One invocation covers a batch through the end of its work, not just admission. */
@@ -26,16 +26,13 @@ interface Member {
   queue: { id: string; text: string }[]
   batchId?: string
   fault?: { id: string; reason: FaultReason; batchId?: string }
+  joinedAt?: string
+  lastWakeAt?: string
   receivedAt?: string
   progressAt?: string
   running: boolean
   lastResult?: string
   failure?: string
-}
-function memberState(member: Member) {
-  if (member.fault) return 'faulted'
-  if (member.running) return member.receivedAt ? 'working' : 'dispatched'
-  return member.queue.length ? 'queued' : 'idle'
 }
 
 /**
@@ -69,6 +66,7 @@ export class TeamRun {
       team,
       this.controller.signal,
       (id) => this.role(id),
+      () => this.roster(),
       (id, post) => {
         const hint = `${post.by} published ${post.topic}. Read it via board_read(id="${post.id}").`
         if (id === 'leader') this.notice(hint)
@@ -80,28 +78,57 @@ export class TeamRun {
             topic: post.topic,
           })
       },
-      (event) => this.record({ ...event, batchId: this.members.get(event.role)?.batchId }),
+      (event) =>
+        this.record(
+          event.type === 'board.goals'
+            ? event
+            : { ...event, batchId: this.members.get(event.role)?.batchId },
+        ),
     )
     if (host.observe) this.record(activationEvent(team, limit))
+    this.board.updateGoals('leader', [goal])
+  }
+  /**
+   * @spec A binding or receipt admits a member. Only receipt advances its last wake time.
+   * @case id=rebind,desc=`a session is replaced`,expect=`the original join time survives`
+   * @link docs/architecture.md#board-contract
+   */
+  private roster() {
+    const roster: BoardMember[] = []
+    for (const m of this.members.values()) {
+      if (!m.joinedAt) continue
+      roster.push({
+        id: m.id,
+        role: m.role.id,
+        state: memberState(m),
+        joinedAt: m.joinedAt,
+        lastWakeAt: m.lastWakeAt,
+      })
+    }
+    return roster
   }
   private addMember(role: Role, id: string) {
     this.members.set(id, { id, role, queue: [], running: false })
     if (role.id !== id) this.record({ type: 'member.created', role: id, definition: role.id })
   }
-  private record(event: Observation) {
+  private record(event: Observation, time?: string) {
     try {
       this.host.observe?.({
         ...event,
         id: randomUUID(),
         activationId: this.id,
-        time: new Date().toISOString(),
+        time: time ?? new Date().toISOString(),
       })
     } catch (error) {
       this.host.log('observation failed', String(error))
     }
   }
   bound(role: string, backend: string, session?: string) {
-    if (!this.closed) this.record({ type: 'member.bound', role, backend, session })
+    const m = this.members.get(role)
+    if (this.closed || !m) return
+    const time = new Date().toISOString()
+    m.joinedAt ??= time
+    this.record({ type: 'member.bound', role, backend, session }, time)
   }
   userInput() {
     if (
@@ -119,7 +146,9 @@ export class TeamRun {
     const m = this.members.get(role)
     if (this.closed || !m?.batchId || m.fault || m.receivedAt) return
     m.receivedAt = new Date().toISOString()
-    this.record({ type: 'member.received', role, batchId: m.batchId })
+    m.joinedAt ??= m.receivedAt
+    m.lastWakeAt = m.receivedAt
+    this.record({ type: 'member.received', role, batchId: m.batchId }, m.receivedAt)
   }
   progress(role: string, batchId: string) {
     const m = this.member(role)

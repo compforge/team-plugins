@@ -83,7 +83,9 @@ export function apply(ctx: Context) {
       return
     }
     const names =
-      s.id === 'leader' ? ['team_exit', 'team_status', 'team_delegate', 'team_answer'] : ['team_ask']
+      s.id === 'leader'
+        ? ['team_exit', 'team_status', 'team_delegate', 'team_answer', 'board_update_goals']
+        : ['team_ask']
     const tools = Array.from(s.run.role(s.id).writers.values(), (writer): ToolDefinition => ({
       name: writer.name,
       description: writer.description,
@@ -97,7 +99,14 @@ export function apply(ctx: Context) {
       },
     }))
     writers.set(agent, tools)
-    registry.set(agent, [...names, 'board_list', 'board_read', 'board_search'])
+    registry.set(agent, [
+      ...names,
+      'board_members',
+      'board_goals',
+      'board_list',
+      'board_read',
+      'board_search',
+    ])
   }
 
   function tool<const S extends ParameterSchemaSpec>(
@@ -172,12 +181,9 @@ export function apply(ctx: Context) {
   )
   tool(
     'team_delegate',
-    'Give a listed role an assignment. Follow-ups reach its existing session. No polling.',
-    { member: str, task: str },
-    (agent, args) => {
-      leader(agent).delegate(args.member, args.task)
-      return 'Queued for ' + args.member
-    },
+    'Assign a role. Optional instance selects a parallel member. Reuse the label for follow-ups. Only default members subscribe.',
+    { member: str, task: str, instance: optional },
+    (agent, args) => 'Queued for ' + leader(agent).delegate(args.member, args.task, args.instance),
   )
   tool(
     'team_ask',
@@ -196,6 +202,20 @@ export function apply(ctx: Context) {
       leader(agent).answer(args.questionId, args.answer)
       return 'Answer queued'
     },
+  )
+  tool('board_members', 'List members who have joined this activation.', {}, (agent) => {
+    const { run, id } = active(agent)
+    return { members: run.board.members(id) }
+  })
+  tool('board_goals', 'Read the current near-term goals.', {}, (agent) => {
+    const { run, id } = active(agent)
+    return { goals: run.board.goals(id) }
+  })
+  tool(
+    'board_update_goals',
+    'Replace near-term goals for this activation. Send [] to clear them.',
+    { goals: { type: 'array', items: { type: 'string' }, required: true } },
+    (agent, { goals }) => ({ goals: leader(agent).board.updateGoals('leader', goals) }),
   )
   tool(
     'board_list',

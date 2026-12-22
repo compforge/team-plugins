@@ -8,7 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
-import Subagents from '@deepseek-ai/dsh-subagent'
+import Subagents, { SubagentError } from '@deepseek-ai/dsh-subagent'
 import * as Spawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionQuery from '@deepseek-ai/dsh-session-query'
@@ -19,7 +19,7 @@ import { Script, reviewScript } from './script.mjs'
 function prompt(agent, text) {
   agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
 }
-async function fixture(t, reply, command, providerName = 'spawn') {
+async function fixture(t, reply, command, providerName = 'spawn', persist = true) {
   const ctx = new Context()
   const cwd = await mkdtemp(join(tmpdir(), 'teamwork-test-'))
   const previous = process.env.HOME
@@ -37,9 +37,9 @@ async function fixture(t, reply, command, providerName = 'spawn') {
     { recursive: true },
   )
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-  await ctx.plugin(Jsonl, { root: join(cwd, 'sessions') })
+  if (persist) await ctx.plugin(Jsonl, { root: join(cwd, 'sessions') })
   await ctx.plugin(AgentLoop, {})
-  await ctx.plugin(SessionQuery)
+  if (persist) await ctx.plugin(SessionQuery)
   await ctx.plugin(SkillRegistry)
   await ctx.plugin(Subagents)
   await ctx.plugin(Spawn, { providerName })
@@ -78,7 +78,7 @@ async function fixture(t, reply, command, providerName = 'spawn') {
     assert.deepEqual(errors, [])
     assert.deepEqual(leader.inbox.nextStep, [])
   }
-  return { leader, errors, model, tools, ids, settle, cwd }
+  return { leader, errors, model, tools, ids, settle, cwd, ctx }
 }
 test(
   'a native member with no writers retains shared read tools and its model preference',
@@ -106,7 +106,9 @@ test(
     assert.equal(ids.length, 1)
     const member = model.requests.find((r) => r.sessionId === ids[0])
     assert.ok(member.tools.some((tool) => tool.name === 'team_ask'))
-    assert.ok(member.tools.some((tool) => tool.name === 'board_search'))
+    for (const name of ['board_search', 'board_members', 'board_goals'])
+      assert.ok(member.tools.some((tool) => tool.name === name))
+    assert.ok(!member.tools.some((tool) => tool.name === 'board_update_goals'))
     assert.ok(!member.tools.some((tool) => tool.name === 'submit-change'))
     assert.equal(member.model, 'small')
   },
@@ -129,10 +131,86 @@ test(
     assert.ok(!tools().includes('team_delegate'))
     assert.match(
       JSON.stringify(model.requests.at(-1).messages),
-      /developer requires a continuable DSH spawn provider/,
+      /developer requires a local DSH spawn provider for bound Team tools/,
     )
   },
 )
+
+for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejected']) {
+  test('DSH routes answers by member ID, session mode ' + mode, { timeout: 15000 }, async (t) => {
+    const { leader, model, settle, ids, ctx } = await fixture(
+      t,
+      ({ sessionId, turn, text, messages, call }) => {
+        if (sessionId === 'leader') {
+          if (turn === 1) return call('team_activate', { name: 'patch-review', goal: 'Export' })
+          if (turn === 2) return call('board_update_goals', { goals: ['Choose time zone'] })
+          if (turn === 3)
+            return call('team_delegate', { member: 'developer', instance: 'api', task: 'Build API' })
+          if (messages.at(-1).source?.kind === 'user' && text.includes('Use UTC')) {
+            const questionId = text.match(/asks \[([a-f0-9-]+)\]/)?.[1]
+            return call('team_answer', { questionId, answer: 'Use UTC' })
+          }
+        } else if (!text.includes('Leader answer')) {
+          if (turn === 1) return call('board_members', {})
+          if (turn === 2) return call('board_goals', {})
+          if (turn === 3) return call('team_ask', { question: 'Which time zone?' })
+        }
+      },
+      undefined,
+      'spawn',
+      mode !== 'no persistence',
+    )
+    let retired
+    ctx.on('subagent/start', ({ id }) => {
+      const agent = ctx.agents.get(id)
+      retired ??= { agent, writer: ctx.tools.get('submit-change', agent) }
+    })
+    prompt(leader, 'Use patch-review')
+    await settle()
+    assert.equal(ids.length, 1)
+    const child = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
+    const history = JSON.stringify(child.messages)
+    assert.match(history, /You are developer@api/)
+    assert.match(history, /lastWakeAt/)
+    assert.match(history, /Choose time zone/)
+    const leaderText = () =>
+      JSON.stringify(model.requests.filter((r) => r.sessionId === 'leader').at(-1).messages)
+    assert.match(leaderText(), /developer@api asks/)
+    if (mode === 'no persistence') assert.match(leaderText(), /fresh DSH session for each batch/)
+    if (mode === 'unavailable' || mode === 'delivery rejected') {
+      t.mock.method(ctx.subagents, 'sendMessage', async () => {
+        throw new SubagentError(
+          'Delivery failed',
+          mode === 'unavailable' ? 'NOT_RESUMABLE' : 'UNAUTHORIZED',
+        )
+      })
+    }
+    prompt(leader, 'Use UTC')
+    await settle()
+    if (mode === 'delivery rejected') {
+      assert.equal(ids.length, 1)
+      assert.match(leaderText(), /developer@api failed.*Delivery failed/)
+      return
+    }
+    assert.equal(ids.length, 2)
+    assert.equal(ids[0] === ids[1], mode === 'reusable')
+    if (mode === 'unavailable') assert.match(leaderText(), /could not resume/)
+    const answer = JSON.stringify(model.requests.filter((r) => r.sessionId === ids[1]).at(-1).messages)
+    assert.match(answer, /You are developer@api/)
+    assert.match(answer, /Leader answer.*Use UTC/)
+    if (mode !== 'reusable') {
+      await assert.rejects(
+        retired.writer.execute(
+          { text: 'late change' },
+          { agent: retired.agent, signal: new AbortController().signal },
+        ),
+        /Inactive Team binding/,
+      )
+      assert.match(answer, /Fresh DSH session/)
+      assert.doesNotMatch(answer, /Build API/)
+    }
+  })
+}
 
 test('Leader sees a failure when an external adapter skips MCP setup', { timeout: 20000 }, async (t) => {
   const { leader, model, settle, ids } = await fixture(

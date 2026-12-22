@@ -18,6 +18,7 @@ export type FaultReason = 'disconnected' | 'pickup-timeout' | 'stalled'
 
 export type Observation =
   | { type: 'team.activated'; team: string; specHash: string; roles: Participant[]; budget: number }
+  | { type: 'board.goals'; role: 'leader'; input?: string[] }
   | { type: 'team.closed'; reason: string }
   | { type: 'user.input' }
   | {
@@ -38,7 +39,7 @@ export type Observation =
   | {
       type: 'board.read'
       role: string
-      via: 'read' | 'list' | 'search'
+      via: 'members' | 'goals' | 'read' | 'list' | 'search'
       postIds: string[]
       batchId?: string
     }

@@ -1,3 +1,4 @@
+import { memberState, type BoardMember } from '../board/index.js'
 import type { FaultReason, TeamEvent, Trigger } from './events.js'
 
 type Queued = Extract<TeamEvent, { type: 'member.queued' }>
@@ -32,6 +33,8 @@ export function summarize(events: TeamEvent[]) {
   return [...groups.values()].map((group) => {
     const activation = group.find((e) => e.type === 'team.activated')
     const participants = new Map(activation?.roles.map((p) => [p.id, p]))
+    const membership = new Map<string, { joinedAt: string; lastWakeAt?: string }>()
+    let goals: string[] | undefined, goalsUpdatedAt: string | undefined
     const pending = new Map<string, Queued>()
     const byId = new Map<string, Batch>()
     const questions = new Set<string>()
@@ -43,7 +46,16 @@ export function summarize(events: TeamEvent[]) {
       paused = false,
       closed: string | undefined
     for (const e of group) {
+      if (e.type === 'member.bound' || e.type === 'member.received') {
+        const member = membership.get(e.role) ?? { joinedAt: e.time, lastWakeAt: undefined }
+        if (e.type === 'member.received') member.lastWakeAt = e.time
+        membership.set(e.role, member)
+      }
       switch (e.type) {
+        case 'board.goals':
+          goals = e.input
+          goalsUpdatedAt = e.time
+          break
         case 'user.input':
           coordination.inputs++
           break
@@ -139,13 +151,26 @@ export function summarize(events: TeamEvent[]) {
       }
     }
     const batches = [...byId.values()]
+    const roster: BoardMember[] = []
     const roles = [...participants.values()].map((role) => {
       const jobs = batches.filter((b) => b.role === role.id)
+      const queue = [...pending.values()].filter((e) => e.role === role.id)
+      const fault = faults.get(role.id)
+      const member = membership.get(role.id)
+      if (member && role.id !== 'leader') {
+        const active = jobs.findLast((b) => !b.outcome)
+        roster.push({
+          id: role.id,
+          role: role.role ?? role.id,
+          ...member,
+          state: memberState({ fault, running: !!active, receivedAt: active?.received, queue }),
+        })
+      }
       return {
         ...role,
         ...bindings.get(role.id),
-        fault: faults.get(role.id),
-        queued: [...pending.values()].filter((e) => e.role === role.id).length,
+        fault,
+        queued: queue.length,
         dispatched: jobs.length,
         failed: jobs.filter((b) => b.outcome === 'failed').length,
         inFlight: jobs.filter((b) => !b.outcome).length,
@@ -162,6 +187,9 @@ export function summarize(events: TeamEvent[]) {
       paused,
       remaining,
       budget: activation?.budget,
+      roster,
+      goals,
+      goalsUpdatedAt,
       posts,
       coordination: Object.values(coordination).some(Boolean) ? coordination : undefined,
       openQuestions: questions.size,

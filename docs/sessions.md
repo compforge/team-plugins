@@ -27,21 +27,21 @@ independently, even if they use the same plugin process.
 
 Codex can start a separate stdio plugin process for every child. The
 [native adapter](../plugins/codex/src/native.ts) creates a private local
-socket for each activation so every role reaches the same TeamRun. The
+socket for each activation so every member reaches the same TeamRun. The
 Leader and members share reads and have separate write tools. A subscription changes
 who receives work, while the child remains under its original Codex parent.
 
 The Leader uses Codex's spawn tool with fresh context. It passes one
 single-use invitation to each child. Invitations are bearer credentials
-for a role. Keep them out of Board posts and other children's prompts.
-`team_join` binds the child's thread and connection to that role and returns
-its instructions. Subsequent Board calls derive the role from the binding.
+for a member. Keep them out of Board posts and other children's prompts.
+`team_join` binds the child's thread and connection to that member and returns
+its role instructions. Subsequent Board calls derive identity from the binding.
 This assumes trusted local processes sharing the same temporary directory.
 
 ### Keeping members available
 
 Activation registers subscriptions without starting children. Assignments,
-answers and Board notifications queue work by role. Native bindings list members with pending
+answers and Board notifications queue work by member. Native bindings list members with pending
 work and members whose connections have failed. When a post reaches a new or idle role,
 `team_wait` wakes the Leader even if the post arrived before the wait.
 Only Codex can start or resume the child. The Leader keeps its handle and
@@ -87,14 +87,29 @@ alone leaves the connection usable.
 ## The host contract
 
 [TeamRun](../core/src/runtime/index.ts) sees a logical member and an inbox.
-The host maps the pair of activation and member address to a session. This binding
-lets a revision request or an answer continue work with private context
-intact. A role name alone would mix unrelated conversations.
+The host looks up the model, profile and tools by role. It routes work by
+activation and member address. For example, use `member: "developer"` and
+`instance: "api"` to delegate to `developer@api`. Reuse both fields on
+follow-ups. Answers return to the member that asked. Only the default
+member receives role subscriptions.
+
+Reuse a session when available. When a new session is needed, keep the
+member's address, original join time, open questions and Board access.
+Include the context needed to continue. Private session history is outside
+the Board.
+
+All participants can check `board_members` for joined members and
+`board_goals` for current priorities. Call `bound` on a successful binding
+and `received` when the member receives the batch. A new binding alone
+leaves the last wake time unchanged. The Leader uses `board_update_goals`
+to replace priorities or clear them with `goals: []`. Only publishing a
+message can wake subscribers.
 
 `Host.run` covers one batch through the end of the member turn. Returning
 when a message is accepted would let the scheduler report idle or send the
-next batch while the first turn is still running. A failed continuation must
-surface to the Leader because replacing the session would lose its context.
+next batch while the first turn is still running. Tell the Leader when
+continuation fails or private context is unavailable. Never replay a batch
+that may already have started.
 `Host.notify` delivers a notice to the originating Leader using the host's
 [turn model](architecture.md#when-the-leader-acts).
 
@@ -102,13 +117,19 @@ surface to the Leader because replacing the session would lose its context.
 
 The [Cordis plugin](../plugins/dsh/src/index.ts) derives the project from
 the root session and installs role-specific guidance and tools. The shared
-host configuration selects external members by Team and role. For every remaining
-member, activation requires a continuable spawn provider.
+host configuration selects external members by Team and role. Native members
+need a local DSH Agent. Only the local provider (marked `continuable` by DSH)
+accepts a reserved child ID so the [session adapter](../plugins/dsh/src/sessions.ts)
+can bind Team tools before DSH assembles the first tool set. A one-shot
+external `spawn` provider has no such binding mechanism.
 
-The [session adapter](../plugins/dsh/src/sessions.ts) reserves and binds a
-child ID before spawning because DSH can assemble the first tool set during
-spawn. It awaits the initial activation result. Follow-ups address the same
-ID and wait for `subagent/end`.
+With session persistence and query services available, follow-ups address
+the same child and wait for `subagent/end`. If DSH rejects delivery before
+admission because that child cannot resume, the adapter revokes its binding,
+alerts the Leader and delivers the pending input to a fresh child. Other
+errors fail the batch. Without either service, activation warns the Leader
+and the adapter starts a fresh local child for each batch, revoking access
+when the batch ends.
 
 A restored child can also send a settlement message directly to its parent.
 The adapter filters these duplicates only for its own children. If a filtered
@@ -121,7 +142,7 @@ Both hosts resolve [profiles](../plugins/acp/src/profiles.ts) at activation.
 Keep Team definitions in `.agents/teams/`. To upgrade from a previous release,
 move `~/.agents/teamwork.json` to `~/.teamwork/config.json` before starting
 a new Team. If both files exist, merge your settings into the new file.
-For example, put this in `members/shipper/config.json` to select a named
+For example, put this in `members/steward/config.json` to select a named
 adapter and request a model. The names here are illustrative.
 
 ```json
@@ -142,7 +163,7 @@ a named profile. A member file cannot provide a command or credentials.
   },
   "members": {
     "shipyard/architect": {"profile": "preview"},
-    "shipyard/shipper": {"profile": "delivery", "model": "fast-model"},
+    "shipyard/steward": {"profile": "delivery", "model": "fast-model"},
     "shipyard/reviewer": {"profile": "native"}
   }
 }
@@ -163,26 +184,29 @@ changes take effect on the next activation.
 ## External members over ACP
 
 Both hosts use the [ACP session manager](../plugins/acp/src/index.ts).
-The host chooses the trusted adapter command. The first batch establishes a
-persistent session in the project directory and supplies role instructions.
-Subsequent batches reuse that handle and require the same directory. Under
+The host chooses the trusted adapter command. Each member's first batch
+establishes its own persistent session in the project directory and supplies
+role instructions. Subsequent batches reuse that handle and require the
+same directory. A failed reconnect is reported to the Leader. Under
 DSH, the [external provider](../plugins/dsh/src/acp.ts) registers each
 turn with DSH so the parent can wait for it. The ACP session belongs to the
 whole Team activation and survives disposal of an individual turn.
 
 ACP carries turns to the external agent. A separate [MCP relay](../plugins/acp/src/mcp.ts)
 lets that agent call `team_ask` and its permitted Board tools over a private
-Unix socket. The host binds the connection to one role. DSH and dedicated ACP connections expose named
+Unix socket. The host binds the connection to one member. DSH and dedicated ACP connections expose named
 writers directly. Native Codex shares one static MCP catalog across threads.
 Its role instructions list the available tools and input schemas. The
-`team_call` bridge accepts a tool name and input. The bound role determines
-the writer, author and topic on each call.
+`team_call` bridge accepts a tool name and input. The binding identifies the author.
+The role determines the allowed writers and their topics.
 
 A failed connection setup leaves no session, so an explicit reassignment
 can try again. Some adapters initialize MCP during the first turn. If a turn
 finishes without that handshake, Teamwork reports failure even if the member
-produced output. Check the workspace before retrying because the adapter may
-already have edited files.
+produced output. After an invocation failure, Teamwork retires the client
+and closes its tool relay. The next batch starts a fresh session for the
+same member. Check the workspace before reassigning work because the adapter
+may already have edited files.
 
 The adapter runs locally with the invoking account's environment and its own
 sandbox. DSH shell restrictions do not transfer to it. Teamwork denies ACP

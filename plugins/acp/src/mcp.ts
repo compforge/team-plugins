@@ -29,6 +29,17 @@ export function boardTools(
     const seat = resolve(ctx)
     return typeof seat === 'function' ? seat(name, args) : output(await local(seat))
   }
+  mcp.registerTool(
+    'board_members',
+    { description: 'List members who have joined this activation.', inputSchema: z.strictObject({}) },
+    (args, ctx) =>
+      call(ctx, 'board_members', args, ({ run, id }) => ({ members: run.board.members(id) })),
+  )
+  mcp.registerTool(
+    'board_goals',
+    { description: 'Read the current near-term goals.', inputSchema: z.strictObject({}) },
+    (args, ctx) => call(ctx, 'board_goals', args, ({ run, id }) => ({ goals: run.board.goals(id) })),
+  )
   const filters = { topic: opt, after: opt }
   mcp.registerTool(
     'board_list',

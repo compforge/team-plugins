@@ -44,7 +44,21 @@ async function handle(method, params) {
   if (!role) {
     role = input.match(/You are (developer|reviewer)/)?.[1]
     assert.ok(role)
-    assert.doesNotMatch(JSON.stringify(await client.listTools()), /team_delegate/)
+    const { tools } = await client.listTools()
+    assert.ok(!tools.some((t) => ['team_delegate', 'board_update_goals'].includes(t.name)))
+    if (process.argv.includes('--expect-quick')) {
+      assert.match(input, /You are developer@api\./)
+      assert.deepEqual(await call('board_goals', {}), { goals: ['Export API'] })
+      assert.deepEqual(
+        (await call('board_members', {})).members.map((m) => m.id),
+        ['developer@api'],
+      )
+    }
+  }
+  if (input.includes('fail this turn')) return { stopReason: 'cancelled' }
+  if (input.includes('new assignment')) {
+    assert.match(input, /You are developer@api\./)
+    assert.doesNotMatch(input, /fail this turn/)
   }
   if (input.includes('wait for interruption')) {
     await new Promise((resolve) => setTimeout(resolve, 8000))

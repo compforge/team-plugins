@@ -15,7 +15,7 @@ async function describe(session: string) {
     status: run.closed ? 'Closed' : run.paused ? 'Paused' : 'No close recorded',
     posts: run.posts,
     dispatches: run.dispatches,
-    members: run.roles.filter((r) => r.id !== 'leader' && (r.backend || r.dispatched)).length,
+    members: run.roster.length,
     declared: run.roles.filter((r) => r.id !== 'leader' && !r.role).length,
   }))
   return { runs, skipped }

@@ -76,8 +76,27 @@ test(
     assert.notEqual(first.activation, second.activation)
     const child = await connect(t, 'developer')
     assert.deepEqual(first.native, [])
+    assert.deepEqual(await call('board_members'), { members: [] })
+    assert.deepEqual(await call('board_goals'), { goals: [activate.goal] })
+    assert.deepEqual(await call('board_update_goals', { goals: ['Check dates'] }), {
+      goals: ['Check dates'],
+    })
+    assert.deepEqual(await call('board_goals', {}, 'other'), { goals: [activate.goal] })
+    assert.deepEqual((await call('team_wait', { seconds: 0 })).notices, [])
     const assignment = await call('team_delegate', { member: 'developer', task: 'Fix export' })
     await child.call('team_join', { invitation: assignment.native[0].invitation })
+    const joined = (await child.call('board_members')).members
+    assert.deepEqual(
+      joined.map((m) => m.id),
+      ['developer'],
+    )
+    assert.equal(joined[0].lastWakeAt, undefined)
+    assert.deepEqual(await child.call('board_goals'), { goals: ['Check dates'] })
+    await assert.rejects(child.call('board_update_goals', { goals: ['forged'] }), /No active Team/)
+    assert.deepEqual(await call('board_update_goals', { goals: [] }), { goals: [] })
+    assert.deepEqual(await child.call('board_goals'), { goals: [] })
+    await child.call('team_next')
+    assert.ok((await call('board_members')).members[0].lastWakeAt)
     await child.call('team_call', { name: 'submit-change', input: { text: 'only in the first thread' } })
     // This subscription fired before the Leader started waiting.
     const pending = await call('team_wait')
@@ -344,6 +363,7 @@ test(
     await api.call('team_join', { invitation })
     await ui.call('team_join', { invitation: b.native.find((m) => m.role === b.queued).invitation })
     const first = await api.call('team_next')
+    const joined = (await api.call('board_members')).members.find((m) => m.id === a.queued)
     const second = await ui.call('team_next')
     assert.match(first.input, /Build API/)
     assert.match(second.input, /Build UI/)
@@ -395,6 +415,9 @@ test(
     )
     await call('team_join', { invitation: replacement.invitation }, 'new-child')
     const next = await call('team_next', {}, 'new-child')
+    const active = (await call('board_members', {}, 'new-child')).members.find((m) => m.id === a.queued)
+    assert.equal(active.joinedAt, joined.joinedAt)
+    assert.ok(active.lastWakeAt > joined.lastWakeAt)
     assert.match(next.input, /v3/)
     assert.match(next.input, /Continue/)
     assert.doesNotMatch(next.input, /Build API/)
@@ -619,16 +642,13 @@ test(
       }),
     )
     await call('team_activate', activate)
-    await assert.rejects(
-      call('team_delegate', { member: 'developer', instance: 'api', task: 'Export' }),
-      /uses ACP/,
-    )
-    assert.equal((await call('team_status')).members.length, 2)
-    const job = await call('team_delegate', { member: 'developer', task: 'Add export' })
+    await call('board_update_goals', { goals: ['Export API'] })
+    const job = await call('team_delegate', { member: 'developer', instance: 'api', task: 'Add export' })
     assert.deepEqual(job.native, [])
+    assert.equal(job.queued, 'developer@api')
     const blocked = await call('team_wait')
     const questionId = Object.keys(blocked.questions)[0]
-    assert.ok(questionId, JSON.stringify(blocked))
+    assert.equal(blocked.questions[questionId]?.member, job.queued, JSON.stringify(blocked))
     await call('team_answer', { questionId, answer: 'CSV' })
     const pending = await call('team_wait')
     assert.deepEqual(
@@ -638,7 +658,33 @@ test(
     const reviewer = await connect(t, 'reviewer')
     await reviewer.call('team_join', { invitation: pending.native[0].invitation })
     const posts = await reviewer.call('board_search', { query: 'patch 1' })
-    assert.equal(posts.messages[0].by, 'developer')
+    assert.equal(posts.messages[0].by, job.queued)
+    await call('team_exit')
+  },
+)
+
+test(
+  'A failed ACP turn retires its session and only a new batch starts another',
+  { timeout: 20000 },
+  async (t) => {
+    const { call, activate } = await connect(t, 'leader', true)
+    await call('team_activate', activate)
+    const delegate = (task) => call('team_delegate', { member: 'developer', instance: 'api', task })
+    await delegate('fail this turn')
+    const failed = await call('team_wait')
+    assert.match(failed.notices.join(' '), /developer@api failed.*fresh ACP session/)
+    assert.deepEqual(failed.questions, {})
+    const before = (await call('board_members')).members
+    await delegate('new assignment')
+    const next = await call('team_wait')
+    assert.deepEqual(
+      Object.values(next.questions).map((q) => q.member),
+      ['developer@api'],
+    )
+    const after = (await call('board_members')).members
+    assert.equal(after.length, 1)
+    assert.equal(after[0].joinedAt, before[0].joinedAt)
+    assert.ok(after[0].lastWakeAt > before[0].lastWakeAt)
     await call('team_exit')
   },
 )

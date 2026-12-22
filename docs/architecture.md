@@ -28,7 +28,7 @@ roles, the agent can match the request against Team descriptions.
 [Discovery](../core/src/loader/index.ts) looks for
 `.agents/teams/<name>/TEAM.md` under the project and the user's home.
 Listing Teams creates neither a TeamRun nor a Board. Equal names require an
-explicit source. Activation loads the selected Team and all listed members,
+explicit source. Activation loads the selected Team and all declared roles,
 validates their tools and subscriptions and binds a new [TeamRun](../core/src/runtime/index.ts)
 to the conversation. A definition can serve many conversations. Each activation
 owns its goal, Board, questions, queues and dispatch budget. Two conversations
@@ -38,12 +38,27 @@ one conversation cannot wake a subscriber in the other.
 The original request stays with the Leader. The Leader chooses a goal safe to
 share. Each member receives [role guidance](../core/src/runtime/guidance.ts),
 the goal and its own incoming work. Its harness resolves referenced skills.
-Teamwork shares published messages and results while each session keeps its own
-history. [Session bindings](sessions.md) determine where each role runs.
+A [session binding](sessions.md) lets the host preserve private working
+context when possible. The member's address survives a session replacement.
 
 ## Board contract
 
-Each participant can look up the original evidence in the current activation.
+The Leader and every member can read three zones in the active Board.
+
+- **Members** — `board_members` lists members who have joined, with their
+  addresses, roles, states, join times and last wake times. Binding a member
+  can precede its first wake. Receiving a batch advances its last wake time.
+- **Goals** — `board_goals` returns the current priorities. They start with the
+  shared activation goal. Only the Leader can replace them with
+  `board_update_goals({goals: ["Verify the CSV fix"]})` or clear them with
+  `{goals: []}`. The activation goal stays fixed.
+- **Messages** — roles publish original evidence through their declared
+  tools. Only these posts can trigger topic subscriptions.
+
+Reading any zone leaves the queues unchanged. For example, when priorities
+change, the Leader can update Goals and separately assign the next task to
+`developer@api`. Other members can check Goals when they next need context.
+
 `board_list` returns available topics, the caller's subscriptions and up to
 30 posts. Filter by exact topic or pass the last page's cursor as `after`.
 `board_search` adds a case-insensitive substring query across the full post.
@@ -77,13 +92,15 @@ cannot substitute for human approval.
 
 ## From an inbox to a turn
 
-A role declares instructions, permissions and configuration. A member holds
-the session and queue for an assignment. Each role has a default member with
-the same name. In native Codex the Leader can also call
+A role declares instructions, collaboration tools and execution settings.
+A member has a stable address and a serial inbox within one activation.
+The default address matches the role name. To split work, the Leader can call
 `team_delegate({member: "developer", instance: "api", task: "Build the API"})`
 and use `instance: "ui"` for an independent assignment. These members share
-the developer definition and the Team's Board and budget. Each has its own
-session, queue, questions and [recovery](sessions.md#recovering-one-member).
+the developer definition and the Team's Board and budget. Each keeps its own
+queue, questions and results. The host tries to isolate and reuse its session.
+If private context is lost, the Leader can point the member to Board evidence
+when assigning follow-up work. See [Codex recovery](sessions.md#recovering-one-member).
 Reuse the label for follow-ups. Labels are up to 32 lowercase letters or digits
 with optional single hyphens between groups. Choose distinct work scopes
 because the sessions may share a filesystem.
@@ -91,11 +108,11 @@ because the sessions may share a filesystem.
 Board authors and member status use addresses such as `developer@api`.
 Subscriptions still target the default member once per matching post.
 To direct feedback to a named member, delegate to that label with the post ID.
-Omit the label to continue the default member. ACP and DSH use default members.
+Omit the label to continue the default member.
 
 Assignments, hints and answers all enter the same per-member queue.
 `team_delegate` acknowledges queueing. An idle member takes the pending batch.
-Work that arrives during that turn waits for the next batch. Different roles
+Work that arrives during that turn waits for the next batch. Different members
 can run concurrently within host capacity. This lets a fast reviewer request
 changes while the developer is still finishing, without starting a competing
 developer turn.
@@ -103,7 +120,7 @@ developer turn.
 A member blocked on a decision calls `team_ask` and can yield. The Leader
 uses project evidence or asks the user in the original conversation.
 `team_answer` consumes the question ID once and queues the reply for the
-asking role. Other roles can keep working. An open question suppresses the
+asking member. Other members can keep working. An open question suppresses the
 generic idle reminder.
 
 Each dispatch spends one unit from a finite budget so a cycle of subscriptions

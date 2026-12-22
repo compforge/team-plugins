@@ -72,6 +72,110 @@ test('fan-in retains both causes, queue evidence survives budget exhaustion and 
   assert.equal((await stat(join(root, 'session/events.jsonl'))).mode & 0o777, 0o600)
 })
 
+test('live and recorded rosters follow actual membership across receipts and recovery', async (t) => {
+  const team = await loadTeam({
+    source: 'project',
+    name: 'patch-review',
+    directory: 'examples/patch-review',
+  })
+  t.mock.timers.enable({ apis: ['Date'] })
+  const events = []
+  let turn = Promise.withResolvers()
+  const run = new TeamRun(team, 'Goal', {
+    observe: (e) => events.push(e),
+    run: () => turn.promise,
+    notify() {},
+    log() {},
+  })
+  t.after(() => run.close())
+  const check = () => {
+    const members = run.board.members('leader')
+    const [legacy] = summarize(events.filter((e) => !e.type.startsWith('board.')))
+    assert.deepEqual(legacy.roster, members)
+    assert.equal(legacy.goalsUpdatedAt, undefined)
+    return members
+  }
+  const api = run.delegate('developer', 'test', 'api')
+  run.delegate('developer', 'review')
+  await tick()
+  assert.deepEqual(check(), [])
+  run.bound(api, 'test', 'first')
+  const [joined] = check()
+  assert.equal(joined.id, api)
+  assert.equal(joined.role, 'developer')
+  assert.equal(joined.state, 'dispatched')
+  assert.equal(joined.lastWakeAt, undefined)
+  t.mock.timers.tick(10)
+  run.received(api)
+  run.received('developer')
+  const [first, second] = check()
+  assert.equal(first.id, 'developer')
+  assert.equal(first.lastWakeAt, first.joinedAt)
+  assert.equal(second.state, 'working')
+  assert.ok(second.lastWakeAt > joined.joinedAt)
+  t.mock.timers.tick(10)
+  run.received(api)
+  run.fault(api, 'disconnected')
+  turn.resolve('done')
+  await tick()
+  assert.equal(check()[1].state, 'faulted')
+  run.recover(api, run.status().members.find((m) => m.id === api).fault.id)
+  run.bound(api, 'test', 'replacement')
+  assert.deepEqual(check()[1], { ...second, state: 'idle' })
+  turn = Promise.withResolvers()
+  run.delegate('developer', 'follow-up', 'api')
+  assert.equal(check()[1].state, 'queued')
+  await tick()
+  assert.equal(check()[1].lastWakeAt, second.lastWakeAt)
+  run.received(api)
+  turn.resolve('done')
+  await tick()
+  const final = check()[1]
+  assert.equal(final.joinedAt, joined.joinedAt)
+  assert.ok(final.lastWakeAt > second.lastWakeAt)
+  assert.equal(final.state, 'idle')
+  assert.deepEqual(run.board.members(api), check())
+})
+
+test('goal snapshots distinguish cleared, omitted and unrecorded content', async (t) => {
+  await fixture(t)
+  const team = await loadTeam({
+    source: 'project',
+    name: 'patch-review',
+    directory: 'examples/patch-review',
+  })
+  const full = journal('codex', 'full', 'full')
+  const metadata = journal('codex', 'metadata', 'metadata')
+  const run = new TeamRun(team, 'shared initial goal', {
+    observe(e) {
+      full.record(e)
+      metadata.record(e)
+    },
+    run: async () => 'done',
+    notify() {},
+    log() {},
+  })
+  run.board.updateGoals('leader', ['updated goal'])
+  run.board.updateGoals('leader', [])
+  run.close()
+  await Promise.all([full.flush(), metadata.flush()])
+  const { events } = await readEvents('codex', 'full')
+  const updates = events.filter((e) => e.type === 'board.goals')
+  assert.deepEqual(
+    updates.map((e) => e.input),
+    [['shared initial goal'], ['updated goal'], []],
+  )
+  assert.deepEqual(summarize(events)[0].goals, [])
+  const { events: omitted } = await readEvents('codex', 'metadata')
+  assert.doesNotMatch(JSON.stringify(omitted), /shared initial goal|updated goal|"input"/)
+  const [summary] = summarize(omitted)
+  assert.equal(summary.goals, undefined)
+  assert.equal(summary.goalsUpdatedAt, updates.at(-1).time)
+  assert.equal(summary.posts, 0)
+  assert.equal(summary.dispatches, 0)
+  assert.equal(summarize([events[0]])[0].goalsUpdatedAt, undefined)
+})
+
 test('recording is private, tolerates an incomplete UTF-8 tail and isolates sessions', async (t) => {
   const root = await fixture(t)
   const event = {

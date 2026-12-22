@@ -51,12 +51,13 @@
       <nav aria-label="Views">
         <button>Overview</button><button>Graph</button><button>Timeline</button><button>Board</button>
       </nav>
+      <div id="board" hidden></div>
       <div id="tools" class="row">
         <div id="modes" class="switch"></div>
         <input type="search" placeholder="Search…" aria-label="Filter records" />
         <select id="participant" aria-label="Participant"></select>
         <select id="category" aria-label="Topic or relationship"></select>
-        <button id="download" class="secondary">Export Markdown ↓</button>
+        <button id="download" class="secondary">Export messages (.md) ↓</button>
       </div>
       <div id="content"></div>
     </main>
