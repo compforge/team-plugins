@@ -9,39 +9,40 @@ port, checks the Host and requires a random path. Treat the URL as private.
 Stop it with Ctrl+C. The page polls the session catalog every two seconds
 while visible and reloads changed Boards and recordings. Use Auto-refresh to pause.
 
-## Find a Board
+## Main Sessions
 
-The Inspector opens **Boards** for the Codex harness. Each row identifies a
-Playbook and its Main Session. Repeated activations of that Playbook in the
-same session share one Board. Use the Playbook, Main Session and update time
-filters to narrow the list. Select a row to open **Current**, or choose
-**History** to see operations. `teamwork view <session>` opens the most
-recently updated Board for that session. Pass `--harness dsh` to `view`,
-`inspect` or `board` to read DSH Boards.
+The Inspector lists one row per Main Session, most recent first. Search by
+session ID or filter by Playbook and update time. Playbook filters select
+matching sessions. Row totals cover the whole session. A member joining two
+Boards counts once on each. Board counts take precedence over recorded counts
+for the same Playbook. Session names come from the harness ID. The catalog
+omits human prompts, goal text and message bodies.
+
+Select a session to open **Overview**, or go directly with
+`teamwork view <session>`. **Overview**, **Graph** and **Timeline** cover all
+activations in the session. Use the Playbook selector to narrow the view.
+When several Playbooks are visible, member and topic labels include their
+Playbook names. **Board** always shows one Playbook at a time.
+
+The default harness is Codex. Pass `--harness dsh` to `view`, `inspect` or
+`board` for DSH. Sessions with only a Board or only an event journal also
+appear. Missing data is marked in the relevant view.
 
 ## Reading the Board
 
-**Current** shows three zones even when observation is off.
+The Board shows three zones even when observation is off.
 
-- **Members** shows the local address, global identity, state and activity
-  times. Select a member to see their operations in History. The Leader
+- **Members** shows local addresses, global identities, states and activity
+  times. Select a member to see their operations in Timeline. The Leader
   keeps the address `main` and identity `<playbook>/leader/main` while
-  covering another role. Two developers named `api` and `ui` have distinct
-  identities and can work in parallel.
-- **Goals** lists open goals in creation order. Completing a goal removes
-  it from Current and records the completion in History.
+  covering another role.
+- **Goals** lists open goals in creation order. Completed goals remain
+  visible in Timeline.
 - **Messages** shows published posts in order. Filter by publisher, kind
   or topic, search any message field, copy a post or export visible messages
   as Markdown. These controls apply only to messages. HTML and external
-  media stay inert. Select **History** on a message to see operations that
-  reference its ID. **Timeline** opens its originating activation when
-  a recording is available.
-
-**History** shows the newest operations first. Filter by actor, zone and
-action or search for text, a post ID or an activation ID. Expand **Detail**
-to see the full timestamp, role, activation and recorded payload. A read,
-list or search can establish that a post was returned. Resolving feedback
-or obtaining human approval requires separate evidence.
+  media stay inert. Select **Timeline** on a message to see operations that
+  reference its ID.
 
 ## Export a Board
 
@@ -63,18 +64,12 @@ local address or global identity in History. Treat exports as private.
 
 ## What a recording covers
 
-When recordings exist, select **Recordings** beside the Board title to inspect its activations. The
-**Activations** tab beside **Boards** lists recordings across sessions,
-including sessions that have no saved Board. Filter by status or event time
-and select a row to open diagnostics. **Open Board** returns to the matching
-session and Playbook when a Board exists.
-
 The Codex Leader's MCP server writes
 `~/.teamwork/sessions/codex/<thread-id>/events.jsonl`. A thread can host
 several activations. Each `activationId` has its own bindings and loop history.
 The `playbook.activated` event records the definition name in `playbook`.
-A `playbook.closed` event marks the end of the run. Diagnostics count events
-within that activation. Reading a recording or Board never wakes a member.
+A `playbook.closed` event marks the end of the run. The Inspector keeps batch timing and
+pending work scoped to their originating activation. Reading a recording or Board never wakes a member.
 DSH supports Boards without enabling the recorder.
 
 - **Overview** shows batch counts, queued inputs, questions and paused
@@ -82,7 +77,7 @@ DSH supports Boards without enabling the recorder.
   or timeline. Other chains can keep running. Member models are requested
   settings. The native Codex child controls its effective model. A missing close event leaves
   liveness unknown, including after a crash.
-- **Graph** is scoped to one activation. Collaboration shows the causes of
+- **Graph** groups relationships by Playbook. Collaboration shows the causes of
   dispatched batches, questions and optional hook events. Board graph links
   publishers, topics and participants. Dashed subscription lines come from
   the Playbook definition. A dispatched edge requires a recorded batch trigger.
@@ -95,16 +90,23 @@ DSH supports Boards without enabling the recorder.
 
 ## Reading the timeline
 
+Timeline combines recorded events and Board operations in chronological order.
+Filter by participant, zone or event type. To find completed goals, choose
+**Goals** and `board.goal_completed`. Expand an entry to inspect the actor,
+timestamp and details. Links to messages open their originating Board.
+The CLI's `--history` option and the `board_history` tool still return the
+underlying operations in append order.
+
 Each member has its own lane. Two assignments to `developer@api` reuse one
 lane, while `developer@ui` has its own. Both can read the same Board. Use
 **Longest** to jump to the largest queue, pickup or work interval across
-the activation. Parallel intervals can overlap. Adding them together would
+the selection. Parallel intervals can overlap. Adding them together would
 overstate elapsed time.
 
 Select a bar or choose a batch from **Focus batch** to zoom to its interval
 and see concurrent work. The picker includes short batches that overlap at
-the full scale. **Show all** restores the activation. An unfinished interval
-ends at the last recorded event. Failure before pickup shows time waiting
+the full scale. **Show all** restores the full range. An unfinished interval
+ends at its own activation's last recorded event. Failure before pickup shows time waiting
 for receipt and leaves work unmeasured.
 
 A **Progress report** marker links to a shared Board update. A textless
@@ -212,6 +214,6 @@ teamwork view <thread-id>
 
 `stats` reports one summary per activation. The `roster` includes
 `lastActiveAt`, `lastProgressAt`, `latestProgress` and `lastHeartbeatAt`
-when recorded. The `goals` array reflects goal events in that activation. Use Current for the full set of open goals. The `loops` array
+when recorded. The `goals` array reflects goal events in that activation. Use Board for the full set of open goals. The `loops` array
 lists unresolved pauses. `tail` prints complete JSON records
 from the beginning and follows new appends until interrupted.

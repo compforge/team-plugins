@@ -6,44 +6,80 @@ import { listBoards, readBoard, readEvents, sessions, summarize } from '@compfor
 async function describe(harness: string, session: string) {
   const { events, skipped } = await readEvents(harness, session)
   const runs = summarize(events).map((run) => ({
-    session,
     playbook: run.playbook,
     activationId: run.activationId,
-    started: run.started,
     updated: run.updated,
-    status: run.closed ? 'Closed' : 'No close recorded',
+    members: run.roster.map((m) => m.id),
     posts: run.posts,
-    dispatches: run.dispatches,
-    members: run.roster.length,
-    declared: new Set(
-      run.roles.filter((r) => r.id !== 'main' && r.id !== 'leader').map((r) => r.role ?? r.id),
-    ).size,
   }))
   return { runs, skipped }
 }
 
-// Poll file stamps. Only changed sessions need to be summarized again.
-// The catalog never holds Board payloads or member results.
+function counts(harness: string, session: string, playbook: string) {
+  const { members, goals, messages } = readBoard(harness, session, playbook)
+  return { members: members.length, goals: goals.length, messages: messages.length }
+}
+
+type BoardRow = ReturnType<typeof listBoards>[number] &
+  Partial<ReturnType<typeof counts>> & { unavailable?: boolean }
+type SessionRow = Awaited<ReturnType<typeof describe>> & {
+  session: string
+  updated: string
+  recorded: boolean
+  unavailable?: boolean
+  boards: BoardRow[]
+}
+
+// @spec A Main Session is discoverable from either source. Cache counts, never message bodies.
+// @case id=board-only,desc=recording disabled,expect=one session even with several Boards
+// @link docs/observation.md#main-sessions
 function catalog(harness: string) {
   const cache = new Map<string, { stamp: string; summary: Awaited<ReturnType<typeof describe>> }>()
+  const boards = new Map<string, BoardRow>()
   return async () => {
     const rows = await sessions(harness)
+    const index = new Map<string, SessionRow>()
     const ids = new Set(rows.map((r) => r.session))
     for (const key of cache.keys()) if (!ids.has(key)) cache.delete(key)
-    const result = []
     for (const row of rows) {
-      const cached = cache.get(row.session)
-      if (cached?.stamp !== row.updated) {
-        try {
+      const record: SessionRow = { ...row, recorded: true, runs: [], boards: [], skipped: 0 }
+      index.set(row.session, record)
+      try {
+        if (cache.get(row.session)?.stamp !== row.updated)
           cache.set(row.session, { stamp: row.updated, summary: await describe(harness, row.session) })
+        Object.assign(record, cache.get(row.session)!.summary)
+      } catch {
+        record.unavailable = true
+      }
+    }
+    const stale = new Set(boards.keys())
+    for (const info of listBoards(harness)) {
+      const { session, playbook, updated } = info
+      const key = session + '/' + playbook
+      stale.delete(key)
+      let board = boards.get(key)
+      if (!board || board.updated !== updated || board.activationId !== info.activationId) {
+        try {
+          board = { ...info, ...counts(harness, session, playbook) }
+          boards.set(key, board)
         } catch {
-          result.push({ ...row, unavailable: true, runs: [] })
-          continue
+          board = { ...info, unavailable: true }
         }
       }
-      result.push({ ...row, ...cache.get(row.session)!.summary })
+      const record: SessionRow = index.get(session) ?? {
+        session,
+        updated,
+        recorded: false,
+        runs: [],
+        boards: [],
+        skipped: 0,
+      }
+      record.boards.push(board)
+      if (updated > record.updated) record.updated = updated
+      index.set(session, record)
     }
-    return result
+    for (const key of stale) boards.delete(key)
+    return [...index.values()].sort((a, b) => b.updated.localeCompare(a.updated))
   }
 }
 
@@ -78,7 +114,6 @@ export async function inspect(harness: string, session?: string) {
           JSON.stringify({
             harness,
             selected: session,
-            boards: listBoards(harness),
             sessions: await list(),
           }),
         )

@@ -27,14 +27,7 @@
     <main class="wrap">
       <div class="pick">
         <label>Playbook<select id="playbook"></select></label>
-        <label>Main Session<select id="session"></select></label>
-        <label
-          >Status<select id="status">
-            <option value="">Any status</option>
-            <option>No close recorded</option>
-            <option>Closed</option>
-          </select></label
-        >
+        <label>Main Session<input id="session" type="search" placeholder="Find by session ID" /></label>
         <label
           >Updated<select id="range">
             <option value="0">All time</option>
@@ -46,8 +39,11 @@
       </div>
       <div id="notice" role="status"></div>
       <div id="title"></div>
+      <div class="navigation">
+        <nav aria-label="Views"></nav>
+        <select id="scope" aria-label="Playbook"></select>
+      </div>
       <div id="metrics"></div>
-      <nav aria-label="Views"></nav>
       <div id="board"></div>
       <div id="tools" class="row">
         <div id="modes" class="switch"></div>
