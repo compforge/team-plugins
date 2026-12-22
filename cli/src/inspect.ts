@@ -1,6 +1,7 @@
 import { inspectorAssets } from './assets.js'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
+import { codexContext } from './codex-context.js'
 import { listBoards, readBoard, readEvents, sessions, summarize } from '@compforge/teamwork'
 
 async function describe(harness: string, session: string) {
@@ -85,6 +86,7 @@ function catalog(harness: string) {
 
 export async function inspect(harness: string, session?: string) {
   const list = catalog(harness)
+  const context = harness === 'codex' ? codexContext() : undefined
   const prefix = '/' + randomUUID() + '/'
   const assets = await inspectorAssets()
   const server = createServer(async (req, res) => {
@@ -125,6 +127,10 @@ export async function inspect(harness: string, session?: string) {
             readBoard(harness, decodeURIComponent(parts[1]!), decodeURIComponent(parts[2]!)),
           ),
         )
+      } else if (context && route.startsWith('context/')) {
+        const main = route.slice('context/'.length)
+        const { events } = await readEvents(harness, main)
+        res.end(JSON.stringify(await context(main, events)))
       } else if (route.startsWith('events/')) {
         const data = await readEvents(harness, route.slice(7))
         res.end(JSON.stringify({ ...data, runs: summarize(data.events) }))

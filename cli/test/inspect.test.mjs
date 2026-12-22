@@ -82,6 +82,8 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.equal((await get('/sessions')).status, 404)
   assert.equal((await fetch(url, { method: 'POST' })).status, 404)
   assert.equal((await get('events/..%2Fthread')).status, 404)
+  assert.equal((await get('context/absent')).status, 404)
+  assert.equal((await get('context/..%2Fthread')).status, 404)
   assert.equal((await get('')).headers.get('cache-control'), 'no-store')
   assert.match(await (await get('')).text(), /Teamwork Inspector/)
   assert.equal((await get('app.js')).status, 200)

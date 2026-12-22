@@ -21,6 +21,7 @@ let catalog = [],
   mode = 0,
   pending,
   stamp,
+  contextStamp,
   revision = 0,
   loading = false,
   initialized = false
@@ -198,7 +199,7 @@ function render() {
   const ctx = { ...detail.view, controls, openTime, openBoard, harness }
   if (page === 'Overview') overview(ctx)
   if (page === 'Graph') graph(ctx)
-  if (page === 'Timeline') timeline(ctx)
+  if (page === 'Timeline') timeline({ ...ctx, main: selected, context: detail.context })
   for (const n of content.querySelectorAll('details')) if (expanded.has(n.dataset.id)) n.open = true
 }
 
@@ -228,7 +229,14 @@ async function refresh(navigate = false) {
     const missing = selected && !row
     if (missing) selected = undefined
     const version = JSON.stringify(row ?? catalog)
-    if (!navigate && stamp === version && (row || $('#range').value === '0')) return
+    const context =
+      page === 'Timeline' && harness === 'codex' && row?.recorded
+        ? await get('context/' + encodeURIComponent(row.session)).catch(() => ({}))
+        : undefined
+    if (id !== revision) return
+    const usage = JSON.stringify(context)
+    if (!navigate && stamp === version && usage === contextStamp && (row || $('#range').value === '0'))
+      return
     const names = unique(catalog.flatMap(playbooks)).sort()
     options(playbook, [['', 'All Playbooks'], ...names.map((p) => [p, p])], playbook.value)
     if (row && (version !== stamp || !detail)) {
@@ -236,6 +244,8 @@ async function refresh(navigate = false) {
       if (id !== revision) return
       detail = next
     }
+    if (row) detail.context = context
+    contextStamp = usage
     const rows = row ? [row] : catalog
     const skipped = rows.reduce((n, r) => n + r.skipped, 0)
     const unavailable = rows.filter((r) => r.unavailable || r.boards.some((b) => b.unavailable)).length
