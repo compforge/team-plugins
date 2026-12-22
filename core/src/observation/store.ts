@@ -28,12 +28,16 @@ function redact(key: string, value: unknown) {
  * An empty assignment must not consume the next credential's key.
  */
 const promptKey =
-  /\b(?:\w+_)?(?:api[-_]?key|secret[-_]?access[-_]?key|(?:access|refresh)[-_]?token|token|password|secret)["']?\s*[:=]/
+  /\b(?:\w+_)?(?:api[-_]?key|secret[-_]?access[-_]?key|(?:access|refresh)[-_]?token|token|password|secret)/
+const assignment = String.raw`${promptKey.source}\s*[:=]`
+const quotedAssignment = String.raw`(?:"${promptKey.source}"|'${promptKey.source}')\s*[:=]`
+// A bare key needs a separator. A quoted key must close before the assignment operator.
+const nextKey = String.raw`(?:[\s[{]+${assignment}|[\s[{]*${quotedAssignment})`
 const quotedValue = /"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?/
-// An ampersand may be part of a password or introduce another credential.
-const bareValue = String.raw`(?:\\.|[^\s,;\\&]|&(?!${promptKey.source}))+`
+// Keep punctuation inside a password unless it ends a word or separates credentials.
+const bareValue = String.raw`(?:\\.|[^\s,;\\&]|[,;&](?!\s|$|${assignment}|${nextKey}))+`
 const promptCredential = new RegExp(
-  `(${promptKey.source}(?!\\s+${promptKey.source})\\s*)(?:bearer\\s+)?(?:${quotedValue.source}|${bareValue})`,
+  String.raw`(${promptKey.source}["']?\s*[:=](?!${nextKey})\s*)(?:bearer\s+)?(?:${quotedValue.source}|${bareValue})`,
   'gis',
 )
 

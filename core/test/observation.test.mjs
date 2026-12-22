@@ -253,6 +253,15 @@ test('human prompts mask complete credential values before the journal writes th
     'token=\nDB_PASSWORD=first\\ PRIVATE done',
     'token=\nGITHUB_TOKEN=Bearer PRIVATE',
     'token=first&PRIVATE&password="second PRIVATE"',
+    'token:\n"password": "PRIVATE"',
+    "secret= 'api_key': 'first PRIVATE'",
+    'token:\n{"password": "PRIVATE", "user": "public"}',
+    'token=[{"password": "PRIVATE"}]',
+    'DB_PASSWORD=abc,PRIVATE done',
+    'DB_PASSWORD=abc;PRIVATE,token="second PRIVATE"',
+    'password=,PRIVATE;secret=;PRIVATE',
+    'token=PRIVATE_TOKEN=value password="token=abc PRIVATE" done',
+    'password= "token\'=abc PRIVATE"',
   ].join('\n')
   for (const mode of ['off', 'metadata', 'full']) {
     const log = journal('codex', mode, mode)
@@ -274,6 +283,15 @@ test('human prompts mask complete credential values before the journal writes th
       'token=\nDB_PASSWORD=[redacted] done',
       'token=\nGITHUB_TOKEN=[redacted]',
       'token=[redacted]&password=[redacted]',
+      'token:\n"password": [redacted]',
+      "secret= 'api_key': [redacted]",
+      'token:\n{"password": [redacted], "user": "public"}',
+      'token=[{"password": [redacted]}]',
+      'DB_PASSWORD=[redacted] done',
+      'DB_PASSWORD=[redacted],token=[redacted]',
+      'password=[redacted];secret=[redacted]',
+      'token=[redacted] password=[redacted] done',
+      'password= [redacted]',
     ].join('\n'),
   )
 })
