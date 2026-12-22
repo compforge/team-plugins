@@ -12,7 +12,8 @@ const usage = `Usage: teamwork <command>
   list                  List project and user Teams
   validate <directory>  Check a Team definition and its roles
   sessions              List recorded Codex sessions
-  board <session> [--activation <id>] [--format markdown|json]
+  board <session> [--activation <id>] [--member <id>]
+                  [--kind progress|collaboration] [--format markdown|json]
                         Export Board messages with their origins (default markdown)
   stats <session>       Print per-activation statistics as JSON
   tail <session>        Follow recorded events as JSON lines
@@ -51,17 +52,28 @@ async function main(args: string[]) {
   } else if (command === 'board' && path) {
     const { values } = parseArgs({
       args: args.slice(2),
-      options: { activation: { type: 'string' }, format: { type: 'string', default: 'markdown' } },
+      options: {
+        activation: { type: 'string' },
+        member: { type: 'string' },
+        kind: { type: 'string' },
+        format: { type: 'string', default: 'markdown' },
+      },
     })
     if (values.format !== 'markdown' && values.format !== 'json')
       throw new Error('Expected markdown or json')
+    if (values.kind !== undefined && values.kind !== 'progress' && values.kind !== 'collaboration')
+      throw new Error('Expected progress or collaboration')
     const { events, skipped } = await readEvents('codex', path)
     if (skipped) console.error('Skipped invalid events:', skipped)
     const runs = summarize(events).filter(
       (r) => values.activation === undefined || r.activationId === values.activation,
     )
     if (!runs.length && values.activation !== undefined) throw new Error('Unknown activation')
-    const posts = boardPosts(path, events, runs)
+    const posts = boardPosts(path, events, runs).filter(
+      (post) =>
+        (values.member === undefined || post.role === values.member) &&
+        (values.kind === undefined || post.kind === values.kind),
+    )
     console.log(values.format === 'json' ? JSON.stringify(posts, null, 2) : markdown(posts))
   } else if (command === 'stats' && path && args.length === 2) {
     const { events, skipped } = await readEvents('codex', path)

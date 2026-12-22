@@ -580,6 +580,8 @@ pre {
 }
 .legend .point:before,
 .legend .progress:before,
+.legend .heartbeat:before,
+.legend .loop:before,
 .legend .recovered:before {
   border-radius: 50%;
   width: 10px;
@@ -628,6 +630,14 @@ pre {
 .recovered,
 .lanes circle.recovered {
   --tone: #0d7368;
+}
+.heartbeat,
+.lanes circle.heartbeat {
+  --tone: #a97010;
+}
+.loop,
+.lanes circle.loop {
+  --tone: #aa3972;
 }
 .lanes circle.error {
   fill: #c14c35;

@@ -9,7 +9,11 @@ import type { TeamRun, Seat } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
 export { resolveProfiles } from './profiles.js'
-export { boardTools, output, listenMcp } from './mcp.js'
+export function batchPrompt(batchId: string, input: string) {
+  return 'Current batch for team_progress: ' + batchId + '\n' + input
+}
+
+export { boardTools, output, memberOutput, listenMcp } from './mcp.js'
 
 class MemberError extends Error {}
 
@@ -164,7 +168,8 @@ export function memberSessions(onError: (error: unknown) => void) {
         throw error
       })
       try {
-        return await client.invoke(first ? instructions + '\n\n' + input : input, active)
+        const prompt = first ? run.newSessionPrompt(memberId, instructions + '\n\n' + input) : input
+        return await client.invoke(prompt, active)
       } catch (error) {
         // The adapter may already have acted. Only a later batch may open another session.
         if (clients.has(run)) {

@@ -34,10 +34,16 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' })
   const log = journal('codex', 'thread', 'full')
   const base = { time: new Date().toISOString(), activationId: 'first' }
-  log.record({ ...base, id: 'one', type: 'team.activated', team: 'example', roles: [], budget: 3 })
+  log.record({
+    ...base,
+    id: 'one',
+    type: 'team.activated',
+    team: 'example',
+    roles: [{ id: 'main', subscribe: [] }],
+  })
   await log.flush()
   assert.match(run('sessions').stdout, /thread/)
-  assert.equal(JSON.parse(run('stats', 'thread').stdout).runs[0].remaining, 3)
+  assert.equal(JSON.parse(run('stats', 'thread').stdout).runs[0].roster[0].id, 'main')
   assert.equal(run('stats', '../thread').status, 1)
 
   // Exercise the self-contained command away from the checkout and its node_modules.
@@ -63,7 +69,8 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     ...base,
     id: 'two',
     type: 'board.published',
-    role: 'leader',
+    kind: 'collaboration',
+    role: 'main',
     topic: 'requests.recorded',
     postId: 'p',
     subscribers: [],
@@ -88,22 +95,25 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     id: 'launch',
     type: 'team.activated',
     team: 'gallery',
-    roles: [{ id: 'editor', subscribe: [] }],
-    budget: 5,
+    roles: [
+      { id: 'main', subscribe: [] },
+      { id: 'editor', subscribe: [] },
+    ],
   }
   const goals = {
     ...second,
     id: 'goals',
     type: 'board.goal_added',
-    role: 'leader',
+    role: 'main',
     input: 'Check lighting',
   }
   const post = {
     ...second,
     id: 'posted',
     type: 'board.published',
+    kind: 'collaboration',
     topic: 'exhibit.ready',
-    role: 'leader',
+    role: 'main',
     asRole: 'curator',
     postId: 'p',
     subscribers: ['editor'],
@@ -132,7 +142,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       type: 'member.queued',
       role: 'editor',
       queueId: 'q',
-      trigger: { kind: 'subscription', postId: 'p', topic: post.topic, by: 'leader' },
+      trigger: { kind: 'subscription', postId: 'p', topic: post.topic, by: 'main' },
     })
     writer.record({
       ...second,
@@ -141,13 +151,12 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       role: 'editor',
       batchId: 'b',
       queueIds: ['q'],
-      remaining: 4,
     })
     await writer.flush()
   }
   const summaries = (await catalog()).flatMap((s) => s.runs)
   assert.deepEqual(summaries.map((r) => r.team).sort(), ['example', 'gallery', 'gallery'])
-  assert.ok(summaries.every((r) => r.members === 0)) // Dispatch alone does not establish membership.
+  assert.ok(summaries.every((r) => r.members === 1)) // Dispatch alone does not establish membership.
   assert.ok(!JSON.stringify(summaries).includes('Check lighting'))
   const [legacy, omitted] = (await current()).runs
   assert.deepEqual(legacy.goals, [])
@@ -157,7 +166,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.deepEqual((await recorded()).goals, open)
   assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, open)
   assert.doesNotMatch(run('board', 'reading').stdout, /Check lighting/)
-  reading.record({ ...second, type: 'board.goal_completed', role: 'leader', id: 'done', index: 0 })
+  reading.record({ ...second, type: 'board.goal_completed', role: 'main', id: 'done', index: 0 })
   await reading.flush()
   assert.deepEqual((await recorded()).goals, [])
   const parallel = journal('codex', 'parallel', 'metadata')
@@ -168,11 +177,11 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   }
   await parallel.flush()
   const [row] = (await catalog()).find((entry) => entry.session === 'parallel').runs
-  assert.equal(row.members, 2)
+  assert.equal(row.members, 3)
   assert.equal(row.declared, 1)
   const [parallelRun] = (await (await get('events/parallel')).json()).runs
   assert.deepEqual(
-    parallelRun.roster,
+    parallelRun.roster.slice(1),
     ['editor@api', 'editor@ui'].map((id) => ({
       id,
       role: 'editor',
@@ -199,12 +208,37 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.equal(run('board', 'thread', '--activation', 'unknown').status, 1)
   assert.equal(run('board', 'thread', '--format', 'bad').status, 1)
   const md = run('board', 'reading').stdout
-  assert.match(md, /leader as curator/)
+  assert.match(md, /main as curator/)
   assert.match(md, /Summer \*\*exhibit\*\*/)
   assert.match(md, /~~~~text\nfirst\n~~~\nsecond\n~~~~/)
   assert.match(md, /"stage": "draft"/)
   assert.match(md, /"id": 1/)
   assert.match(md, /Session reading · Activation second · Post p/)
+  reading.record({
+    ...second,
+    id: 'report',
+    type: 'board.published',
+    kind: 'progress',
+    topic: 'progress',
+    role: 'main',
+    postId: 'r',
+    subscribers: [],
+    input: { text: 'Lighting checked' },
+  })
+  await reading.flush()
+  assert.equal((await recorded()).roster[0].latestProgress, 'Lighting checked')
+  assert.ok(!JSON.stringify(await catalog()).includes('Lighting checked'))
+  const filtered = (...args) => JSON.parse(run('board', 'reading', '--format', 'json', ...args).stdout)
+  assert.deepEqual(
+    filtered('--kind', 'progress', '--member', 'main').map((p) => p.postId),
+    ['r'],
+  )
+  assert.deepEqual(
+    filtered('--kind', 'collaboration').map((p) => p.postId),
+    ['p'],
+  )
+  assert.deepEqual(filtered('--member', 'curator'), [])
+  assert.equal(run('board', 'reading', '--kind', 'bad').status, 1)
 })
 
 test(

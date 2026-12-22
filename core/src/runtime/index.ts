@@ -5,6 +5,8 @@ import {
   type TeamEvent,
   type Trigger,
 } from '../observation/events.js'
+import { Heartbeat, reviewReminder, progressReminder } from './heartbeat.js'
+import { LoopGuard, ancestry, type Trace } from './loop-guard.js'
 import { TeamError } from '../errors.js'
 import { randomUUID } from 'node:crypto'
 import { TeamBoard, memberState, type BoardMember } from '../board/index.js'
@@ -14,7 +16,8 @@ import { required, type Team, type Role } from '../loader/index.js'
 export interface Host {
   run(role: Role, input: string, signal: AbortSignal, batchId: string, memberId: string): Promise<string>
   observe?(event: TeamEvent): void
-  notify(input: string): void
+  notify(input: string, kind?: 'heartbeat'): void
+
   log(event: string, detail: string): void
 }
 
@@ -30,11 +33,15 @@ interface Member {
   id: string
   name: string
   role: Role
-  queue: { id: string; text: string }[]
+  heartbeat: Heartbeat
+  trace?: Trace
+  queue: { id: string; text: string; trace?: Trace }[]
   batchId?: string
   fault?: { id: string; reason: FaultReason; batchId?: string }
   joinedAt?: string
   lastWakeAt?: string
+  latestProgress?: string
+  latestCollaboration?: string
   receivedAt?: string
   progressAt?: string
   running: boolean
@@ -54,9 +61,26 @@ export class TeamRun {
   private readonly assigned = new Map<Role, string[]>()
   private readonly questions = new Map<string, Question>()
   private readonly controller = new AbortController()
-  private covering?: Role
-  private budget: number
-  private paused = false
+  private readonly main: Member
+  private readonly loops = new LoopGuard((action, loop) => {
+    const { id, ...edge } = loop
+    this.record({ type: `loop.${action}`, loopId: id, ...edge })
+    this.host.log('loop ' + action, id)
+    if (action === 'warning' || action === 'paused') {
+      const next =
+        action === 'paused'
+          ? `Notification held. Use team_resolve_loop with id ${id} and action resume or stop.`
+          : 'Review the latest reports and intervene if needed.'
+      this.notice(
+        TeamError.suspectedLoop(
+          `${loop.from} → ${loop.topic} → ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`,
+        ).message,
+      )
+    }
+  })
+  private get covering() {
+    return this.main.role === this.team.leader ? undefined : this.main.role
+  }
   private dirty = false
   private scheduled = false
   private pendingNotices: string[] = []
@@ -65,21 +89,30 @@ export class TeamRun {
     readonly team: Team,
     readonly goal: string,
     private host: Host,
-    limit = 32,
   ) {
     required(goal, 'goal')
-    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid dispatch budget')
-    this.budget = limit
+    const joinedAt = new Date().toISOString()
+    this.main = {
+      id: 'main',
+      name: 'main',
+      role: team.leader,
+      joinedAt,
+      queue: [],
+      running: false,
+      heartbeat: new Heartbeat(),
+    }
+    this.main.heartbeat.lastActiveAt = joinedAt
+    this.members.set(this.main.id, this.main)
     this.board = new TeamBoard(
       team,
       this.controller.signal,
       (id) => this.role(id),
       () => this.roster(),
       (role) => {
-        if (role === team.leader) return 'leader'
+        if (role === team.leader) return 'main'
         const first = this.assigned.get(role)?.[0]
         if (first) return first
-        if (role === this.covering || delegationDisabled(team, role)) return 'leader'
+        if (role === this.covering || delegationDisabled(team, role)) return 'main'
       },
       (missing) => {
         // Leave allocation to the Leader when only some new subscribers would fit.
@@ -89,28 +122,99 @@ export class TeamRun {
       (id, post, roles) => {
         const author = post.asRole ? `leader as ${post.asRole}` : post.by
         const hint = `${author} published ${post.topic}. Read it via board_read(id="${post.id}").`
-        if (id === 'leader') {
+        if (id === 'main') {
           const blocked = roles.filter((role) => role !== 'leader' && role !== this.covering?.id)
           const reason = blocked.length ? ' ' + this.quota(blocked) : ''
           this.notice(`${hint} Matching roles: ${roles.join(', ')}.${reason}`)
-        } else
-          this.enqueue(id, hint, {
-            kind: 'subscription',
+        } else {
+          const trigger = {
+            kind: 'subscription' as const,
             postId: post.id,
             by: post.by,
             topic: post.topic,
-          })
+          }
+          const trace = this.loops.follow(this.member(post.by).trace, id, trigger, hint)
+          if (trace) this.enqueue(id, hint, trigger, trace)
+        }
       },
-      (event, time) =>
+      (event, time = new Date().toISOString()) => {
+        const m = this.member(event.role)
+        const heartbeat = m.heartbeat
+        heartbeat.lastActiveAt = time
+        if (event.type === 'board.published') {
+          if (event.kind === 'progress') {
+            m.latestProgress = event.postId
+            heartbeat.lastProgressAt = time
+            heartbeat.pending = false
+          } else m.latestCollaboration = event.postId
+        }
+        if (
+          event.type === 'board.read' &&
+          m === this.main &&
+          ['members', 'goals', 'list', 'search'].includes(event.via)
+        ) {
+          heartbeat.reviewedAt = time
+        }
         this.record(
-          event.type === 'board.goal_added' || event.type === 'board.goal_completed'
-            ? event
-            : { ...event, batchId: this.members.get(event.role)?.batchId },
+          event.type === 'board.read' || event.type === 'board.published'
+            ? { ...event, batchId: m.batchId }
+            : event,
           time,
-        ),
+        )
+      },
     )
-    if (host.observe) this.record(activationEvent(team, limit))
-    this.board.addGoal('leader', goal)
+    if (host.observe) this.record(activationEvent(team), joinedAt)
+    this.board.addGoal('main', goal)
+    const timer = setInterval(() => this.tick(), 30_000)
+    timer.unref?.()
+    this.controller.signal.addEventListener('abort', () => clearInterval(timer), { once: true })
+  }
+  get mainReminderDue() {
+    const { lastHeartbeatAt, reviewedAt } = this.main.heartbeat
+    return (
+      !this.closed &&
+      !!lastHeartbeatAt &&
+      (!reviewedAt || lastHeartbeatAt > reviewedAt) &&
+      this.needsReview
+    )
+  }
+  private get needsReview() {
+    return this.board.hasGoals || this.busy || this.questions.size > 0 || this.loops.pending().length > 0
+  }
+  private tick() {
+    if (this.closed) return
+    const now = Date.now()
+    for (const m of this.members.values()) {
+      const main = m === this.main
+      const since = main ? m.joinedAt : m.receivedAt
+      if (!since || m.fault || !m.heartbeat.due(since, now, main)) continue
+      if (main ? !this.needsReview : !m.batchId || this.waiting(m.id)) continue
+      const time = new Date(now).toISOString()
+      m.heartbeat.lastHeartbeatAt = time
+      this.record({ type: 'member.heartbeat', role: m.id, batchId: m.batchId }, time)
+      try {
+        if (main) this.host.notify(reviewReminder, 'heartbeat')
+        else m.heartbeat.pending = true
+      } catch (error) {
+        this.host.log('heartbeat delivery failed', m.id + ' ' + String(error))
+      }
+    }
+  }
+  private waiting(id: string) {
+    return [...this.questions.values()].some((q) => q.member === id)
+  }
+  takeReminder(id: string) {
+    const m = this.member(id)
+    if (!m.batchId || m.fault || this.waiting(id)) return
+    if (!m.heartbeat.pending) return
+    m.heartbeat.pending = false
+    m.heartbeat.deliveredAt = Date.now()
+    return progressReminder
+  }
+  resolveLoop(id: string, action: 'resume' | 'stop') {
+    this.open()
+    const held = this.loops.resolve(id, action)
+    if (held) this.enqueue(held.loop.to, held.hint, held.trigger)
   }
   /**
    * @spec A binding or receipt admits a member. Only receipt advances its last wake time.
@@ -128,16 +232,17 @@ export class TeamRun {
         state: memberState(m),
         joinedAt: m.joinedAt,
         lastWakeAt: m.lastWakeAt,
+        ...m.heartbeat.times(),
       })
     }
     return roster
   }
   private freeSlots() {
-    return (this.team.config.maxMembers ?? Infinity) - this.members.size
+    return (this.team.config.maxMembers ?? Infinity) - (this.members.size - 1)
   }
   private teamLimit() {
     const max = this.team.config.maxMembers
-    return max === undefined ? undefined : { max, used: this.members.size }
+    return max === undefined ? undefined : { max, used: this.members.size - 1 }
   }
   private quota(roles: string[]) {
     const disabled = roles.filter((id) => this.team.roles.get(id)?.config.maxMembers === 0)
@@ -168,7 +273,7 @@ export class TeamRun {
       )
     assigned.push(id)
     this.assigned.set(role, assigned)
-    this.members.set(id, { id, name, role, queue: [], running: false })
+    this.members.set(id, { id, name, role, heartbeat: new Heartbeat(), queue: [], running: false })
     this.record({
       type: 'member.created',
       role: id,
@@ -189,6 +294,24 @@ export class TeamRun {
     } catch (error) {
       this.host.log('observation failed', String(error))
     }
+  }
+  /**
+   * @spec Hosts call this only when opening a new session, before acknowledging receipt.
+   * @case id=replace-session,desc=`same member, new session`,expect=`link shared evidence without replaying prior work`
+   * @link docs/sessions.md#the-host-contract
+   */
+  newSessionPrompt(id: string, input: string) {
+    const member = this.member(id)
+    if (!member.lastWakeAt) return input
+    const { latestProgress, latestCollaboration } = member
+    return [
+      `Fresh session for ${id}. Check board_goals for current priorities. Only act on the current assignment. Verify prior effects before continuing and ask the Leader if context is missing.`,
+      latestProgress && `Your latest progress: board_read(id="${latestProgress}").`,
+      latestCollaboration && `Your latest collaboration post: board_read(id="${latestCollaboration}").`,
+      input,
+    ]
+      .filter(Boolean)
+      .join('\n')
   }
   bound(role: string, backend: string, session?: string) {
     const m = this.members.get(role)
@@ -215,14 +338,22 @@ export class TeamRun {
     m.receivedAt = new Date().toISOString()
     m.joinedAt ??= m.receivedAt
     m.lastWakeAt = m.receivedAt
+    m.heartbeat.lastActiveAt = m.receivedAt
     this.record({ type: 'member.received', role, batchId: m.batchId }, m.receivedAt)
   }
-  progress(role: string, batchId: string) {
-    const m = this.member(role)
-    if (m.fault || m.batchId !== batchId || !m.receivedAt)
+  progress(id: string, batchId: string | undefined, text?: string) {
+    const m = this.member(id)
+    if (m === this.main) {
+      if (batchId !== undefined) throw new Error('Main member has no dispatched batch')
+      return this.board.report(id, required(text, 'text'))
+    }
+    if (!batchId || m.fault || m.batchId !== batchId || !m.receivedAt)
       throw new Error('Progress requires the current received batch')
-    m.progressAt = new Date().toISOString()
-    this.record({ type: 'member.progress', role, batchId })
+    const post = text === undefined ? undefined : this.board.report(id, text)
+    m.progressAt = post?.createdAt ?? new Date().toISOString()
+    m.heartbeat.lastActiveAt = m.progressAt
+    this.record({ type: 'member.progress', role: id, batchId }, m.progressAt)
+    return post
   }
 
   /**
@@ -232,7 +363,9 @@ export class TeamRun {
    */
   fault(role: string, reason: FaultReason) {
     const m = this.member(role)
+    if (m === this.main) throw new Error('Main member is host managed')
     if (m.fault) return
+    m.heartbeat.pending = false
     const faultId = randomUUID()
     m.fault = { id: faultId, reason, batchId: m.batchId }
     this.record({ type: 'member.faulted', role, faultId, reason, batchId: m.batchId })
@@ -251,9 +384,7 @@ export class TeamRun {
     this.schedule()
   }
   get busy() {
-    return [...this.members.values()].some(
-      (m) => m.running || (!m.fault && !this.paused && m.queue.length),
-    )
+    return [...this.members.values()].some((m) => m.running || (!m.fault && m.queue.length))
   }
   get closed() {
     return this.controller.signal.aborted
@@ -269,7 +400,7 @@ export class TeamRun {
   }
   role(id: string) {
     this.open()
-    return id === 'leader' ? (this.covering ?? this.team.leader) : this.member(id).role
+    return this.member(id).role
   }
 
   /**
@@ -280,14 +411,14 @@ export class TeamRun {
     this.open()
     const role = roleId === 'leader' ? this.team.leader : this.team.roles.get(roleId)
     if (!role) throw TeamError.unknownRole(roleId)
-    this.covering = role === this.team.leader ? undefined : role
+    this.main.role = role
+    this.record({ type: 'main.cover', role: roleId })
     this.host.log('leader role', roleId)
     return role
   }
 
   delegate(roleId: string, task: string, name: string) {
     this.open()
-    if (this.paused) throw TeamError.dispatchBudget()
     const role = this.team.roles.get(roleId)
     if (!role) throw TeamError.unknownRole(roleId)
     required(task, 'task')
@@ -302,10 +433,16 @@ export class TeamRun {
   }
 
   ask(id: string, question: string) {
-    this.member(id)
+    const m = this.member(id)
+    if (m === this.main) throw new Error('Main member cannot ask itself')
+    m.heartbeat.pending = false
+    m.heartbeat.lastActiveAt = new Date().toISOString()
     const key = randomUUID()
     this.questions.set(key, { member: id, question: required(question, 'question') })
-    this.record({ type: 'question.raised', questionId: key, role: id, detail: question })
+    this.record(
+      { type: 'question.raised', questionId: key, role: id, detail: question },
+      m.heartbeat.lastActiveAt,
+    )
     this.notice(
       `${id} asks [${key}]: ${question}\nResolve it or ask the user, then call team_answer with this ID.`,
     )
@@ -313,7 +450,6 @@ export class TeamRun {
   }
   answer(key: string, text: string) {
     this.open()
-    if (this.paused) throw TeamError.dispatchBudget()
     const pending = this.questions.get(key)
     if (!pending) throw new Error('Unknown or already answered question')
     required(text, 'answer')
@@ -334,8 +470,7 @@ export class TeamRun {
       maxMembers: this.team.config.maxMembers,
       covering: this.covering?.id,
 
-      remaining: this.budget,
-      paused: this.paused,
+      loops: this.loops.pending(),
       questions: Object.fromEntries(this.questions),
       members: Array.from(this.members, ([id, m]) => ({
         id,
@@ -347,6 +482,7 @@ export class TeamRun {
         batchId: m.batchId,
         receivedAt: m.receivedAt,
         progressAt: m.progressAt,
+        ...m.heartbeat.times(),
         fault: m.fault && { ...m.fault },
         queued: m.queue.length,
         lastResult: m.lastResult,
@@ -359,11 +495,11 @@ export class TeamRun {
     this.pendingNotices.push(text)
     this.schedule()
   }
-  private enqueue(id: string, input: string, trigger: Trigger) {
+  private enqueue(id: string, input: string, trigger: Trigger, trace?: Trace) {
     const m = this.member(id)
 
     const queueId = randomUUID()
-    m.queue.push({ id: queueId, text: input })
+    m.queue.push({ id: queueId, text: input, trace })
     this.record({ type: 'member.queued', role: id, queueId, trigger })
     this.dirty = true
     this.schedule()
@@ -375,23 +511,11 @@ export class TeamRun {
       this.scheduled = false
       if (this.closed) return
       for (const m of this.members.values()) {
-        if (m.fault || m.running || !m.queue.length || this.paused) continue
-        if (this.budget === 0) {
-          this.paused = true
-          this.record({
-            type: 'budget.exhausted',
-            pending: [...this.members.values()]
-              .filter((x) => x.queue.length)
-              .map((x) => ({ role: x.id, queued: x.queue.length })),
-          })
-          this.pendingNotices.push(TeamError.dispatchBudget().message)
-          break
-        }
-        this.budget--
+        if (m.fault || m.running || !m.queue.length) continue
         m.running = true
         void this.dispatch(m, m.queue.splice(0))
       }
-      if (this.dirty && !this.paused && !this.busy) {
+      if (this.dirty && !this.busy) {
         this.dirty = false
         if (!this.questions.size && !this.pendingNotices.length)
           this.pendingNotices.push(
@@ -412,6 +536,7 @@ export class TeamRun {
   }
 
   private async dispatch(m: Member, batch: Member['queue']) {
+    m.trace = ancestry(batch)
     const id = m.id
     const input = batch.map((item) => item.text).join('\n')
     const batchId = randomUUID()
@@ -421,24 +546,33 @@ export class TeamRun {
       role: id,
       batchId,
       queueIds: batch.map((item) => item.id),
-      remaining: this.budget,
     })
-    this.host.log('dispatch', `${id}, remaining=${this.budget}`)
+    this.host.log('dispatch', id + ' batch=' + batchId)
     m.failure = undefined
     m.lastResult = undefined
     try {
       const text = await this.host.run(m.role, input, this.controller.signal, batchId, id)
       if (!this.closed) {
         m.lastResult = text
-        this.record({ type: 'member.completed', role: id, batchId, detail: text })
+        m.heartbeat.lastActiveAt = new Date().toISOString()
+        this.record(
+          { type: 'member.completed', role: id, batchId, detail: text },
+          m.heartbeat.lastActiveAt,
+        )
       }
     } catch (error) {
       if (this.closed) return
       m.failure = String(error)
-      this.record({ type: 'member.failed', role: id, batchId, detail: m.failure })
+      m.heartbeat.lastActiveAt = new Date().toISOString()
+      this.record(
+        { type: 'member.failed', role: id, batchId, detail: m.failure },
+        m.heartbeat.lastActiveAt,
+      )
       this.host.log('failed', id + ' ' + m.failure)
       this.notice(`${id} failed: ${m.failure}. Inspect team_status before continuing.`)
     } finally {
+      m.trace = undefined
+      m.heartbeat.pending = false
       m.receivedAt = undefined
       m.progressAt = undefined
       m.batchId = undefined

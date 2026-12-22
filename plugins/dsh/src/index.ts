@@ -48,7 +48,7 @@ export function apply(ctx: Context) {
   }
   function leader(agent: Agent) {
     const s = active(agent)
-    if (s.id !== 'leader') throw new Error('Only the active Leader can do this')
+    if (s.id !== 'main') throw new Error('Only the active Leader can do this')
     return s.run
   }
   async function refresh(agent: Agent) {
@@ -87,10 +87,11 @@ export function apply(ctx: Context) {
       return
     }
     const names =
-      s.id === 'leader'
+      s.id === 'main'
         ? [
             'team_exit',
             'team_status',
+            'team_resolve_loop',
             'team_cover',
             'team_delegate',
             'team_answer',
@@ -114,6 +115,7 @@ export function apply(ctx: Context) {
     writers.set(agent, tools)
     registry.set(agent, [
       ...names,
+      'team_progress',
       'board_members',
       'board_goals',
       'board_list',
@@ -188,9 +190,28 @@ export function apply(ctx: Context) {
   )
   tool(
     'team_status',
-    'Check member results, pending questions and remaining dispatch budget.',
+    'Check member results, pending questions and held subscription loops.',
     {},
     (agent) => leader(agent).status(),
+  )
+  tool(
+    'team_resolve_loop',
+    'Resume or stop one held subscription chain by its ID from team_status.loops.',
+    { id: str, action: { type: 'string', enum: ['resume', 'stop'], required: true } },
+    (agent, { id, action }) => {
+      const run = leader(agent)
+      run.resolveLoop(id, action)
+      return run.status()
+    },
+  )
+  tool(
+    'team_progress',
+    'Share a short Board update without waking subscribers. Members must pass their current batch and can omit text for liveness only. The Leader supplies text without a batch.',
+    { batch: optional, text: optional },
+    (agent, { batch, text }) => {
+      const { run, id } = active(agent)
+      return { batch, post: run.progress(id, batch, text) }
+    },
   )
   tool(
     'team_cover',
@@ -244,30 +265,36 @@ export function apply(ctx: Context) {
     'board_add_goal',
     'Append one shared goal without changing earlier entries or waking members.',
     { text: { type: 'string', required: true } },
-    (agent, { text }) => leader(agent).board.addGoal('leader', text),
+    (agent, { text }) => leader(agent).board.addGoal('main', text),
   )
   tool(
     'board_complete_goal',
     'Remove one finished goal. Copy its text and createdAt from board_goals.',
     { text: { type: 'string', required: true }, createdAt: { type: 'string', required: true } },
-    (agent, goal) => leader(agent).board.completeGoal('leader', goal),
+    (agent, goal) => leader(agent).board.completeGoal('main', goal),
   )
+  const filters = {
+    topic: optional,
+    after: optional,
+    member: optional,
+    kind: { type: 'string', enum: ['progress', 'collaboration'] },
+  } as const
   tool(
     'board_list',
-    'List topics and Board posts by optional exact topic and cursor.',
-    { topic: optional, after: optional },
+    'List Board topics and posts. Filter by topic, kind, author member ID and cursor.',
+    filters,
     (agent, args) => {
       const { run, id } = active(agent)
-      return run.board.list(id, args.topic, args.after)
+      return run.board.list(id, args.topic, args.after, undefined, args.kind, args.member)
     },
   )
   tool(
     'board_search',
-    'Search original Board posts for evidence or a task label.',
-    { query: str, topic: optional, after: optional },
+    'Search original Board posts. Filter by topic, kind, author member ID and cursor.',
+    { query: str, ...filters },
     (agent, args) => {
       const { run, id } = active(agent)
-      return run.board.list(id, args.topic, args.after, args.query)
+      return run.board.list(id, args.topic, args.after, args.query, args.kind, args.member)
     },
   )
   tool('board_read', 'Read the original Board message by ID.', { id: str }, (agent, args) => {

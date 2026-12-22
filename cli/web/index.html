@@ -32,7 +32,6 @@
           >Status<select id="status">
             <option value="">Any status</option>
             <option>No close recorded</option>
-            <option>Paused</option>
             <option>Closed</option>
           </select></label
         >
@@ -56,6 +55,11 @@
         <div id="modes" class="switch"></div>
         <input type="search" placeholder="Search…" aria-label="Filter records" />
         <select id="participant" aria-label="Participant"></select>
+        <select id="kind" aria-label="Message kind">
+          <option value="">All kinds</option>
+          <option value="progress">Progress</option>
+          <option value="collaboration">Collaboration</option>
+        </select>
         <select id="category" aria-label="Topic or relationship"></select>
         <button id="download" class="secondary">Export messages (.md) ↓</button>
       </div>

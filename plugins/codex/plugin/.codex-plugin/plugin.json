@@ -1,6 +1,6 @@
 {
   "name": "teamwork",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Delegate a goal to a Team and coordinate native Codex subagents through a shared Board.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",

@@ -28,25 +28,20 @@ async function folder(t) {
   t.after(() => rm(path, { recursive: true, force: true }))
   return path
 }
-async function setup(t, execute = async () => 'done', budget = 8, definition) {
+async function setup(t, execute = async () => 'done', definition) {
   const calls = [],
     events = [],
     notices = []
   const team = definition ?? (await loadTeam(example))
-  const run = new TeamRun(
-    team,
-    'Goal',
-    {
-      run: (role, input, signal, batch, id) => {
-        calls.push({ id, input, signal })
-        return execute(role, input, signal)
-      },
-      observe: (event) => events.push(event),
-      notify: (text) => notices.push(text),
-      log() {},
+  const run = new TeamRun(team, 'Goal', {
+    run: (role, input, signal, batch, id) => {
+      calls.push({ id, input, signal })
+      return execute(role, input, signal)
     },
-    budget,
-  )
+    observe: (event) => events.push(event),
+    notify: (text) => notices.push(text),
+    log() {},
+  })
   t.after(() => run.close())
   async function assign(...roles) {
     for (const role of roles) run.delegate(role, 'Initial assignment', role)
@@ -102,7 +97,6 @@ test('named members reuse their declaration, serialize independently and retain 
   await tick()
   assert.match(notices.shift(), /No runnable work/)
   assert.equal(run.busy, false)
-  assert.equal(run.status().remaining, 30)
   const fault = run.status().members.find((m) => m.id === api).fault
   run.recover(api, fault.id)
   await tick()
@@ -112,7 +106,6 @@ test('named members reuse their declaration, serialize independently and retain 
   await tick()
   assert.equal(events.filter((e) => e.type === 'member.created').length, 2)
   assert.equal(events.filter((e) => e.type === 'member.failed').length, 1)
-  assert.equal(run.status().remaining, 29)
   assert.match(notices.shift(), /All members are idle/)
 })
 
@@ -148,7 +141,7 @@ test('optional Team config validates both limits and changes the recorded defini
   const load = () => loadTeam({ ...example, directory })
   const baseline = await load()
   assert.deepEqual(baseline.config, {})
-  const { events } = await setup(t, undefined, 8, baseline)
+  const { events } = await setup(t, undefined, baseline)
   for (const config of [
     {},
     { maxGoals: 1 },
@@ -160,7 +153,7 @@ test('optional Team config validates both limits and changes the recorded defini
     const team = await load()
     assert.deepEqual(team.config, config)
     assert.deepEqual(team.leader.config, {})
-    const { run, events: recorded } = await setup(t, undefined, 8, team)
+    const { run, events: recorded } = await setup(t, undefined, team)
     const [summary] = summarize(recorded)
     assert.equal(summary.maxMembers, config.maxMembers)
     assert.equal(run.status().maxMembers, config.maxMembers)
@@ -193,11 +186,14 @@ test('one slot lasts from enqueue through idle, fault, answer and session replac
   const team = await loadTeam(example)
   team.config.maxMembers = 1
   team.roles.get('developer').config.maxMembers = 1
-  const { run, calls, events } = await setup(t, undefined, 8, team)
-  assert.match(guidance({ run, id: 'leader' }, ''), /developer.*maxMembers=1/)
-  assert.match(guidance({ run, id: 'leader' }, ''), /Team maxMembers=1/)
+  const { run, calls, events } = await setup(t, undefined, team)
+  assert.match(guidance({ run, id: 'main' }, ''), /developer.*maxMembers=1/)
+  assert.match(guidance({ run, id: 'main' }, ''), /Team maxMembers=1/)
   assert.throws(() => run.delegate('developer', ' ', 'other'), /task/)
-  assert.deepEqual(run.status().members, [])
+  assert.deepEqual(
+    run.status().members.map((m) => m.id),
+    ['main'],
+  )
   const api = run.delegate('developer', 'first', 'api')
   const rejectExtra = () => {
     const before = run.status(),
@@ -217,12 +213,15 @@ test('one slot lasts from enqueue through idle, fault, answer and session replac
     assert.equal(events.length, count)
   }
   rejectExtra()
-  assert.equal(run.status().members[0].state, 'queued')
-  assert.equal(run.status().members[0].name, 'api')
-  assert.deepEqual(run.board.members('leader'), [])
+  assert.equal(run.status().members[1].state, 'queued')
+  assert.equal(run.status().members[1].name, 'api')
+  assert.deepEqual(
+    run.board.members('main').map((m) => m.id),
+    ['main'],
+  )
   assert.equal(run.delegate('developer', 'next', 'api'), api)
   await tick()
-  assert.equal(run.status().members[0].state, 'idle')
+  assert.equal(run.status().members[1].state, 'idle')
   rejectExtra()
   run.bound(api, 'test', 'original')
   const question = run.ask(api, 'How?')
@@ -231,7 +230,7 @@ test('one slot lasts from enqueue through idle, fault, answer and session replac
   run.answer(question, 'like this')
   await tick()
   assert.equal(calls.length, 1)
-  run.recover(api, run.status().members[0].fault.id)
+  run.recover(api, run.status().members[1].fault.id)
   run.bound(api, 'test', 'replacement')
   await tick()
   assert.match(calls[1].input, /like this/)
@@ -240,9 +239,10 @@ test('one slot lasts from enqueue through idle, fault, answer and session replac
     [api, api],
   )
   assert.equal(events.filter((e) => e.type === 'member.created').length, 1)
-  assert.deepEqual(summarize(events)[0].roster, run.board.members('leader'))
+  const roster = run.board.members('main')
+  assert.deepEqual(summarize(events)[0].roster, roster)
   rejectExtra()
-  const { run: other } = await setup(t, undefined, 8, team)
+  const { run: other } = await setup(t, undefined, team)
   assert.equal(other.delegate('developer', 'independent', 'ui'), 'developer@ui')
 })
 
@@ -250,7 +250,7 @@ test('the first named member owns subscriptions with and without a cap', async (
   for (const limit of [2, undefined]) {
     const team = await loadTeam(example)
     if (limit) team.roles.get('reviewer').config.maxMembers = limit
-    const { run, calls, events } = await setup(t, undefined, 8, team)
+    const { run, calls, events } = await setup(t, undefined, team)
     const first = run.delegate('reviewer', 'API', 'api')
     const second = run.delegate('reviewer', 'UI', 'ui')
     if (limit) assert.throws(() => run.delegate('reviewer', 'third', 'reviewer'), /maxMembers=2/)
@@ -273,7 +273,7 @@ test('the first named member owns subscriptions with and without a cap', async (
       [first],
     )
     assert.deepEqual(
-      replay.roles.filter((r) => r.id !== 'leader').map((r) => r.id),
+      replay.roles.map((r) => r.id),
       run.status().members.map((m) => m.id),
     )
     assert.equal(replay.roles.find((r) => r.id === first).maxMembers, limit)
@@ -286,16 +286,16 @@ test('a post reaches existing subscribers and leaves scarce slots for the Leader
   for (const id of ['verifier', 'existing']) team.roles.set(id, { ...reviewer, id, writers: new Map() })
   team.leader.subscribe.push('changes.ready')
   team.config.maxMembers = 3
-  const { run, calls, notices, events, assign } = await setup(t, undefined, 8, team)
+  const { run, calls, notices, events, assign } = await setup(t, undefined, team)
   await assign('developer', 'existing')
   const post = run.board.publish('developer', 'submit-change', { text: 'patch' })
   await tick()
-  assert.equal(run.status().members.length, 2)
+  assert.equal(run.status().members.length, 3)
   assert.deepEqual(
     calls.map((call) => call.id),
     ['existing'],
   )
-  assert.equal(run.board.read('leader', post.id).input.text, 'patch')
+  assert.equal(run.board.read('main', post.id).input.text, 'patch')
   const matching = notices.filter((notice) => notice.includes(post.id))
   assert.equal(matching.length, 1)
   assert.match(matching[0], /Matching roles: leader, reviewer, verifier/)
@@ -304,12 +304,12 @@ test('a post reaches existing subscribers and leaves scarce slots for the Leader
   run.delegate('verifier', 'verify', 'api')
   assert.throws(() => run.delegate('reviewer', 'no room', 'api'), /Team maxMembers=3/)
 
-  const full = await setup(t, undefined, 8, { ...team, config: { maxMembers: 4 } })
+  const full = await setup(t, undefined, { ...team, config: { maxMembers: 4 } })
   await full.assign('developer', 'existing')
   for (const text of ['initial', 'follow-up']) {
     const post = full.run.board.publish('developer', 'submit-change', { text })
     await tick()
-    assert.equal(full.run.status().members.length, 4)
+    assert.equal(full.run.status().members.length, 5)
     assert.deepEqual(
       full.calls.filter((c) => c.input.includes(post.id)).map((c) => c.id),
       ['existing', 'reviewer', 'verifier'],
@@ -335,27 +335,27 @@ test('zero Team capacity routes each matching role to one Leader notice without 
   const approve = reviewer.writers.get('approve')
   team.leader.writers.set('announce', { ...approve, topic: 'work.started' })
   developer.subscribe.push('work.started')
-  const { run, calls, notices, events } = await setup(t, undefined, 8, team)
+  const { run, calls, notices, events } = await setup(t, undefined, team)
   assert.equal(run.status().covering, undefined)
   assert.throws(() => run.delegate('developer', 'write', 'api'), /maxMembers=0.*team_cover/)
-  assert.throws(() => run.board.publish('leader', 'submit-change', { text: 'patch' }), /cannot write/)
-  const start = run.board.publish('leader', 'announce', { text: 'start' })
+  assert.throws(() => run.board.publish('main', 'submit-change', { text: 'patch' }), /cannot write/)
+  const start = run.board.publish('main', 'announce', { text: 'start' })
   assert.equal(start.asRole, undefined)
   await tick()
   assert.match(notices.shift(), /Matching roles: developer/)
   assert.equal(run.status().covering, undefined)
   assert.equal(run.cover('developer'), developer)
   const reference = /Role reference for temporary coverage/
-  assert.match(guidance({ run, id: 'leader' }, ''), reference)
+  assert.match(guidance({ run, id: 'main' }, ''), reference)
 
   assert.throws(() => run.delegate('developer', 'write', 'api'), /maxMembers=0.*team_cover/)
-  assert.throws(() => run.board.publish('leader', 'announce', { text: 'start' }), /cannot write/)
-  assert.throws(() => run.board.publish('leader', 'approve', { text: 'ok' }), /cannot write/)
-  const post = run.board.publish('leader', 'submit-change', { text: 'patch' })
+  assert.throws(() => run.board.publish('main', 'announce', { text: 'start' }), /cannot write/)
+  assert.throws(() => run.board.publish('main', 'approve', { text: 'ok' }), /cannot write/)
+  const post = run.board.publish('main', 'submit-change', { text: 'patch' })
   await tick()
-  assert.equal(post.by, 'leader')
+  assert.equal(post.by, 'main')
   assert.equal(post.asRole, 'developer')
-  assert.equal(run.board.read('leader', post.id).asRole, 'developer')
+  assert.equal(run.board.read('main', post.id).asRole, 'developer')
   assert.equal(run.status().covering, 'developer')
   assert.equal(notices.length, 1)
   assert.match(
@@ -363,32 +363,34 @@ test('zero Team capacity routes each matching role to one Leader notice without 
     /Matching roles: leader, reviewer\. .*MEMBER_QUOTA_EXCEEDED.*Team maxMembers=0/,
   )
   const recorded = events.find((event) => event.postId === post.id)
-  assert.equal(recorded.role, 'leader')
+  assert.equal(recorded.role, 'main')
   assert.equal(recorded.asRole, 'developer')
-  assert.deepEqual(recorded.subscribers, ['leader'])
+  assert.deepEqual(recorded.subscribers, ['main'])
   assert.equal(run.cover('leader'), team.leader)
-  assert.doesNotMatch(guidance({ run, id: 'leader' }, ''), reference)
-  assert.throws(() => run.board.publish('leader', 'submit-change', { text: 'patch' }), /cannot write/)
-  assert.deepEqual(run.status().members, [])
-  assert.equal(run.status().remaining, 8)
+  assert.doesNotMatch(guidance({ run, id: 'main' }, ''), reference)
+  assert.throws(() => run.board.publish('main', 'submit-change', { text: 'patch' }), /cannot write/)
+  assert.deepEqual(
+    run.status().members.map((m) => m.id),
+    ['main'],
+  )
   assert.deepEqual(calls, [])
 })
 
 test('temporary coverage ends on return and never steals an assigned subscription', async (t) => {
   const team = await loadTeam(example)
   team.config.maxMembers = 2
-  const { run, calls, notices, assign } = await setup(t, undefined, 8, team)
+  const { run, calls, notices, assign } = await setup(t, undefined, team)
   await assign('developer')
   assert.throws(() => run.cover('missing'), { code: 'UNKNOWN_ROLE' })
   run.cover('reviewer')
-  assert.deepEqual(run.board.list('leader').subscriptions, ['changes.ready'])
+  assert.deepEqual(run.board.list('main').subscriptions, ['changes.ready'])
   const publish = () => run.board.publish('developer', 'submit-change', { text: 'patch' })
   publish()
   await tick()
   assert.match(notices.shift(), /Matching roles: reviewer/)
   assert.deepEqual(calls, [])
   run.cover('leader')
-  assert.deepEqual(run.board.list('leader').subscriptions, [])
+  assert.deepEqual(run.board.list('main').subscriptions, [])
   const post = publish()
   await tick()
   assert.equal(calls[0].id, 'reviewer')
@@ -397,7 +399,7 @@ test('temporary coverage ends on return and never steals an assigned subscriptio
   publish()
   await tick()
   assert.equal(calls[1].id, 'reviewer')
-  assert.deepEqual(run.board.list('leader').subscriptions, [])
+  assert.deepEqual(run.board.list('main').subscriptions, [])
   run.close()
   assert.throws(() => run.cover('leader'), /abort/i)
 })
@@ -405,7 +407,7 @@ test('temporary coverage ends on return and never steals an assigned subscriptio
 test('a zero role limit requires coverage even with free Team slots', async (t) => {
   const team = await loadTeam(example)
   team.roles.get('reviewer').config.maxMembers = 0
-  const { run, notices, calls, assign } = await setup(t, undefined, 8, team)
+  const { run, notices, calls, assign } = await setup(t, undefined, team)
   await assign('developer')
   assert.equal(run.status().covering, undefined)
   run.board.publish('developer', 'submit-change', { text: 'patch' })
@@ -421,14 +423,14 @@ test('a zero role limit requires coverage even with free Team slots', async (t) 
 test('a subscription can reserve the first slot and its role name remains reusable', async (t) => {
   const team = await loadTeam(example)
   team.roles.get('reviewer').config.maxMembers = 1
-  const { run, calls } = await setup(t, undefined, 8, team)
+  const { run, calls } = await setup(t, undefined, team)
   const author = run.delegate('developer', 'write', 'api')
   assert.throws(() => run.board.publish(author, 'submit-change', {}))
-  assert.equal(run.status().members.length, 1)
+  assert.equal(run.status().members.length, 2)
   const post = run.board.publish(author, 'submit-change', { text: 'patch' })
   assert.throws(() => run.delegate('reviewer', 'another', 'api'), /maxMembers=1/)
   assert.equal(run.delegate('reviewer', 'continue', 'reviewer'), 'reviewer')
-  assert.equal(run.status().members[1].name, 'reviewer')
+  assert.equal(run.status().members[2].name, 'reviewer')
   await tick()
   assert.deepEqual(
     calls.map((c) => c.id),
@@ -478,6 +480,7 @@ test('plain 0.3 roles, warnings, malformed Teams and invalid subscriptions', asy
   for (const head of [
     'roles: []',
     'roles: [leader]',
+    'roles: [main]',
     'roles: [x,x]',
     valid + '\nspec: "2"',
     valid + '\nname: other',
@@ -517,11 +520,11 @@ test('plain 0.3 roles, warnings, malformed Teams and invalid subscriptions', asy
     assert.deepEqual(role.subscribe, [])
     assert.deepEqual(role.config, {})
   }
-  const { run } = await setup(t, undefined, 8, team)
+  const { run } = await setup(t, undefined, team)
   run.delegate('writer', 'task', 'writer')
   run.bound('writer', 'test')
   assert.equal(run.board.goals('writer')[0].text, run.goal)
-  assert.equal(run.board.members('writer')[0].id, 'writer')
+  assert.equal(run.board.members('writer')[1].id, 'writer')
   await define(valid + '\nsubscribe: [notes.created]')
   await assert.rejects(load(), /no writer for notes.created/)
 })
@@ -540,10 +543,10 @@ test('validate local definitions, one writer per topic, authority and role confi
     model: 'small',
     maxMembers: 1,
   })
-  const { run } = await setup(t, undefined, 8, team)
+  const { run } = await setup(t, undefined, team)
   run.delegate('developer', 'test', 'developer')
   run.delegate('reviewer', 'test', 'reviewer')
-  for (const id of ['leader', 'reviewer', 'developer'])
+  for (const id of ['main', 'reviewer', 'developer'])
     assert.match(guidance({ run, id }, ''), /Ask before publishing/)
   await writeFile(join(role, 'config.json'), '{"command":"untrusted"}')
   await assert.rejects(load(), /config.json.*command/)
@@ -569,13 +572,13 @@ test('equal goal text within a clock tick still identifies one entry after compl
   t.mock.timers.enable({ apis: ['Date'] })
   const { run } = await setup(t)
   const { board } = run
-  const first = board.addGoal('leader', 'check')
-  const last = board.addGoal('leader', 'check')
+  const first = board.addGoal('main', 'check')
+  const last = board.addGoal('main', 'check')
   assert.notEqual(first.createdAt, last.createdAt)
-  board.completeGoal('leader', last)
-  const next = board.addGoal('leader', 'check')
-  assert.throws(() => board.completeGoal('leader', last), { code: 'UNKNOWN_GOAL' })
-  assert.deepEqual(board.goals('leader').slice(1), [first, next])
+  board.completeGoal('main', last)
+  const next = board.addGoal('main', 'check')
+  assert.throws(() => board.completeGoal('main', last), { code: 'UNKNOWN_GOAL' })
+  assert.deepEqual(board.goals('main').slice(1), [first, next])
 })
 
 test('goals are private to one activation and only the Leader can add or complete them', async (t) => {
@@ -592,21 +595,21 @@ test('goals are private to one activation and only the Leader can add or complet
   assert.throws(() => board.addGoal('developer', 'edit'), /Leader/)
   assert.throws(() => board.completeGoal('developer', initial), /Leader/)
   for (const invalid of ['', null, [], '  '])
-    assert.throws(() => board.addGoal('leader', invalid), /Expected/)
-  const more = ['verify', 'report', 'check CI', 'review'].map((text) => board.addGoal('leader', text))
+    assert.throws(() => board.addGoal('main', invalid), /Expected/)
+  const more = ['verify', 'report', 'check CI', 'review'].map((text) => board.addGoal('main', text))
   board.goals('developer')[0].text = 'mutated'
-  assert.throws(() => board.addGoal('leader', 'extra'), { code: 'GOAL_QUOTA_EXCEEDED' })
+  assert.throws(() => board.addGoal('main', 'extra'), { code: 'GOAL_QUOTA_EXCEEDED' })
   assert.deepEqual(board.goals('reviewer'), [initial, ...more])
-  assert.deepEqual(board.completeGoal('leader', more[1]), more[1])
-  assert.throws(() => board.completeGoal('leader', more[1]), { code: 'UNKNOWN_GOAL' })
-  const extra = board.addGoal('leader', 'extra')
+  assert.deepEqual(board.completeGoal('main', more[1]), more[1])
+  assert.throws(() => board.completeGoal('main', more[1]), { code: 'UNKNOWN_GOAL' })
+  const extra = board.addGoal('main', 'extra')
   assert.deepEqual(board.goals('reviewer'), [initial, more[0], more[2], more[3], extra])
   assert.deepEqual(
-    other.run.board.goals('leader').map((g) => g.text),
+    other.run.board.goals('main').map((g) => g.text),
     ['Goal'],
   )
-  assert.deepEqual(board.list('leader').messages, [])
-  assert.match(guidance({ run, id: 'leader' }, ''), /board_add_goal/)
+  assert.deepEqual(board.list('main').messages, [])
+  assert.match(guidance({ run, id: 'main' }, ''), /board_add_goal/)
   const instructions = guidance({ run, id: 'developer' }, '')
   assert.match(instructions, /board_members.*board_goals/)
   assert.doesNotMatch(instructions, /board_add_goal/)
@@ -614,33 +617,33 @@ test('goals are private to one activation and only the Leader can add or complet
   assert.deepEqual(calls, [])
   assert.deepEqual(notices, [])
   run.close()
-  assert.throws(() => board.addGoal('leader', 'late'), /abort/i)
-  assert.throws(() => board.goals('leader'), /abort/i)
-  assert.throws(() => board.members('leader'), /abort/i)
+  assert.throws(() => board.addGoal('main', 'late'), /abort/i)
+  assert.throws(() => board.goals('main'), /abort/i)
+  assert.throws(() => board.members('main'), /abort/i)
 })
 
 test('read history without grants or side effects, reject unauthorized and invalid writes', async (t) => {
   const { run, calls, assign } = await setup(t)
   await assign('developer', 'reviewer')
   const b = run.board
-  assert.throws(() => b.publish('leader', 'approve', { text: 'forged' }), /cannot write/)
+  assert.throws(() => b.publish('main', 'approve', { text: 'forged' }), /cannot write/)
   for (const input of [{}, { text: '' }, { text: 'ok', topic: 'other' }])
     assert.throws(() => b.publish('developer', 'submit-change', input))
-  assert.deepEqual(b.list('leader').messages, [])
+  assert.deepEqual(b.list('main').messages, [])
   const post = b.publish('reviewer', 'approve', { text: 'Original wording' })
   post.input.text = 'changed'
-  const result = b.list('leader', undefined, undefined, 'original')
+  const result = b.list('main', undefined, undefined, 'original')
   assert.equal(result.messages[0].input.text, 'Original wording')
   assert.deepEqual(b.read('developer', post.id), result.messages[0])
   for (let i = 0; i < 30; i++) b.publish('reviewer', 'approve', { text: 'item ' + i })
-  const first = b.list('leader')
+  const first = b.list('main')
   assert.equal(first.messages.length, 30)
   assert.equal(b.list('developer', undefined, first.cursor).messages.length, 1)
   await tick()
   assert.deepEqual(calls, [])
   const other = await setup(t)
-  assert.throws(() => other.run.board.read('leader', post.id), /Unknown/)
-  assert.throws(() => other.run.board.list('leader', undefined, first.cursor), /cursor/)
+  assert.throws(() => other.run.board.read('main', post.id), /Unknown/)
+  assert.throws(() => other.run.board.list('main', undefined, first.cursor), /cursor/)
 })
 
 test('only exact subscribers wake and busy members keep every message reference', async (t) => {
@@ -718,23 +721,41 @@ test('closing cancels work and suppresses late results', async (t) => {
   assert.deepEqual(notices, [])
   assert.throws(() => run.board.publish('developer', 'submit-change', { text: 'late' }), /abort/i)
 })
-test('failure and exhausted budget reach the Leader without an event loop', async (t) => {
-  const { run, notices, calls } = await setup(
-    t,
-    async () => {
-      throw new Error('lost session')
-    },
-    1,
-  )
-  run.delegate('developer', 'task', 'developer')
+test('replacement sessions get only the latest Board references for their own member', async (t) => {
+  const { run, events } = await setup(t)
+  const api = run.delegate('developer', 'private task', 'api')
+  const ui = run.delegate('developer', 'separate work', 'ui')
+  assert.equal(run.newSessionPrompt(api, 'first'), 'first')
+  // Simulate pickup before a rebind. Board references are independent of turn completion.
+  await Promise.resolve()
+  run.received(api)
+  const older = run.board.report(api, 'old report')
+  const change = run.board.publish(api, 'submit-change', { text: 'patch body' })
+  const report = run.board.report(api, 'new report')
+  const other = run.board.report(ui, 'other report')
+  const count = events.length
+  const prompt = run.newSessionPrompt(api, 'continue')
+  assert.equal(events.length, count)
+  assert.ok(prompt.includes(report.id) && prompt.includes(change.id))
+  assert.ok(!prompt.includes(older.id) && !prompt.includes(other.id))
+  assert.doesNotMatch(prompt, /private task|patch body|report/)
+  assert.match(prompt, /board_goals.*\n.*board_read.*\n.*board_read.*\ncontinue$/)
+  assert.equal(run.newSessionPrompt(ui, 'first'), 'first')
   await tick()
+})
+
+test('a failure and many independent turns leave dispatch available', async (t) => {
+  const { run, notices, calls } = await setup(t, async () => {
+    if (calls.length === 1) throw new Error('lost session')
+    return 'done'
+  })
+  for (let i = 0; i < 40; i++) {
+    run.delegate('developer', 'independent task ' + i, 'developer')
+    await tick()
+  }
   assert.match(notices[0], /lost session/)
-  run.delegate('developer', 'another task', 'developer')
-  await tick()
-  assert.equal(calls.length, 1)
-  assert.equal(run.status().paused, true)
-  assert.match(notices[1], /DISPATCH_BUDGET_EXHAUSTED.*budget exhausted/)
-  assert.throws(() => run.delegate('developer', 'again', 'api'), { code: 'DISPATCH_BUDGET_EXHAUSTED' })
+  assert.equal(calls.length, 40)
+  assert.deepEqual(run.status().loops, [])
 })
 
 test('a self-subscribed role excludes only the author and reads never wake members', async (t) => {
@@ -742,19 +763,20 @@ test('a self-subscribed role excludes only the author and reads never wake membe
   const reviewer = team.roles.get('reviewer')
   reviewer.subscribe.push('reviews.approved')
   reviewer.config.maxMembers = 2
-  const { run, calls, events } = await setup(t, undefined, 8, team)
+  const { run, calls, events } = await setup(t, undefined, team)
   const first = run.delegate('reviewer', 'check API', 'api')
   const second = run.delegate('reviewer', 'check UI', 'ui')
   await tick()
-  const idle = run.status()
+  const states = () => run.status().members.map(({ id, state }) => [id, state])
+  const idle = states()
   const own = run.board.publish(first, 'approve', { text: 'first' })
-  run.board.read('leader', own.id)
+  run.board.read('main', own.id)
   assert.deepEqual(run.board.list(first).subscriptions, reviewer.subscribe)
   assert.deepEqual(run.board.list(second).subscriptions, [])
-  assert.deepEqual(run.board.list('leader').subscriptions, [])
+  assert.deepEqual(run.board.list('main').subscriptions, [])
   assert.throws(() => run.board.list('reviewer'), { code: 'UNKNOWN_MEMBER' })
   await tick()
-  assert.deepEqual(run.status(), idle)
+  assert.deepEqual(states(), idle)
   assert.equal(calls.length, 2)
   const peer = run.board.publish(second, 'approve', { text: 'second' })
   await tick()
@@ -766,4 +788,146 @@ test('a self-subscribed role excludes only the author and reads never wake membe
     events.filter((e) => e.type === 'board.published').map((e) => e.subscribers),
     [[], [first]],
   )
+})
+
+test('main joins immediately and retains its identity and review duty during coverage', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+  const { run, notices, calls, events } = await setup(t)
+  const [main] = run.board.members('main')
+  assert.equal(main.role, 'leader')
+  run.cover('developer')
+  const [acting] = run.board.members('main')
+  assert.equal(acting.id, 'main')
+  assert.equal(acting.role, 'developer')
+  assert.equal(acting.joinedAt, main.joinedAt)
+  t.mock.timers.tick(9 * 60_000)
+  run.userInput()
+  const post = run.progress('main', undefined, 'Reading the diff')
+  assert.equal(post.asRole, 'developer')
+  assert.equal(post.by, 'main')
+  t.mock.timers.tick(60_000)
+  assert.equal(notices.length, 1)
+  assert.equal(run.mainReminderDue, true)
+  assert.match(notices[0], /review open goals/)
+  assert.equal(run.status().covering, 'developer')
+  run.cover('leader')
+  const [goal] = run.board.goals('main')
+  assert.equal(run.mainReminderDue, false)
+  run.board.completeGoal('main', goal)
+  t.mock.timers.tick(60 * 60_000)
+  assert.equal(notices.length, 1)
+  assert.equal(calls.length, 0)
+  assert.equal(events.filter((e) => e.type === 'member.heartbeat').length, 1)
+  run.close()
+  t.mock.timers.tick(60 * 60_000)
+  assert.equal(notices.length, 1)
+})
+
+test('progress is shared without wakeups, liveness and Board reads never replace a report', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+  const work = Promise.withResolvers()
+  const { run, events, calls } = await setup(t, () => work.promise)
+  const id = run.delegate('developer', 'write', 'api')
+  await tick()
+  const batch = run.status().members[1].batchId
+  assert.throws(() => run.progress(id, batch, 'before pickup'), /received/)
+  run.received(id)
+  t.mock.timers.tick(9 * 60_000)
+  run.progress(id, batch)
+  run.board.goals(id)
+  run.board.members('main')
+  t.mock.timers.tick(60_000)
+  assert.equal(run.mainReminderDue, false)
+  t.mock.timers.tick(10 * 60_000)
+  const beats = () => events.filter((e) => e.role === id && e.type === 'member.heartbeat')
+  assert.equal(beats().length, 1)
+  assert.match(run.takeReminder(id), /team_progress/)
+  assert.equal(run.takeReminder(id), undefined)
+  t.mock.timers.tick(60_000)
+  assert.throws(() => run.progress(id, 'stale', 'not shared'), /received/)
+  const post = run.progress(id, batch, 'Checking tests')
+  assert.equal(post.kind, 'progress')
+  assert.equal(post.createdAt, run.board.members('main')[1].lastProgressAt)
+  assert.equal(post.input.text, 'Checking tests')
+  run.progress('main', undefined, 'Reviewing tests')
+  assert.deepEqual(run.board.list('main', undefined, undefined, 'tests', 'progress', id).messages, [
+    post,
+  ])
+  assert.deepEqual(run.board.list(id, undefined, undefined, undefined, 'collaboration').messages, [])
+  assert.ok(events.filter((e) => e.type === 'board.published').every((e) => e.subscribers.length === 0))
+  t.mock.timers.tick(9 * 60_000)
+  assert.equal(beats().length, 1)
+  t.mock.timers.tick(60_000)
+  assert.equal(beats().length, 2)
+  run.progress(id, batch, 'Tests passed')
+  assert.equal(run.takeReminder(id), undefined)
+  run.ask(id, 'Publish?')
+  t.mock.timers.tick(20 * 60_000)
+  assert.equal(beats().length, 2)
+  work.resolve('ready')
+  await tick()
+  assert.equal(calls.length, 1)
+  assert.throws(() => run.progress(id, batch, 'late'), /received/)
+})
+
+test('a held notification preserves evidence and isolates other tasks, resume and stop are explicit', async (t) => {
+  let relay = true
+  const { run, notices, events, calls } = await setup(t, (role) => {
+    if (relay)
+      run.board.publish(role.id, role.id === 'developer' ? 'submit-change' : 'request-changes', {
+        text: 'check',
+      })
+    return 'done'
+  })
+  run.delegate('developer', 'begin', 'developer')
+  await tick()
+  assert.equal(calls.length, 9)
+  assert.equal(events.filter((e) => e.type === 'loop.warning').length, 2)
+  assert.ok(notices.some((n) => n.includes('SUSPECTED_LOOP')))
+  const [held] = run.status().loops
+  assert.equal(held.repetitions, 5)
+  assert.equal(held.to, 'reviewer')
+  assert.equal(run.board.read('main', held.postId).kind, 'collaboration')
+  assert.equal(run.busy, false)
+  relay = false
+  run.delegate('reviewer', 'another task', 'reviewer')
+  await tick()
+  assert.equal(calls.at(-1).input, 'Leader assignment: another task')
+  run.resolveLoop(held.id, 'resume')
+  await tick()
+  assert.ok(calls.at(-1).input.includes(held.postId))
+  assert.throws(() => run.resolveLoop(held.id, 'resume'), { code: 'UNKNOWN_LOOP' })
+  relay = true
+  run.delegate('developer', 'new task', 'developer')
+  await tick()
+  const [again] = run.status().loops
+  assert.notEqual(held.id, again.id)
+  const count = calls.length
+  run.resolveLoop(again.id, 'stop')
+  await tick()
+  assert.equal(calls.length, count)
+  assert.deepEqual(run.status().loops, [])
+  assert.ok(run.board.read('main', again.postId))
+})
+
+test('fan-in never sums sibling edges, and a path of 20 distinct hops pauses', async (t) => {
+  const { LoopGuard, ancestry } = await import('../dist/runtime/loop-guard.js')
+  const events = []
+  const guard = new LoopGuard((action, loop) => events.push({ action, ...loop }))
+  let trace
+  for (let i = 1; i <= 20; i++) {
+    const next = () =>
+      guard.follow(
+        trace,
+        'worker' + i,
+        { kind: 'subscription', postId: 'p' + i, by: 'worker' + (i - 1), topic: 'next' },
+        'notice',
+      )
+    const peers = Array.from({ length: 6 }, () => ({ trace: next() }))
+    if (i === 20) break
+    trace = ancestry(peers)
+    assert.equal(trace.depth, i)
+    assert.equal(Math.max(...trace.counts.values()), 1)
+  }
+  assert.ok(events.length > 0 && events.every((e) => e.action === 'paused' && e.depth === 20))
 })

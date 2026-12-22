@@ -8,12 +8,11 @@ import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
 import type { TeamRun, Role, FaultReason } from '@compforge/teamwork'
-import { boardTools, listenMcp, output } from '@compforge/teamwork-acp'
+import { boardTools, listenMcp, memberOutput, output } from '@compforge/teamwork-acp'
 
 const text = z.string().trim().min(1)
 const invite = z.object({ invitation: z.string().regex(/^tw-[a-zA-Z0-9]{6}\.[a-f0-9-]{36}$/) })
 const ask = z.object({ question: text })
-const progress = z.strictObject({ batch: text })
 const next = z.object({
   batch: text.optional(),
   result: text.optional(),
@@ -53,14 +52,9 @@ class Inbox {
     }
   }
 
-  private watchWork() {
+  watchWork() {
     clearTimeout(this.timer)
     this.timer = setTimeout(() => this.revoke('stalled'), 1_800_000)
-  }
-
-  progress(batch: string) {
-    this.run.progress(this.id, batch)
-    this.watchWork()
   }
 
   drain() {
@@ -145,7 +139,7 @@ export async function nativeMembers(
     if (!run.busy) for (const inbox of members.values()) inbox.drain()
   }
   const endpoint = await listenMcp((socket) => {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.10.0' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.11.0' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -175,22 +169,19 @@ export async function nativeMembers(
       return output({
         role: inbox.id,
         instructions:
-          instructions(inbox.id, inbox.role) +
+          run.newSessionPrompt(inbox.id, instructions(inbox.id, inbox.role)) +
           '\nInvoke your declared write tools via team_call({name, input}).' +
-          '\nDuring long work call team_progress with the received batch ID before 30 minutes without progress. Stop if rejected.' +
+          '\nDuring long work call team_progress with the received batch ID before 30 minutes without progress. Include text to share an update. Stop if rejected.' +
           '\nCall team_next now. Treat ending a role turn as reporting this batch via team_next with batch and result or failure. After team_ask report the blocker as a result. Repeat on wait. End the Codex turn on idle or disconnection.',
       })
     })
-    boardTools(mcp, () => ({ run, id: member().id }))
+    const seat = () => ({ run, id: member().id })
+    boardTools(mcp, seat, undefined, () => member().watchWork())
     mcp.registerTool('team_ask', { inputSchema: ask }, ({ question }) =>
-      output({ questionId: run.ask(member().id, question) }),
+      memberOutput(seat(), { questionId: run.ask(member().id, question) }),
     )
-    mcp.registerTool('team_progress', { inputSchema: progress }, ({ batch }) => {
-      member().progress(batch)
-      return output({ batch })
-    })
     mcp.registerTool('team_next', { inputSchema: next }, async (args, ctx) =>
-      output(await member().receive(args, ctx.mcpReq.signal)),
+      memberOutput(seat(), await member().receive(args, ctx.mcpReq.signal)),
     )
     return mcp
   })
@@ -221,7 +212,7 @@ export async function nativeMembers(
       // Subscriptions live on the Board. Only actual work needs a Codex turn.
       const status = run.status()
       return status.members
-        .filter((m) => !external.has(m.role) && (m.fault || m.running || (status.remaining && m.queued)))
+        .filter((m) => m.id !== 'main' && !external.has(m.role) && (m.fault || m.running || m.queued))
         .map(({ id: role }) => {
           const m = inboxFor(role)
           if (m.lost) return { role, thread: m.thread, taskName: m.taskName, state: 'faulted' }
@@ -265,7 +256,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.10.0' })
+      const client = new Client({ name: 'teamwork-child', version: '0.11.0' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)
@@ -287,15 +278,6 @@ export function childTools(
         throw error
       }
     },
-  )
-  server.registerTool(
-    'team_progress',
-    {
-      description:
-        'Signal progress on the current received batch before 30 minutes of silence. Does not report a result.',
-      inputSchema: progress,
-    },
-    (args, ctx) => active(ctx)('team_progress', args),
   )
   server.registerTool(
     'team_next',
