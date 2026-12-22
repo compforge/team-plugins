@@ -37,7 +37,10 @@ export function boardTools(
   )
   mcp.registerTool(
     'board_goals',
-    { description: 'Read the current near-term goals.', inputSchema: z.strictObject({}) },
+    {
+      description: 'Read open goals in creation order. Several can apply at once.',
+      inputSchema: z.strictObject({}),
+    },
     (args, ctx) => call(ctx, 'board_goals', args, ({ run, id }) => ({ goals: run.board.goals(id) })),
   )
   const filters = { topic: opt, after: opt }

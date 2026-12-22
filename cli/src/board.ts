@@ -53,7 +53,7 @@ export function markdown(entries: Entry[]) {
   const lines = ['# Teamwork Board', '']
   for (const e of entries) {
     lines.push(
-      '## ' + e.time + ' · ' + e.role + ' · ' + e.topic,
+      '## ' + e.time + ' · ' + e.role + (e.asRole ? ' as ' + e.asRole : '') + ' · ' + e.topic,
       '',
       [
         e.team ?? 'Unknown',

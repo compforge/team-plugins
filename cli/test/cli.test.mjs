@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -22,6 +22,13 @@ test('list discovers Teams without loading roles, validate checks their definiti
   assert.equal(valid.status, 0, valid.stderr)
   assert.match(valid.stdout, /patch-review .*2 roles/)
 
+  const config = join(cwd, team, 'config.json')
+  writeFileSync(config, '{"maxMembers":-1}')
+  const badConfig = run('validate', team)
+  assert.equal(badConfig.status, 1)
+  assert.match(badConfig.stderr, /config.json.*maxMembers/)
+  writeFileSync(config, '{"maxMembers":0,"maxGoals":2}')
+  assert.match(run('validate', team).stdout, /2 roles, maxMembers=0, maxGoals=2/)
   rmSync(join(cwd, team, 'roles/reviewer/ROLE.md'))
   const list = run('list')
   assert.equal(list.status, 0, list.stderr)
@@ -29,5 +36,14 @@ test('list discovers Teams without loading roles, validate checks their definiti
   const invalid = run('validate', team)
   assert.equal(invalid.status, 1)
   assert.match(invalid.stderr, /reviewer.*ROLE.md/)
+  writeFileSync(
+    join(cwd, team, 'TEAM.md'),
+    '---\nname: patch-review\ndescription: Simple check\nroles: [developer]\n---\nInspect changes.',
+  )
+  writeFileSync(
+    join(cwd, team, 'roles/developer/ROLE.md'),
+    '---\ndescription: Inspect\n---\nInspect changes.',
+  )
+  assert.match(run('validate', team).stdout, /1 role, maxMembers=0/)
   assert.equal(run('validate').status, 2)
 })

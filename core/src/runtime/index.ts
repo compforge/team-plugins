@@ -5,6 +5,7 @@ import {
   type TeamEvent,
   type Trigger,
 } from '../observation/events.js'
+import { TeamError } from '../errors.js'
 import { randomUUID } from 'node:crypto'
 import { TeamBoard, memberState, type BoardMember } from '../board/index.js'
 import { required, type Team, type Role } from '../loader/index.js'
@@ -16,6 +17,11 @@ export interface Host {
   notify(input: string): void
   log(event: string, detail: string): void
 }
+
+export function delegationDisabled(team: Team, role: Role) {
+  return role !== team.leader && (team.config.maxMembers === 0 || role.config.maxMembers === 0)
+}
+
 interface Question {
   member: string
   question: string
@@ -48,6 +54,7 @@ export class TeamRun {
   private readonly assigned = new Map<Role, string[]>()
   private readonly questions = new Map<string, Question>()
   private readonly controller = new AbortController()
+  private covering?: Role
   private budget: number
   private paused = false
   private dirty = false
@@ -68,12 +75,25 @@ export class TeamRun {
       this.controller.signal,
       (id) => this.role(id),
       () => this.roster(),
-      (role) =>
-        role === team.leader ? 'leader' : (this.assigned.get(role)?.[0] ?? this.reserve(role, role.id)),
-      (id, post) => {
-        const hint = `${post.by} published ${post.topic}. Read it via board_read(id="${post.id}").`
-        if (id === 'leader') this.notice(hint)
-        else
+      (role) => {
+        if (role === team.leader) return 'leader'
+        const first = this.assigned.get(role)?.[0]
+        if (first) return first
+        if (role === this.covering || delegationDisabled(team, role)) return 'leader'
+      },
+      (missing) => {
+        // Leave allocation to the Leader when only some new subscribers would fit.
+        if (missing.length > this.freeSlots()) return
+        for (const role of missing) this.reserve(role, role.id)
+      },
+      (id, post, roles) => {
+        const author = post.asRole ? `leader as ${post.asRole}` : post.by
+        const hint = `${author} published ${post.topic}. Read it via board_read(id="${post.id}").`
+        if (id === 'leader') {
+          const blocked = roles.filter((role) => role !== 'leader' && role !== this.covering?.id)
+          const reason = blocked.length ? ' ' + this.quota(blocked) : ''
+          this.notice(`${hint} Matching roles: ${roles.join(', ')}.${reason}`)
+        } else
           this.enqueue(id, hint, {
             kind: 'subscription',
             postId: post.id,
@@ -81,15 +101,16 @@ export class TeamRun {
             topic: post.topic,
           })
       },
-      (event) =>
+      (event, time) =>
         this.record(
-          event.type === 'board.goals'
+          event.type === 'board.goal_added' || event.type === 'board.goal_completed'
             ? event
             : { ...event, batchId: this.members.get(event.role)?.batchId },
+          time,
         ),
     )
     if (host.observe) this.record(activationEvent(team, limit))
-    this.board.updateGoals('leader', [goal])
+    this.board.addGoal('leader', goal)
   }
   /**
    * @spec A binding or receipt admits a member. Only receipt advances its last wake time.
@@ -111,6 +132,20 @@ export class TeamRun {
     }
     return roster
   }
+  private freeSlots() {
+    return (this.team.config.maxMembers ?? Infinity) - this.members.size
+  }
+  private teamLimit() {
+    const max = this.team.config.maxMembers
+    return max === undefined ? undefined : { max, used: this.members.size }
+  }
+  private quota(roles: string[]) {
+    const disabled = roles.filter((id) => this.team.roles.get(id)?.config.maxMembers === 0)
+    return TeamError.memberQuota(roles.join(', '), {
+      role: disabled.length ? { id: disabled.join(', '), max: 0 } : undefined,
+      team: roles.length > disabled.length ? this.teamLimit() : undefined,
+    }).message
+  }
   /**
    * @spec The first assignment owns subscriptions. Queued, idle and faulted members retain their slots for this activation.
    * @case id=queued-limit,desc=`two names before dispatch with maxMembers=1`,expect=`only the first enters the queue`
@@ -121,9 +156,15 @@ export class TeamRun {
     if (this.members.has(id)) return id
     const assigned = this.assigned.get(role) ?? []
     const { maxMembers } = role.config
-    if (maxMembers !== undefined && assigned.length >= maxMembers)
-      throw new Error(
-        `Cannot assign ${id}: role ${role.id} reached maxMembers=${maxMembers}. Reuse ${assigned.join(', ')}.`,
+    const roleFull = maxMembers !== undefined && assigned.length >= maxMembers
+    if (roleFull || !this.freeSlots())
+      throw TeamError.memberQuota(
+        id,
+        {
+          role: roleFull ? { id: role.id, max: maxMembers } : undefined,
+          team: !this.freeSlots() ? this.teamLimit() : undefined,
+        },
+        assigned,
       )
     assigned.push(id)
     this.assigned.set(role, assigned)
@@ -223,19 +264,32 @@ export class TeamRun {
   private member(id: string) {
     this.open()
     const member = this.members.get(id)
-    if (!member) throw new Error(`Unknown member ${id}`)
+    if (!member) throw TeamError.unknownMember(id)
     return member
   }
   role(id: string) {
     this.open()
-    return id === 'leader' ? this.team.leader : this.member(id).role
+    return id === 'leader' ? (this.covering ?? this.team.leader) : this.member(id).role
+  }
+
+  /**
+   * @spec Only an explicit Leader switch selects a covered role's writers. Receiving a post never changes the selection.
+   * @case id=restore-leader,desc=`switch back to leader`,expect=`covered tools are no longer available`
+   */
+  cover(roleId: string) {
+    this.open()
+    const role = roleId === 'leader' ? this.team.leader : this.team.roles.get(roleId)
+    if (!role) throw TeamError.unknownRole(roleId)
+    this.covering = role === this.team.leader ? undefined : role
+    this.host.log('leader role', roleId)
+    return role
   }
 
   delegate(roleId: string, task: string, name: string) {
     this.open()
-    if (this.paused) throw new Error('Dispatch budget exhausted')
+    if (this.paused) throw TeamError.dispatchBudget()
     const role = this.team.roles.get(roleId)
-    if (!role) throw new Error('Unknown role ' + roleId)
+    if (!role) throw TeamError.unknownRole(roleId)
     required(task, 'task')
     if (
       name !== role.id &&
@@ -259,7 +313,7 @@ export class TeamRun {
   }
   answer(key: string, text: string) {
     this.open()
-    if (this.paused) throw new Error('Dispatch budget exhausted')
+    if (this.paused) throw TeamError.dispatchBudget()
     const pending = this.questions.get(key)
     if (!pending) throw new Error('Unknown or already answered question')
     required(text, 'answer')
@@ -276,6 +330,10 @@ export class TeamRun {
       team: this.team.name,
       activation: this.id,
       goal: this.goal,
+      maxGoals: this.board.maxGoals,
+      maxMembers: this.team.config.maxMembers,
+      covering: this.covering?.id,
+
       remaining: this.budget,
       paused: this.paused,
       questions: Object.fromEntries(this.questions),
@@ -326,9 +384,7 @@ export class TeamRun {
               .filter((x) => x.queue.length)
               .map((x) => ({ role: x.id, queued: x.queue.length })),
           })
-          this.pendingNotices.push(
-            'Dispatch budget exhausted. Queued work is paused. Inspect team_status and report the blocker.',
-          )
+          this.pendingNotices.push(TeamError.dispatchBudget().message)
           break
         }
         this.budget--

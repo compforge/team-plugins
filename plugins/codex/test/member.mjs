@@ -45,10 +45,15 @@ async function handle(method, params) {
     role = input.match(/You are (developer|reviewer)/)?.[1]
     assert.ok(role)
     const { tools } = await client.listTools()
-    assert.ok(!tools.some((t) => ['team_delegate', 'board_update_goals'].includes(t.name)))
+    assert.ok(
+      !tools.some((t) => ['team_delegate', 'board_add_goal', 'board_complete_goal'].includes(t.name)),
+    )
     if (process.argv.includes('--expect-quick')) {
       assert.match(input, /You are developer@api\./)
-      assert.deepEqual(await call('board_goals', {}), { goals: ['Export API'] })
+      assert.deepEqual(
+        (await call('board_goals', {})).goals.map((g) => g.text),
+        ['Export data', 'Export API'],
+      )
       assert.deepEqual(
         (await call('board_members', {})).members.map((m) => m.id),
         ['developer@api'],

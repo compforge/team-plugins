@@ -1,3 +1,4 @@
+import { TeamError } from '../errors.js'
 import { randomUUID } from 'node:crypto'
 import { required, type Team, type Role } from '../loader/index.js'
 
@@ -23,10 +24,16 @@ export interface BoardMember {
   lastWakeAt?: string
 }
 
-interface Post {
+export interface Goal {
+  text: string
+  createdAt: string
+}
+
+export interface Post {
   id: string
   topic: string
   by: string
+  asRole?: string
   input: unknown
 }
 
@@ -36,7 +43,9 @@ interface Post {
  * @link docs/architecture.md#board-contract
  */
 export class TeamBoard {
-  private recentGoals: string[] = []
+  readonly maxGoals: number
+  private readonly openGoals: Goal[] = []
+  private lastGoalTime = -1
   private readonly posts = new Map<string, Post>()
   private readonly topics = new Map<string, Set<Role>>()
   constructor(
@@ -44,12 +53,18 @@ export class TeamBoard {
     signal: AbortSignal,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
-    private subscriber: (role: Role) => string,
-    private deliver: (id: string, post: Post) => void,
+    private subscriber: (role: Role) => string | undefined,
+    private reserveSubscribers: (missing: Role[]) => void,
+    private deliver: (id: string, post: Post, roles: string[]) => void,
     private record: (
-      event: Extract<Observation, { type: 'board.published' | 'board.read' | 'board.goals' }>,
+      event: Extract<
+        Observation,
+        { type: 'board.published' | 'board.read' | 'board.goal_added' | 'board.goal_completed' }
+      >,
+      time?: string,
     ) => void,
   ) {
+    this.maxGoals = team.config.maxGoals ?? 5
     const roles = [team.leader, ...team.roles.values()]
     for (const role of roles)
       for (const writer of role.writers.values()) this.topics.set(writer.topic, new Set())
@@ -66,16 +81,34 @@ export class TeamBoard {
   goals(id: string) {
     this.role(id)
     this.record({ type: 'board.read', role: id, via: 'goals', postIds: [] })
-    return [...this.recentGoals]
+    return structuredClone(this.openGoals)
   }
 
-  updateGoals(id: string, goals: string[]) {
+  /** @spec Goal order records what was added, without inferring which goals still apply.
+   * @case id=coexisting-goals,desc=`Leader adds a second goal`,expect=`both remain visible without waking anyone`
+   * @link docs/architecture.md#board-contract
+   */
+  addGoal(id: string, text: string) {
     this.role(id)
-    if (id !== 'leader') throw new Error('Only the Leader can update Board goals')
-    if (!Array.isArray(goals)) throw new Error('Expected a list of goals')
-    this.recentGoals = Array.from(goals, (goal) => required(goal, 'goal'))
-    this.record({ type: 'board.goals', role: id, input: [...this.recentGoals] })
-    return [...this.recentGoals]
+    if (id !== 'leader') throw new Error('Only the Leader can add Board goals')
+    required(text, 'goal')
+    if (this.openGoals.length >= this.maxGoals) throw TeamError.goalQuota(this.maxGoals)
+    // A completion references text and createdAt. Never reuse a timestamp, even after removal.
+    this.lastGoalTime = Math.max(Date.now(), this.lastGoalTime + 1)
+    const goal = { text, createdAt: new Date(this.lastGoalTime).toISOString() }
+    this.openGoals.push(goal)
+    this.record({ type: 'board.goal_added', role: id, input: goal.text }, goal.createdAt)
+    return { ...goal }
+  }
+
+  completeGoal(id: string, goal: Goal) {
+    this.role(id)
+    if (id !== 'leader') throw new Error('Only the Leader can complete Board goals')
+    const index = this.openGoals.findIndex((g) => g.createdAt === goal.createdAt && g.text === goal.text)
+    if (index < 0) throw TeamError.unknownGoal()
+    const [completed] = this.openGoals.splice(index, 1)
+    this.record({ type: 'board.goal_completed', role: id, index })
+    return completed!
   }
 
   publish(id: string, name: string, input: unknown) {
@@ -88,20 +121,30 @@ export class TeamBoard {
         name + ' ' + (issue?.instancePath ?? '') + ' ' + (issue?.message ?? 'invalid input'),
       )
     }
-    const post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) }
+    const post: Post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) }
+    if (id === 'leader' && role.id !== 'leader') post.asRole = role.id
+    const roles = [...this.topics.get(post.topic)!]
+    this.reserveSubscribers(roles.filter((role) => !this.subscriber(role)))
+    // A Leader can receive the same post on behalf of several roles, excluding only the authoring role.
+    const recipients = new Map<string, string[]>()
+    for (const target of roles) {
+      const recipient = this.subscriber(target) ?? 'leader'
+      if (recipient === id && target === role) continue
+      const matches = recipients.get(recipient) ?? []
+      matches.push(target.id)
+      recipients.set(recipient, matches)
+    }
     this.posts.set(post.id, post)
-    const subscribers = [...this.topics.get(post.topic)!]
-      .map(this.subscriber)
-      .filter((subscriber) => subscriber !== id)
     this.record({
       type: 'board.published',
       role: id,
+      asRole: post.asRole,
       postId: post.id,
       topic: post.topic,
       input: post.input,
-      subscribers,
+      subscribers: [...recipients.keys()],
     })
-    for (const recipient of subscribers) this.deliver(recipient, post)
+    for (const [recipient, roles] of recipients) this.deliver(recipient, post, roles)
     return structuredClone(post)
   }
 
@@ -115,7 +158,11 @@ export class TeamBoard {
 
   subscriptions(id: string) {
     const role = this.role(id)
-    return this.subscriber(role) === id ? [...role.subscribe] : []
+    if (id !== 'leader') return this.subscriber(role) === id ? [...role.subscribe] : []
+    const subscriptions = []
+    for (const [topic, roles] of this.topics)
+      if ([...roles].some((target) => this.subscriber(target) === id)) subscriptions.push(topic)
+    return subscriptions
   }
 
   list(id: string, topic?: string, after?: string, query?: string) {

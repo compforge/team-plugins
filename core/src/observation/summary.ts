@@ -35,7 +35,7 @@ export function summarize(events: TeamEvent[]) {
     const definitions = new Map(activation?.roles.map((p) => [p.id, p]))
     const participants = new Map(definitions)
     const membership = new Map<string, { joinedAt: string; lastWakeAt?: string }>()
-    let goals: string[] | undefined, goalsUpdatedAt: string | undefined
+    const goals: { text?: string; createdAt: string }[] = []
     const pending = new Map<string, Queued>()
     const byId = new Map<string, Batch>()
     const questions = new Set<string>()
@@ -53,9 +53,11 @@ export function summarize(events: TeamEvent[]) {
         membership.set(e.role, member)
       }
       switch (e.type) {
-        case 'board.goals':
-          goals = e.input
-          goalsUpdatedAt = e.time
+        case 'board.goal_completed':
+          goals.splice(e.index, 1)
+          break
+        case 'board.goal_added':
+          goals.push({ text: e.input, createdAt: e.time })
           break
         case 'user.input':
           coordination.inputs++
@@ -193,9 +195,9 @@ export function summarize(events: TeamEvent[]) {
       paused,
       remaining,
       budget: activation?.budget,
+      maxMembers: activation?.maxMembers,
       roster,
       goals,
-      goalsUpdatedAt,
       posts,
       coordination: Object.values(coordination).some(Boolean) ? coordination : undefined,
       openQuestions: questions.size,

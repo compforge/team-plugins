@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, rm, cp, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, cp, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -104,9 +104,12 @@ test(
     assert.equal(ids.length, 1)
     const member = model.requests.find((r) => r.sessionId === ids[0])
     assert.ok(member.tools.some((tool) => tool.name === 'team_ask'))
+    assert.ok(!member.tools.some((tool) => tool.name === 'team_cover'))
     for (const name of ['board_search', 'board_members', 'board_goals'])
       assert.ok(member.tools.some((tool) => tool.name === name))
-    assert.ok(!member.tools.some((tool) => tool.name === 'board_update_goals'))
+    assert.ok(
+      !member.tools.some((tool) => ['board_add_goal', 'board_complete_goal'].includes(tool.name)),
+    )
     assert.ok(!member.tools.some((tool) => tool.name === 'submit-change'))
     assert.equal(member.model, 'small')
   },
@@ -134,6 +137,103 @@ test(
   },
 )
 
+for (const scope of ['Team', 'role']) {
+  test(
+    `${scope} maxMembers=0 keeps writers and subscriptions in the Leader session`,
+    { timeout: 15000 },
+    async (t) => {
+      const { leader, model, settle, cwd, ids, tools, ctx } = await fixture(
+        t,
+        ({ turn, call }) => {
+          if (turn === 1) return call('team_activate', { name: 'patch-review', goal: 'Export' })
+          if (turn === 2) return call('team_cover', { role: 'developer' })
+          if (turn === 3) return call('submit-change', { text: 'patch A' })
+        },
+        undefined,
+        'unused',
+      )
+      const team = join(cwd, '.agents/teams/patch-review')
+      if (scope === 'Team') await writeFile(join(team, 'config.json'), '{"maxMembers":0}')
+      else {
+        await writeFile(join(team, 'roles/developer/config.json'), '{"maxMembers":0}')
+        await writeFile(join(team, 'roles/reviewer/config.json'), '{"maxMembers":0,"profile":"missing"}')
+      }
+      const developer = join(team, 'roles/developer/ROLE.md')
+      const definition = await readFile(developer, 'utf8')
+      await writeFile(developer, definition.replace('---', '---\nskills: [patch-skill]'))
+      const submit = await readFile(join(team, 'roles/developer/tools/submit-change.md'), 'utf8')
+      await writeFile(
+        join(team, 'roles/reviewer/tools/submit-change.md'),
+        submit.replace('changes.ready', 'reviews.ready'),
+      )
+
+      prompt(leader, 'Use patch-review')
+      await settle()
+      const history = JSON.stringify(model.requests.at(-1).messages)
+      assert.match(history, /Own the edits/)
+      assert.match(history, /patch-skill/)
+      assert.match(history, /Matching roles: reviewer/)
+      assert.deepEqual(ids, [])
+      assert.ok(tools().includes('board_add_goal'))
+      assert.ok(!tools().includes('team_ask'))
+
+      const exec = { agent: leader, signal: new AbortController().signal }
+      const invoke = async (name, args) =>
+        JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
+      const added = await invoke('board_add_goal', { text: 'Check export' })
+      assert.deepEqual(await invoke('board_complete_goal', added), added)
+      assert.deepEqual(
+        (await invoke('board_goals', {})).goals.map((g) => g.text),
+        ['Export'],
+      )
+      const writer = ctx.tools.get('submit-change', leader)
+      assert.equal((await invoke('team_status', {})).covering, 'developer')
+      await invoke('team_cover', { role: 'reviewer' })
+      await assert.rejects(writer.execute({ text: 'late' }, exec), /Inactive Team binding/)
+      const post = await invoke('submit-change', { text: 'review' })
+      assert.equal(post.topic, 'reviews.ready')
+      assert.equal(post.asRole, 'reviewer')
+      await invoke('team_cover', { role: 'leader' })
+      assert.equal((await invoke('team_status', {})).covering, undefined)
+      assert.ok(!tools().includes('submit-change'))
+      assert.ok(!tools().includes('approve'))
+      assert.ok(tools().includes('team_delegate'))
+      const { sections } = await ctx.systemPrompt.assemble({ agent: leader, scope: leader })
+      const restored = sections.find((section) => section.name === 'teamwork').text
+      assert.match(restored, /Agree on the requested outcome/)
+      assert.doesNotMatch(restored, /patch-skill|Own the edits|Inspect the actual diff/)
+    },
+  )
+}
+
+test('returning to Leader releases temporary subscription routing', { timeout: 15000 }, async (t) => {
+  const { leader, settle, ctx, ids } = await fixture(t, ({ turn, call, sessionId }) => {
+    if (sessionId !== 'leader') return
+    if (turn === 1) return call('team_activate', { name: 'patch-review', goal: 'Export' })
+    if (turn === 2) return call('team_cover', { role: 'reviewer' })
+  })
+  prompt(leader, 'Use patch-review')
+  await settle()
+  const guidance = async () => {
+    const { sections } = await ctx.systemPrompt.assemble({ agent: leader, scope: leader })
+    return sections.find((section) => section.name === 'teamwork').text
+  }
+  assert.match(await guidance(), /Board wakeups: changes.ready/)
+  await ctx.tools
+    .get('team_cover', leader)
+    .execute({ role: 'leader' }, { agent: leader, signal: new AbortController().signal })
+  assert.doesNotMatch(await guidance(), /Board wakeups: changes.ready/)
+  await ctx.tools
+    .get('team_delegate', leader)
+    .execute(
+      { role: 'reviewer', name: 'reviewer', task: 'Review' },
+      { agent: leader, signal: new AbortController().signal },
+    )
+  await settle()
+  assert.equal(ids.length, 1)
+  assert.doesNotMatch(await guidance(), /Board wakeups: changes.ready/)
+})
+
 for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejected']) {
   test('DSH routes answers by member ID, session mode ' + mode, { timeout: 15000 }, async (t) => {
     const { leader, model, settle, ids, ctx } = await fixture(
@@ -141,7 +241,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
       ({ sessionId, turn, text, messages, call }) => {
         if (sessionId === 'leader') {
           if (turn === 1) return call('team_activate', { name: 'patch-review', goal: 'Export' })
-          if (turn === 2) return call('board_update_goals', { goals: ['Choose time zone'] })
+          if (turn === 2) return call('board_add_goal', { text: 'Choose time zone' })
           if (turn === 3)
             return call('team_delegate', { role: 'developer', name: 'api', task: 'Build API' })
           if (messages.at(-1).source?.kind === 'user' && text.includes('Use UTC')) {
@@ -171,6 +271,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
     assert.match(history, /You are developer@api/)
     assert.match(history, /lastWakeAt/)
     assert.match(history, /Choose time zone/)
+    assert.match(history, /createdAt/)
     const leaderText = () =>
       JSON.stringify(model.requests.filter((r) => r.sessionId === 'leader').at(-1).messages)
     assert.match(leaderText(), /developer@api asks/)

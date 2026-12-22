@@ -101,8 +101,8 @@ the Board.
 All participants can check `board_members` for joined members and
 `board_goals` for current priorities. Call `bound` on a successful binding
 and `received` when the member receives the batch. A new binding alone
-leaves the last wake time unchanged. The Leader uses `board_update_goals`
-to replace priorities or clear them with `goals: []`. Only publishing a
+leaves the last wake time unchanged. The Leader uses `board_add_goal`
+and `board_complete_goal` to keep several goals in progress. Only publishing a
 message can wake subscribers.
 
 `Host.run` covers one batch through the end of the member turn. Returning
@@ -156,9 +156,10 @@ adapter and request a model. The names here are illustrative.
 {"profile":"delivery","model":"fast-model"}
 ```
 
-A role may also specify `maxMembers`, a positive safe integer limiting the
-number of distinct members assigned during one activation. Omit it for no
-Team-imposed limit. The host's `~/.teamwork/config.json` can override only
+Both the Team and each role can set `maxMembers`, a nonnegative safe integer.
+Zero prevents creating members in that scope. Profile syntax is still
+validated, but the role needs no available backend. Omit either limit to
+leave that scope uncapped. The host's `~/.teamwork/config.json` can override only
 `profile` and `model`. Omitted fields inherit the Team choice, then the host
 default. An absent file or `{}` works.
 Only configure trusted commands. Any trusted Team you activate can request

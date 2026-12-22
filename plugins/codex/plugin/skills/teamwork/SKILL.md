@@ -32,18 +32,26 @@ result to its original assignment and revision.
    Teams never activates them. Resolve ambiguous names. Use trusted Teams
    and workspaces only.
 2. Select a requested Team or one whose description matches the goal. If
-   none matches, continue normally. Check that native subagents are available
-   unless ACP is configured. Call team_activate with cwd, Team name, source
+   none matches, continue normally. Call team_activate with cwd, Team name, source
    and a goal safe to share. Tell the user which Team took over. Follow its
    instructions and check referenced skills against your catalog.
-3. Choose only the roles needed for this request. Call team_delegate with
-   role, name and task. Normally choose one member per role. Check team_status
+3. Decide as work arises whether to delegate or cover a role yourself.
+   Consider existing members, maxMembers and any need for independent work.
+   Use team_cover for one role at a time. Consult ROLE.md as needed and
+   choose your approach. Share necessary evidence and handoffs on the Board.
+   Return with team_cover using role leader when done. A notice never switches
+   your role. Keep approvals and independence requirements in force.
+   Check native subagent availability when needed.
+   For delegation, call team_delegate with role, name and task. Normally choose
+   one member per role. Check team_status
    for assigned names and board_members for joined members. Reuse the name for
    follow-ups. Give independent tasks distinct names, such as api and ui for
    two developers, within maxMembers. Track handles by full address, such as
    developer@api. The first member assigned to a role receives its subscription
    notifications. If a subscription starts a member, its name matches the role.
-   Use board_update_goals when the user changes near-term priorities.
+   Use board_add_goal for shared work. Keep several goals open when useful.
+   At maxGoals, finish existing work before taking on more. Copy text and
+   createdAt from board_goals into board_complete_goal for finished work.
    Check native bindings after delegation, answers, team_status and team_wait.
    Use Codex spawn_agent once per new invitation, even if it appears again.
    When spawn_agent accepts task_name, use the supplied taskName so native

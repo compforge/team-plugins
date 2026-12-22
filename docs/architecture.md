@@ -48,10 +48,13 @@ The Leader and every member can read three zones in the active Board.
 - **Members** — `board_members` lists members who have joined, with their
   addresses, roles, states, join times and last wake times. Binding a member
   can precede its first wake. Receiving a batch advances its last wake time.
-- **Goals** — `board_goals` returns the current priorities. They start with the
-  shared activation goal. Only the Leader can replace them with
-  `board_update_goals({goals: ["Verify the CSV fix"]})` or clear them with
-  `{goals: []}`. The activation goal stays fixed.
+- **Goals** — `board_goals` lists open goals in creation order, starting
+  with the activation goal. Each has only `text` and `createdAt`. Only the
+  Leader can use `board_add_goal({text: "Verify the CSV fix"})` and pass
+  an exact entry to `board_complete_goal` when finished. Team `maxGoals`
+  is a positive safe integer, default 5. When full, adding a goal fails
+  without removing an older one. Goals can coexist. Participants decide
+  from context which still apply.
 - **Messages** — roles publish original evidence through their declared
   tools. Only these posts can trigger topic subscriptions.
 
@@ -79,7 +82,7 @@ The loader rejects legacy grants, duplicate writers and unknown subscriptions.
    any child starts. An omitted list means no Board wakeups.
 2. [TeamBoard](../core/src/board/index.ts) saves each post in the activation's
    in-memory history, then sends its ID, author and topic once to each
-   matching subscriber except the author. An unsubscribed role can still
+   matching subscriber except the author in the publishing role. An unsubscribed role can still
    look up the post later.
 3. A member's notification enters its serial inbox. A Leader's notification
    becomes a host notice. Direct assignments, questions, answers, failures
@@ -109,17 +112,50 @@ matching the role uses its short address, such as `researcher`. Other names
 use up to 32 lowercase letters or digits with single hyphens between groups.
 Use non-sensitive names because addresses appear in the Board and local history.
 
-Each role can set `maxMembers` in its [configuration](sessions.md#role-profiles).
+An optional `config.json` beside `TEAM.md` sets `maxMembers` for the whole
+activation, excluding the Leader. Each role can set its own limit in its
+[configuration](sessions.md#role-profiles). Both apply to direct work and
+subscriptions. Neither limit reserves places for particular roles.
 Teamwork reserves a slot when the first task for a name enters the queue.
 The slot lasts for the activation, even while the member is idle or faulted.
 New names over the limit are rejected before queueing. Follow-ups, answers and
 [session recovery](sessions.md#recovering-one-member) retain the same identity.
 
 The first member assigned to a role receives its subscriptions. If a post
-arrives first, Teamwork creates a member named after that role. Check
+arrives first, Teamwork normally creates a member named after that role.
+For an unstaffed role currently covered by the Leader or with a zero limit,
+the notice goes to the Leader. When the remaining new subscribers cannot
+all fit, existing members still receive the post and the Leader gets one
+notice naming the unresolved roles. The Leader chooses how to use the
+remaining places. A quota error identifies the limit and any existing members
+of the requested role. Queue work for one of them, wait for availability or
+cover the task. Idle members still count. A notice never changes the active role.
+
+Use `team_cover({role:"developer"})` for a particular task and
+`team_cover({role:"leader"})` to return. The same conversation takes on
+one role’s instructions and Board writers at a time. Switching leaves
+member assignments intact and has no effect on future routing after
+returning. Human approvals and independent checks still apply. Check
 `team_status` for assigned names, including queued work, and `board_members`
 for the members who have joined. To direct a post to another member, include
 its ID when assigning work to that member.
+
+### Runtime errors
+
+[TeamError](../core/src/errors.ts) defines errors a caller can act on.
+Core exposes `error.code`. Tool failures and Leader notices include the
+same code in brackets so text-only hosts preserve it.
+
+| Code | What the Leader can do |
+| --- | --- |
+| `GOAL_QUOTA_EXCEEDED` | Finish an existing goal before adding another. |
+| `UNKNOWN_GOAL` | Read the exact open entry from `board_goals`. |
+| `MEMBER_QUOTA_EXCEEDED` | Check the Team or role limit, reuse a member in that role or cover the task. |
+| `DISPATCH_BUDGET_EXHAUSTED` | Inspect the paused queue and report the blocker. Reusing a name cannot restore dispatches. |
+| `UNKNOWN_ROLE` | Choose a role declared by the active Team. |
+| `UNKNOWN_MEMBER` | Look up the assigned address with `team_status`. |
+
+### Dispatch
 
 Assignments, hints and answers all enter the same per-member queue.
 `team_delegate` acknowledges queueing. An idle member takes the pending batch.
