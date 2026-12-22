@@ -156,9 +156,10 @@ adapter and request a model. The names here are illustrative.
 {"profile":"delivery","model":"fast-model"}
 ```
 
-A role may also specify `maxMembers`, a positive safe integer limiting the
-number of distinct members assigned during one activation. Omit it for no
-Team-imposed limit. The host's `~/.teamwork/config.json` can override only
+Both the Team and each role can set `maxMembers`, a nonnegative safe integer.
+Zero prevents creating members in that scope. Profile syntax is still
+validated, but the role needs no available backend. Omit either limit to
+leave that scope uncapped. The host's `~/.teamwork/config.json` can override only
 `profile` and `model`. Omitted fields inherit the Team choice, then the host
 default. An absent file or `{}` works.
 Only configure trusted commands. Any trusted Team you activate can request

@@ -16,7 +16,14 @@ export interface Participant extends RoleConfig {
 export type FaultReason = 'disconnected' | 'pickup-timeout' | 'stalled'
 
 export type Observation =
-  | { type: 'team.activated'; team: string; specHash: string; roles: Participant[]; budget: number }
+  | {
+      type: 'team.activated'
+      team: string
+      specHash: string
+      roles: Participant[]
+      budget: number
+      maxMembers?: number
+    }
   | { type: 'board.goals'; role: 'leader'; input?: string[] }
   | { type: 'team.closed'; reason: string }
   | { type: 'user.input' }
@@ -30,6 +37,7 @@ export type Observation =
       type: 'board.published'
       role: string
       postId: string
+      asRole?: string
       topic: string
       input?: unknown
       subscribers: string[]
@@ -80,12 +88,14 @@ export function activationEvent(team: Team, limit: number): Observation {
   )
   const specHash = createHash('sha256')
     .update(JSON.stringify([team.authority, definition]))
+    .update(team.config.maxMembers === undefined ? '' : JSON.stringify(team.config))
     .digest('hex')
   return {
     type: 'team.activated',
     team: team.name,
     specHash,
     budget: limit,
+    maxMembers: team.config.maxMembers,
     roles: roles.map(({ id, subscribe, config }) => ({ id, subscribe, ...config })),
   }
 }

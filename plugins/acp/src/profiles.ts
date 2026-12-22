@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { executionConfig, type Team } from '@compforge/teamwork'
+import { executionConfig, delegationDisabled, type Team } from '@compforge/teamwork'
 
 const config = z.strictObject({
   profiles: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).default({}),
@@ -34,6 +34,7 @@ export async function resolveProfiles(team: Team, file = join(homedir(), '.teamw
     const key = team.name + '/' + role.id
     const override = Object.hasOwn(roles, key) ? executionConfig(roles[key]) : {}
     role.config = { ...role.config, ...override }
+    if (delegationDisabled(team, role)) continue
     const profile = role.config.profile
     if (profile === undefined || profile === 'native') continue
     if (!Object.hasOwn(profiles, profile))

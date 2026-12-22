@@ -32,12 +32,17 @@ result to its original assignment and revision.
    Teams never activates them. Resolve ambiguous names. Use trusted Teams
    and workspaces only.
 2. Select a requested Team or one whose description matches the goal. If
-   none matches, continue normally. Check that native subagents are available
-   unless ACP is configured. Call team_activate with cwd, Team name, source
+   none matches, continue normally. Call team_activate with cwd, Team name, source
    and a goal safe to share. Tell the user which Team took over. Follow its
    instructions and check referenced skills against your catalog.
-3. Choose only the roles needed for this request. Call team_delegate with
-   role, name and task. Normally choose one member per role. Check team_status
+3. Decide as work arises whether to delegate or cover a role yourself.
+   Consider existing members, maxMembers and any need for independent work.
+   Use team_cover for one role at a time. Follow its instructions and return
+   with team_cover using role leader when done. A notice never switches your
+   role. Keep approvals and independence requirements in force.
+   Check native subagent availability when needed.
+   For delegation, call team_delegate with role, name and task. Normally choose
+   one member per role. Check team_status
    for assigned names and board_members for joined members. Reuse the name for
    follow-ups. Give independent tasks distinct names, such as api and ui for
    two developers, within maxMembers. Track handles by full address, such as

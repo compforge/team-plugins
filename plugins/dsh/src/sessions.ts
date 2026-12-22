@@ -5,7 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
-import { TeamRun, type Team, type Seat } from '@compforge/teamwork'
+import { delegationDisabled, TeamRun, type Team, type Seat } from '@compforge/teamwork'
 
 import { acpProvider } from './acp.js'
 
@@ -63,7 +63,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     const spawn = ctx.subagents.getProvider('spawn')
     const reusable = Boolean(ctx.get('sessionPersistence') && ctx.get('sessionQuery'))
     for (const role of team.roles.values()) {
-      if (commands.has(role.id)) continue
+      if (delegationDisabled(team, role) || commands.has(role.id)) continue
       // DSH reserves child IDs only for local Agents. External start() receives no tool bindings.
       if (!spawn?.continuable)
         throw new Error(

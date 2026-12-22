@@ -95,10 +95,11 @@ export function feed({ posts, controls, openTime }) {
   for (const e of selected) {
     const provenance =
       (e.team ?? 'Unknown') + ' · Session ' + short(e.session) + ' · Activation ' + short(e.activationId)
-    const badges = [role(e.role), el('code', 'topic', e.topic), el('time', '', date(e.time))]
+    const author = e.asRole ? e.role + ' as ' + e.asRole : e.role
+    const badges = [role(author), el('code', 'topic', e.topic), el('time', '', date(e.time))]
     const origin = button(provenance, () => openTime(e, e.postId))
     origin.title = 'Session ' + e.session + ' · Activation ' + e.activationId
-    const by = button(e.role, () => openTime(e, e.batchId ?? '', e.batchId ? undefined : e.role), 'role')
+    const by = button(author, () => openTime(e, e.batchId ?? '', e.batchId ? undefined : e.role), 'role')
     const refs = el(
       'div',
       'row foot',

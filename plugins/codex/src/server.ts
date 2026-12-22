@@ -9,6 +9,7 @@ import {
   journal,
   discover,
   guidance,
+  delegationDisabled,
   loadTeam,
   type Role,
   type Team,
@@ -18,7 +19,7 @@ import { resolveProfiles, memberSessions, boardTools, diagnostic, output } from 
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.9.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.10.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -83,6 +84,17 @@ class Activation {
       },
     })
     this.run = run
+  }
+
+  instructions() {
+    return guidance(
+      { run: this.run, id: 'leader' },
+      skills(this.run.role('leader')),
+      (this.native
+        ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. For a faulted member stop its old child and check side effects before team_recover. Never replay failed work automatically. '
+        : '') +
+        'Invoke your declared write tools via team_call({name, input}). Wait for required work with team_wait. Once advisory work is running, report it as pending and continue the conversation. Use team_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
+    )
   }
 
   requestChild() {
@@ -174,7 +186,10 @@ server.registerTool(
     if (stopping) throw new Error('Teamwork is shutting down')
     if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Team before switching')
     const seat = new Activation(id, team, args.goal, directory, commands)
-    if (commands.size < team.roles.size) {
+    const nativeCount = [...team.roles.values()].filter(
+      (role) => !delegationDisabled(team, role) && !commands.has(role.id),
+    ).length
+    if (nativeCount) {
       try {
         seat.native = await nativeMembers(
           seat.run,
@@ -206,25 +221,31 @@ server.registerTool(
       'ACP roles',
       commands.size,
       'native roles',
-      team.roles.size - commands.size,
+      nativeCount,
     )
     return output({
       activation: seat.run.id,
       team: team.name,
       warnings: team.warnings,
       native: seat.native?.bindings(),
-      instructions: guidance(
-        { run: seat.run, id: 'leader' },
-        skills(team.leader),
-        (seat.native
-          ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate only to roles needed for this request. Check native bindings after delegation, answers and team_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call team_join then team_next. Resume only listed idle children with team_next. For a faulted member stop its old child and check side effects before team_recover. Never replay failed work automatically. '
-          : '') +
-          'Invoke your declared write tools via team_call({name, input}). Wait for required work with team_wait. Once advisory work is running, report it as pending and continue the conversation. Use team_wait with seconds 0 on the next turn or on a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
-      ),
+      instructions: seat.instructions(),
     })
   },
 )
 
+server.registerTool(
+  'team_cover',
+  {
+    description:
+      'Leader only. Temporarily act in one role in this conversation. Use leader to restore your own tools.',
+    inputSchema: z.strictObject({ role: str }),
+  },
+  ({ role }, ctx) => {
+    const seat = active(ctx)
+    seat.run.cover(role)
+    return output({ role, instructions: seat.instructions() })
+  },
+)
 server.registerTool(
   'team_delegate',
   {

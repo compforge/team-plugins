@@ -193,6 +193,7 @@ export function summarize(events: TeamEvent[]) {
       paused,
       remaining,
       budget: activation?.budget,
+      maxMembers: activation?.maxMembers,
       roster,
       goals,
       goalsUpdatedAt,

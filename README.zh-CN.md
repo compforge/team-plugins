@@ -21,8 +21,9 @@ Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/tea
 
 Leader 通常为一个角色指定一位成员并取名，追加任务沿用这个名字。
 遇到相互独立的任务，例如分析两家公司的财报，可以分别派给 `researcher@acme` 和 `researcher@contoso`。
-如需在一次激活中限用一位研究员，在 `roles/researcher/config.json` 写入 `{"maxMembers":1}`。
-省略时，Leader 可在宿主能力范围内按需安排人数。详见[任务路由](docs/architecture.md#from-an-inbox-to-a-turn)。
+在 `TEAM.md` 同级的 `config.json` 中写入 `{"maxMembers":10}`，每次激活各角色合计最多 10 位成员，Leader 不计入。
+另在 `roles/researcher/config.json` 写入 `{"maxMembers":1}`，则其中最多有一位研究员。
+省略某一层上限时，该层不限人数。设为 0 时，该范围内不启动成员。Leader 可以根据当前任务[临时顶岗](docs/architecture.md#from-an-inbox-to-a-turn)。
 
 可在 `roles/steward/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
 也可以使用 `profile` 引用宿主配置的 ACP 适配器，或用 `native` 选择原生子 Agent。

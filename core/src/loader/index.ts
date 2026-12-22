@@ -16,6 +16,9 @@ export interface ExecutionConfig {
   profile?: string
   model?: string
 }
+export interface TeamConfig {
+  maxMembers?: number
+}
 export interface RoleConfig extends ExecutionConfig {
   maxMembers?: number
 }
@@ -36,6 +39,7 @@ export interface Entry {
   directory: string
 }
 export interface Team extends Entry {
+  config: TeamConfig
   authority: string
   leader: Role
   roles: Map<string, Role>
@@ -206,20 +210,31 @@ export function executionConfig(value: unknown): ExecutionConfig {
   return data
 }
 
+function memberLimit(value: unknown) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
+    throw new Error('Expected a non-negative safe integer for maxMembers')
+  return value
+}
+
+function teamConfig(value: unknown): TeamConfig {
+  const data = mapping(value)
+  for (const key of Object.keys(data))
+    if (key !== 'maxMembers') throw new Error('Unknown Team config field ' + key)
+  return Object.hasOwn(data, 'maxMembers') ? { maxMembers: memberLimit(data.maxMembers) } : {}
+}
+
 export function roleConfig(value: unknown): RoleConfig {
   const data = mapping(value)
   if (!Object.hasOwn(data, 'maxMembers')) return executionConfig(data)
   const { maxMembers, ...execution } = data
-  if (typeof maxMembers !== 'number' || !Number.isSafeInteger(maxMembers) || maxMembers < 1)
-    throw new Error('Expected a positive safe integer for maxMembers')
-  return { ...executionConfig(execution), maxMembers }
+  return { ...executionConfig(execution), maxMembers: memberLimit(maxMembers) }
 }
 
-async function loadConfig(directory: string, filename: string) {
+async function loadConfig<T>(directory: string, filename: string, parse: (value: unknown) => T) {
   const config = join(dirname(filename), 'config.json')
   return at(join(directory, config), async () => {
     const path = await optionalPath(directory, config)
-    return path ? roleConfig(JSON.parse(await contents(path))) : {}
+    return parse(path ? JSON.parse(await contents(path)) : {})
   })
 }
 
@@ -261,7 +276,7 @@ export async function loadTeam(entry: Entry): Promise<Team> {
         throw new Error('Legacy board grants are unsupported. Use tools/ and subscribe.')
       const role: Role = {
         id,
-        config: id === 'leader' ? {} : await loadConfig(directory, filename),
+        config: id === 'leader' ? {} : await loadConfig(directory, filename, roleConfig),
         description,
         instructions,
         file,
@@ -290,6 +305,7 @@ export async function loadTeam(entry: Entry): Promise<Team> {
       if (!topics.has(topic)) throw new Error(role.file + ': no writer for ' + topic)
   return {
     ...entry,
+    config: await loadConfig(directory, 'TEAM.md', teamConfig),
     authority: await loadAuthority(directory),
     directory,
     description: leader.description,

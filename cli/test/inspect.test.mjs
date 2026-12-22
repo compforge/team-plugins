@@ -103,7 +103,8 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     id: 'posted',
     type: 'board.published',
     topic: 'exhibit.ready',
-    role: 'curator',
+    role: 'leader',
+    asRole: 'curator',
     postId: 'p',
     subscribers: ['editor'],
     input: {
@@ -131,7 +132,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       type: 'member.queued',
       role: 'editor',
       queueId: 'q',
-      trigger: { kind: 'subscription', postId: 'p', topic: post.topic, by: 'curator' },
+      trigger: { kind: 'subscription', postId: 'p', topic: post.topic, by: 'leader' },
     })
     writer.record({
       ...second,
@@ -198,6 +199,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.equal(run('board', 'thread', '--activation', 'unknown').status, 1)
   assert.equal(run('board', 'thread', '--format', 'bad').status, 1)
   const md = run('board', 'reading').stdout
+  assert.match(md, /leader as curator/)
   assert.match(md, /Summer \*\*exhibit\*\*/)
   assert.match(md, /~~~~text\nfirst\n~~~\nsecond\n~~~~/)
   assert.match(md, /"stage": "draft"/)

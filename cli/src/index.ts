@@ -85,7 +85,9 @@ async function main(args: string[]) {
     })
     for (const warning of team.warnings) console.error(warning)
     const count = team.roles.size
-    console.log(`Valid Team ${team.name} (${count} ${count === 1 ? 'role' : 'roles'})`)
+    const cap = team.config.maxMembers
+    const limit = cap === undefined ? '' : `, maxMembers=${cap}`
+    console.log(`Valid Team ${team.name} (${count} ${count === 1 ? 'role' : 'roles'}${limit})`)
   } else {
     console.error(usage)
     process.exitCode = 2

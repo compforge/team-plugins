@@ -26,9 +26,12 @@ ask “Use shipyard to fix the CSV date filter and verify the change.”
 The Leader normally names one member per role and reuses that name for
 follow-ups. Independent tasks can go to separate members. For example, use
 `researcher@acme` and `researcher@contoso` to analyze two annual reports.
-To limit the role to one person per activation, set `{"maxMembers":1}` in
-`roles/researcher/config.json`. Omitting the field leaves the choice to the Leader
-within host capacity. See [member routing](docs/architecture.md#from-an-inbox-to-a-turn).
+Set `{"maxMembers":10}` in `config.json` beside `TEAM.md` to allow ten
+members across all roles per activation, excluding the Leader. A separate
+`{"maxMembers":1}` in `roles/researcher/config.json` allows one researcher
+within that total. Omit either limit to leave that scope uncapped. Zero
+disables members in that scope. The Leader can [cover a role temporarily](docs/architecture.md#from-an-inbox-to-a-turn)
+as work arises.
 
 Set `{"model":"fast-model"}` in `roles/steward/config.json`, replacing the
 example with an available model ID. An optional `profile` selects a local

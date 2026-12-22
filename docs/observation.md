@@ -131,8 +131,10 @@ recording directory after its writer stops. This leaves native sessions intact.
 
 Each line contains one [event](../core/src/observation/events.ts) with an ID,
 UTC time, activation ID and type. The activation fingerprint covers loaded
-instructions, authority, tools, subscriptions and resolved role configuration.
-It excludes referenced files that the loader has not read.
+instructions, authority, tools, subscriptions, the Team limit and resolved role configuration.
+Messages written during temporary coverage record `leader` as author and
+`asRole` as the role used to publish.
+The fingerprint excludes referenced files that the loader has not read.
 
 A subscription ties a post ID to a queue ID. A dispatch records every queue ID
 in its batch. A mixed batch contributes once to dispatch counts and once per

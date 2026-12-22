@@ -23,10 +23,11 @@ export interface BoardMember {
   lastWakeAt?: string
 }
 
-interface Post {
+export interface Post {
   id: string
   topic: string
   by: string
+  asRole?: string
   input: unknown
 }
 
@@ -44,8 +45,9 @@ export class TeamBoard {
     signal: AbortSignal,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
-    private subscriber: (role: Role) => string,
-    private deliver: (id: string, post: Post) => void,
+    private subscriber: (role: Role) => string | undefined,
+    private reserveSubscribers: (missing: Role[]) => void,
+    private deliver: (id: string, post: Post, roles: string[]) => void,
     private record: (
       event: Extract<Observation, { type: 'board.published' | 'board.read' | 'board.goals' }>,
     ) => void,
@@ -88,20 +90,30 @@ export class TeamBoard {
         name + ' ' + (issue?.instancePath ?? '') + ' ' + (issue?.message ?? 'invalid input'),
       )
     }
-    const post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) }
+    const post: Post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) }
+    if (id === 'leader' && role.id !== 'leader') post.asRole = role.id
+    const roles = [...this.topics.get(post.topic)!]
+    this.reserveSubscribers(roles.filter((role) => !this.subscriber(role)))
+    // A Leader can receive the same post on behalf of several roles, excluding only the authoring role.
+    const recipients = new Map<string, string[]>()
+    for (const target of roles) {
+      const recipient = this.subscriber(target) ?? 'leader'
+      if (recipient === id && target === role) continue
+      const matches = recipients.get(recipient) ?? []
+      matches.push(target.id)
+      recipients.set(recipient, matches)
+    }
     this.posts.set(post.id, post)
-    const subscribers = [...this.topics.get(post.topic)!]
-      .map(this.subscriber)
-      .filter((subscriber) => subscriber !== id)
     this.record({
       type: 'board.published',
       role: id,
+      asRole: post.asRole,
       postId: post.id,
       topic: post.topic,
       input: post.input,
-      subscribers,
+      subscribers: [...recipients.keys()],
     })
-    for (const recipient of subscribers) this.deliver(recipient, post)
+    for (const [recipient, roles] of recipients) this.deliver(recipient, post, roles)
     return structuredClone(post)
   }
 
@@ -115,7 +127,11 @@ export class TeamBoard {
 
   subscriptions(id: string) {
     const role = this.role(id)
-    return this.subscriber(role) === id ? [...role.subscribe] : []
+    if (id !== 'leader') return this.subscriber(role) === id ? [...role.subscribe] : []
+    const subscriptions = []
+    for (const [topic, roles] of this.topics)
+      if ([...roles].some((target) => this.subscriber(target) === id)) subscriptions.push(topic)
+    return subscriptions
   }
 
   list(id: string, topic?: string, after?: string, query?: string) {
