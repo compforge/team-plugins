@@ -30,8 +30,8 @@ to `.agents/playbooks/shipyard` in a trusted project. Open a conversation there 
 ask “Use shipyard to fix the CSV date filter and verify the change.”
 
 Teamwork discovers `.agents/playbooks/<name>/PLAYBOOK.md` in the project
-and in your home directory. Each activation gives the current conversation
-its own Board and member sessions. For existing installations, [move the definitions](docs/sessions.md#upgrading-to-draft-03)
+and in your home directory. Each Playbook has its own Board in
+the Main Session. Returning to that Playbook reopens the same Board. For existing installations, [move the definitions](docs/sessions.md#upgrading-to-draft-03)
 when upgrading both the plugin and CLI.
 
 ## Configure a role
@@ -40,7 +40,7 @@ The Leader normally names one member per role and reuses that name for
 follow-ups. Independent tasks can go to separate members. For example, use
 `researcher@acme` and `researcher@contoso` to analyze two annual reports.
 Set `{"maxMembers":10}` in `config.json` beside `PLAYBOOK.md` to allow ten
-members across all roles per activation, excluding the Leader. A separate
+members across all roles per Board, excluding the Leader. A separate
 `{"maxMembers":1}` in `roles/researcher/config.json` allows one researcher
 within that total. Omit either limit to leave that scope uncapped. Zero
 disables members in that scope. The Leader can [cover a role temporarily](docs/architecture.md#from-an-inbox-to-a-turn)
@@ -103,11 +103,22 @@ With the Codex plugin running, activate a Playbook. Run `teamwork view` from
 any directory to open the Inspector in your default browser. Press Ctrl+C
 to stop the server. Use `teamwork inspect` to serve it without opening a browser.
 
-Filter by Playbook, session, status or last activity. Select one activation and
-open **Board** to see who joined (Members), what the Leader wants done next
-(Goals) and the original posts (Messages). You can also browse messages
-across activations. Use `teamwork board <thread-id>` to export a session's
-messages as Markdown.
+Select a Playbook and Main Session in **Boards**. **Current** shows Members,
+open Goals and original Messages. **History** traces operations by member
+across activations, including completed goals. For example, `developer@api`
+in Shipyard has the identity `shipyard/developer/api`. The same identity
+can participate in two conversations with separate histories.
+
+```sh
+teamwork board
+teamwork board <thread-id> --playbook shipyard
+teamwork board <thread-id> --playbook shipyard --history
+```
+
+Teamwork stores the full [Board](docs/architecture.md#board-contract) locally
+even when optional observation is set to `metadata` or `off`. Only share
+content that all members of this Board may read. Older recordings remain
+separate and do not populate Boards.
 
 To include native Leader coordination, review the two optional Teamwork
 hooks in `/hooks`. With these hooks enabled, the default recording includes
@@ -219,8 +230,8 @@ checkout first.
   [several members in one role](docs/architecture.md#from-an-inbox-to-a-turn).
   Native Codex can [recover a single member](docs/sessions.md#recovering-one-member)
   without replacing the Board.
-- The Board, bindings, questions and pending reminders live in memory. Exiting
-  the Playbook, disposing the root or losing the plugin process ends the activation.
+- Exiting or losing the plugin ends the activation. The Board survives.
+  The next activation starts without prior bindings, questions or pending work.
 - The example is a collaboration recipe. Review quality and delivery decisions
   depend on the agents. Neither installation nor activation grants approval
   to push, merge or deploy.

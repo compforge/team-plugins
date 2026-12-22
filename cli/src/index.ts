@@ -3,22 +3,36 @@ import { execFile } from 'node:child_process'
 import { basename, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { boardPosts, markdown } from './board.js'
+import { historyMarkdown, messagesMarkdown } from './board.js'
 import { inspect } from './inspect.js'
-import { discover, loadPlaybook, readEvents, sessions, summarize } from '@compforge/teamwork'
+import {
+  discover,
+  listBoards,
+  loadPlaybook,
+  readBoard,
+  readEvents,
+  sessions,
+  summarize,
+} from '@compforge/teamwork'
 
 const usage = `Usage: teamwork <command>
 
   list                  List project and user Playbooks
   validate <directory>  Check a Playbook and its roles
   sessions              List recorded Codex sessions
-  board <session> [--activation <id>] [--member <id>]
-                  [--kind progress|collaboration] [--format markdown|json]
-                        Export Board messages with their origins (default markdown)
+  board [session] [--playbook <name>] [--harness codex|dsh] [--format markdown|json]
+                        List Boards, or show Current for one session and Playbook
+    [--kind progress|collaboration] [--member <id>] [--search <text>]
+                        Filter Current messages by kind, publisher or content
+    --history [--zone members|goals|messages] [--action <name>]
+              [--member <id>] [--search <text>]
+                        Show Board operations in order
   stats <session>       Print per-activation statistics as JSON
   tail <session>        Follow recorded events as JSON lines
-  view [session]        Open the local, read-only Inspector in your browser
-  inspect [session]     Serve the same Inspector without opening a browser`
+  view [session] [--harness codex|dsh]
+                        Open the local, read-only Inspector in your browser
+  inspect [session] [--harness codex|dsh]
+                        Serve the same Inspector without opening a browser`
 
 /**
  * @spec Browser launch is optional. Keep the live Inspector available at the printed URL on failure.
@@ -33,48 +47,105 @@ function openBrowser(url: string) {
   })
 }
 
+function harnessName(value = 'codex') {
+  if (value !== 'codex' && value !== 'dsh') throw new Error('Expected codex or dsh')
+  return value
+}
+
+function board(args: string[]) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      harness: { type: 'string' },
+      playbook: { type: 'string' },
+      history: { type: 'boolean' },
+      zone: { type: 'string' },
+      action: { type: 'string' },
+      search: { type: 'string' },
+      member: { type: 'string' },
+      kind: { type: 'string' },
+      format: { type: 'string', default: 'markdown' },
+    },
+  })
+  const [session] = positionals
+  if (positionals.length > 1) throw new Error('Use --playbook <name> to select a Board')
+  const harness = harnessName(values.harness)
+  if (values.format !== 'markdown' && values.format !== 'json')
+    throw new Error('Expected markdown or json')
+  if (values.kind !== undefined && values.kind !== 'progress' && values.kind !== 'collaboration')
+    throw new Error('Expected progress or collaboration')
+  if (values.zone !== undefined && !['members', 'goals', 'messages'].includes(values.zone))
+    throw new Error('Expected members, goals or messages')
+  if (values.history && values.kind) throw new Error('--kind filters Current messages only')
+  if (!values.history && (values.zone || values.action))
+    throw new Error('--zone and --action require --history')
+  const json = values.format === 'json'
+  if (!session) {
+    if (values.history || values.member || values.search || values.kind)
+      throw new Error('Specify a session to read a Board')
+    const boards = listBoards(harness).filter((b) => !values.playbook || b.playbook === values.playbook)
+    if (json) console.log(JSON.stringify(boards, null, 2))
+    else for (const b of boards) console.log([b.updated, b.session, b.playbook].join('\t'))
+    return
+  }
+  let playbook = values.playbook
+  if (!playbook) {
+    const boards = listBoards(harness).filter((b) => b.session === session)
+    if (!boards.length) throw new Error('No Board found for ' + harness + ' session ' + session)
+    if (boards.length > 1)
+      throw new Error('Select --playbook from ' + boards.map((b) => b.playbook).join(', '))
+    playbook = boards[0]!.playbook
+  }
+  const snapshot = readBoard(harness, session, playbook)
+  const { history, ...current } = snapshot
+  const query = values.search?.toLowerCase()
+  const matches = (item: unknown) => !query || JSON.stringify(item).toLowerCase().includes(query)
+  if (values.history) {
+    const operations = history.filter(
+      (op) =>
+        (!values.member || values.member === op.member || values.member === op.identity) &&
+        (!values.zone || values.zone === op.zone) &&
+        (!values.action || values.action === op.action) &&
+        matches(op),
+    )
+    console.log(json ? JSON.stringify(operations, null, 2) : historyMarkdown(snapshot, operations))
+  } else {
+    current.messages = current.messages.filter(
+      (post) =>
+        (!values.member || values.member === post.by) &&
+        (!values.kind || values.kind === post.kind) &&
+        matches(post),
+    )
+    console.log(
+      json ? JSON.stringify(current, null, 2) : messagesMarkdown(snapshot, current.messages, true),
+    )
+  }
+}
+
 async function main(args: string[]) {
   const [command, path] = args
-  if (!command || command === '--help' || command === '-h') {
+  if (!command || command === '--help' || command === '-h' || path === '--help' || path === '-h') {
     console.log(usage)
   } else if (command === 'list' && args.length === 1) {
     const { entries, errors } = await discover(process.cwd())
     for (const entry of entries) console.log(`${entry.source}\t${entry.name}\t${entry.directory}`)
     for (const error of errors) console.error(error)
     if (errors.length) process.exitCode = 1
-  } else if ((command === 'view' || command === 'inspect') && args.length <= 2) {
-    if (path === '--help' || path === '-h') return console.log(usage)
-    const url = await inspect(path)
+  } else if (command === 'view' || command === 'inspect') {
+    const { values, positionals } = parseArgs({
+      args: args.slice(1),
+      allowPositionals: true,
+      options: { harness: { type: 'string' } },
+    })
+    if (positionals.length > 1) throw new Error('Expected at most one session')
+    const url = await inspect(harnessName(values.harness), positionals[0])
     console.log(`Teamwork Inspector  ${url}\nPress Ctrl+C to stop.`)
     if (command === 'view') openBrowser(url)
   } else if (command === 'sessions' && args.length === 1) {
     for (const row of await sessions('codex')) console.log(row.updated + '\t' + row.session)
-  } else if (command === 'board' && path) {
-    const { values } = parseArgs({
-      args: args.slice(2),
-      options: {
-        activation: { type: 'string' },
-        member: { type: 'string' },
-        kind: { type: 'string' },
-        format: { type: 'string', default: 'markdown' },
-      },
-    })
-    if (values.format !== 'markdown' && values.format !== 'json')
-      throw new Error('Expected markdown or json')
-    if (values.kind !== undefined && values.kind !== 'progress' && values.kind !== 'collaboration')
-      throw new Error('Expected progress or collaboration')
-    const { events, skipped } = await readEvents('codex', path)
-    if (skipped) console.error('Skipped invalid events:', skipped)
-    const runs = summarize(events).filter(
-      (r) => values.activation === undefined || r.activationId === values.activation,
-    )
-    if (!runs.length && values.activation !== undefined) throw new Error('Unknown activation')
-    const posts = boardPosts(path, events, runs).filter(
-      (post) =>
-        (values.member === undefined || post.role === values.member) &&
-        (values.kind === undefined || post.kind === values.kind),
-    )
-    console.log(values.format === 'json' ? JSON.stringify(posts, null, 2) : markdown(posts))
+  } else if (command === 'board') {
+    board(args.slice(1))
   } else if (command === 'stats' && path && args.length === 2) {
     const { events, skipped } = await readEvents('codex', path)
     console.log(JSON.stringify({ skipped, runs: summarize(events) }, null, 2))

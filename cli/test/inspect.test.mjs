@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { journal, summarize } from '@compforge/teamwork'
+import { journal, loadPlaybook, PlaybookRun, summarize } from '@compforge/teamwork'
 import { boardPosts } from '../dist/board.js'
 import { timing } from '../web/views.js'
 
@@ -186,8 +186,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const open = [{ text: goals.input, createdAt: goals.time }]
   assert.deepEqual((await recorded()).goals, open)
   assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, open)
-  assert.doesNotMatch(run('board', 'reading').stdout, /Check lighting|Only for the Leader/)
-  assert.doesNotMatch(run('board', 'reading', '--format', 'json').stdout, /Only for the Leader/)
+  assert.equal(run('board', 'reading').status, 1) // Event logs alone never create a Board.
   const stats = run('stats', 'reading').stdout
   assert.doesNotMatch(stats, /Only for the Leader/)
   assert.equal(JSON.parse(stats).runs[0].coordination.inputs, 1)
@@ -210,35 +209,25 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     ['editor@api', 'editor@ui'].map((id) => ({
       id,
       role: 'editor',
+      identity: 'gallery/editor/' + id.split('@')[1],
       name: id.split('@')[1],
       state: 'idle',
       joinedAt: second.time,
     })),
   )
-  const posts = await (await get('posts/thread')).json()
+  const snapshot = await current()
+  const posts = boardPosts('thread', snapshot.events, snapshot.runs)
   assert.deepEqual(
     posts.map((p) => p.readers),
     [[], ['editor']],
   )
   assert.deepEqual(
     posts.map((p) => p.batches),
-    [[], [{ role: 'editor', batchId: 'b' }]],
+    [[], [{ role: 'editor', batchId: 'b', steeredAt: undefined }]],
   )
   assert.equal(posts[1].input, undefined)
   assert.equal(posts[1].session, 'thread')
   assert.equal(posts[1].playbook, 'gallery')
-  assert.deepEqual(JSON.parse(run('board', 'thread', '--format', 'json').stdout), posts)
-  assert.match(run('board', 'thread', '--activation', 'second').stdout, /Content omitted/)
-  assert.doesNotMatch(run('board', 'thread', '--activation', 'second').stdout, /abc|exhibit\*\*/)
-  assert.equal(run('board', 'thread', '--activation', 'unknown').status, 1)
-  assert.equal(run('board', 'thread', '--format', 'bad').status, 1)
-  const md = run('board', 'reading').stdout
-  assert.match(md, /main as curator/)
-  assert.match(md, /Summer \*\*exhibit\*\*/)
-  assert.match(md, /~~~~text\nfirst\n~~~\nsecond\n~~~~/)
-  assert.match(md, /"stage": "draft"/)
-  assert.match(md, /"id": 1/)
-  assert.match(md, /Session reading · Activation second · Post p/)
   reading.record({
     ...second,
     id: 'report',
@@ -253,18 +242,108 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   await reading.flush()
   assert.equal((await recorded()).roster[0].latestProgress, 'Lighting checked')
   assert.ok(!JSON.stringify(await catalog()).includes('Lighting checked'))
-  const filtered = (...args) => JSON.parse(run('board', 'reading', '--format', 'json', ...args).stdout)
-  assert.deepEqual(
-    filtered('--kind', 'progress', '--member', 'main').map((p) => p.postId),
-    ['r'],
-  )
-  assert.deepEqual(
-    filtered('--kind', 'collaboration').map((p) => p.postId),
-    ['p'],
-  )
-  assert.deepEqual(filtered('--member', 'curator'), [])
-  assert.equal(run('board', 'reading', '--kind', 'bad').status, 1)
 })
+
+test(
+  'persistent Boards isolate Playbooks and harnesses without a recording',
+  { timeout: 15000 },
+  async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'teamwork-boards-'))
+    const home = process.env.HOME
+    process.env.HOME = cwd
+    t.after(async () => {
+      process.env.HOME = home
+      await rm(cwd, { recursive: true, force: true })
+    })
+    const cli = fileURLToPath(new URL('../dist/teamwork', import.meta.url))
+    const run = (...args) => spawnSync(cli, ['board', ...args], { cwd, encoding: 'utf8' })
+    const json = (...args) => {
+      const result = run(...args, '--format', 'json')
+      assert.equal(result.status, 0, result.stderr)
+      return JSON.parse(result.stdout)
+    }
+    const playbook = await loadPlaybook({
+      source: 'project',
+      name: 'patch-review',
+      directory: fileURLToPath(new URL('../../examples/patch-review', import.meta.url)),
+    })
+    const host = { log() {}, notify() {}, run: async () => 'done' }
+    const scope = { harness: 'codex', session: 'thread' }
+    const first = new PlaybookRun(playbook, 'Original goal', host, scope)
+    first.board.completeGoal('main', first.board.goals('main')[0])
+    first.cover('developer')
+    assert.match(run('thread').stdout, /patch-review\/leader\/main · main · developer · idle · Joined /)
+    assert.match(run('thread', '--history').stdout, /leader\/main · developer · members · cover/)
+    const message = first.board.publish('main', 'submit-change', {
+      text: 'Summer **exhibit**\n~~~\nsecond',
+    })
+    first.close()
+    const second = new PlaybookRun(playbook, 'Check lighting', host, scope)
+    second.board.read('main', message.id)
+    const progress = second.progress('main', undefined, 'Lighting checked')
+    second.close()
+    new PlaybookRun(playbook, 'Other harness', host, { ...scope, harness: 'dsh' }).close()
+    const current = json('thread')
+    assert.deepEqual(
+      current.messages.map((p) => p.id),
+      [message.id, progress.id],
+    )
+    assert.deepEqual(
+      current.goals.map((g) => g.text),
+      ['Check lighting'],
+    )
+    assert.equal(current.members[0].identity, 'patch-review/leader/main')
+    assert.equal(current.history, undefined)
+    const md = run('thread').stdout
+    assert.match(md, /main as developer/)
+    assert.match(md, /~~~~text\nSummer \*\*exhibit\*\*\n~~~\nsecond\n~~~~/)
+    assert.doesNotMatch(md, /Original goal|Other harness/)
+    assert.deepEqual(json('thread', '--kind', 'progress', '--member', 'main').messages, [progress])
+    assert.equal(json('thread', '--kind', 'collaboration').messages.length, 1)
+    const history = json('thread', '--history')
+    assert.deepEqual(
+      history.filter((op) => op.action === 'publish').map((op) => op.activationId),
+      [first.id, second.id],
+    )
+    assert.equal(
+      json(
+        'thread',
+        '--history',
+        '--action',
+        'complete',
+        '--zone',
+        'goals',
+        '--search',
+        'original',
+        '--member',
+        'patch-review/leader/main',
+      ).length,
+      1,
+    )
+    assert.equal(json('thread', '--harness', 'dsh').goals[0].text, 'Other harness')
+    assert.equal(run('thread', '--kind', 'bad').status, 1)
+    assert.equal(run('thread', '--format', 'bad').status, 1)
+    assert.match(run('--help').stdout, /--history/)
+    new PlaybookRun({ ...playbook, name: 'gallery' }, 'Second Board', host, scope).close()
+    assert.match(run('thread').stderr, /--playbook/)
+    assert.equal(json().length, 2)
+    assert.deepEqual(json('thread', '--playbook', 'patch-review'), current)
+
+    const child = spawn(cli, ['inspect', 'thread'], { cwd })
+    t.after(() => child.kill())
+    const [out] = await once(child.stdout, 'data')
+    const url = String(out).match(/http:\/\/127\.0\.0\.1:\d+\/\S+/)[0]
+    const get = (path) => fetch(new URL(path, url))
+    const catalog = await (await get('sessions')).json()
+    assert.deepEqual(catalog.sessions, [])
+    assert.equal(catalog.boards.length, 2)
+    assert.doesNotMatch(JSON.stringify(catalog), /Check lighting|Second Board/)
+    const board = await (await get('boards/thread/patch-review')).json()
+    assert.deepEqual(board, { ...current, history })
+    assert.equal((await get('boards/thread/..%2Fgallery')).status, 404)
+    assert.equal((await get('boards/thread/absent')).status, 404)
+  },
+)
 
 test(
   'view opens the printed URL and keeps serving if the browser fails',

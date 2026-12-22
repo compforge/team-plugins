@@ -1,6 +1,6 @@
 import { lexer } from './marked.js'
-import { fields, markdown } from './board.js'
-import { $, button, el, small, role, detail, json, date, short, panel } from './ui.js'
+import { fields, messagesMarkdown } from './board.js'
+import { $, button, el, small, role, detail, json, date, panel, table } from './ui.js'
 
 // Treat post text as untrusted. Render only local formatting. No raw HTML,
 // images, links, attributes or external requests come from the payload.
@@ -49,19 +49,176 @@ function valueNode(value) {
     return el('pre', '', value)
   }
 }
-function download(entries) {
+function boardTime(value) {
+  if (!value) return '—'
+  const time = el('time', '', date(value))
+  time.dateTime = time.title = value
+  return time
+}
+
+// @spec A Board spans activations. Filtering or exporting messages leaves members and open goals intact.
+// @link docs/observation.md#reading-the-board
+export function current({ board, controls, openHistory, openTime, runs }) {
+  const members = el('section', 'panel', el('h2', '', 'Members · ' + board.members.length))
+  members.append(
+    board.members.length
+      ? table(
+          ['Member', 'State', 'Joined / Last wake', 'Active / Reminder', 'Last progress'],
+          board.members.map((m) => [
+            el(
+              'div',
+              '',
+              button(m.id === 'main' && m.role !== 'leader' ? 'main as ' + m.role : m.id, () =>
+                openHistory('', m.identity),
+              ),
+              el('br', ''),
+              small(m.identity),
+            ),
+            el('span', 'badge ' + (m.state === 'idle' ? 'quiet' : ''), m.state),
+            el('div', '', boardTime(m.joinedAt), el('br', ''), small(boardTime(m.lastWakeAt))),
+            el('div', '', boardTime(m.lastActiveAt), el('br', ''), small(boardTime(m.lastHeartbeatAt))),
+            boardTime(m.lastProgressAt),
+          ]),
+        )
+      : small('No members.'),
+  )
+  const goals = el('section', 'panel', el('h2', '', 'Goals · ' + board.goals.length))
+  if (!board.goals.length) goals.append(small('No open goals.'))
+  else
+    goals.append(
+      el(
+        'ol',
+        '',
+        ...board.goals.map((goal) => el('li', '', boardTime(goal.createdAt), el('br', ''), goal.text)),
+      ),
+    )
+  const posts = board.messages
+  $('#board').append(el('div', 'zones', members, goals), el('h2', '', 'Messages · ' + posts.length))
+  const {
+    person,
+    kind: topic,
+    match,
+  } = controls(
+    [],
+    posts.map((p) => p.by),
+    posts.map((p) => p.topic),
+    'All topics',
+    'All publishers',
+  )
+  const kind = $('#kind').value
+  const selected = posts.filter(
+    (p) =>
+      (!person || p.by === person) &&
+      (!topic || p.topic === topic) &&
+      (!kind || p.kind === kind) &&
+      match(p),
+  )
+  $('#download').disabled = !selected.length
+  $('#download').onclick = () => download(board, selected)
+  if (!selected.length) {
+    $('#content').append(small(posts.length ? 'No matching messages.' : 'No messages yet.'))
+    return
+  }
+  const published = new Map(
+    board.history.filter((op) => op.action === 'publish').map((op) => [op.detail.id, op]),
+  )
+  for (const e of selected) {
+    const operation = published.get(e.id)
+    const run = runs.find((r) => r.activationId === operation?.activationId)
+    const author = e.asRole ? e.by + ' as ' + e.asRole : e.by
+    const origin = el(
+      'div',
+      'row origin',
+      small('Post ' + e.id),
+      button('History →', () => openHistory(e.id)),
+    )
+    if (run) origin.append(button('Timeline →', () => openTime(run, e.id)))
+    const post = el(
+      'article',
+      'panel',
+      el(
+        'div',
+        'row post-head',
+        role(author),
+        ...(e.topic === e.kind ? [] : [el('code', 'topic', e.topic)]),
+        el('span', 'badge', e.kind),
+        boardTime(e.createdAt),
+        copy(board, e),
+      ),
+      origin,
+    )
+    post.dataset.id = e.id
+    for (const [name, value] of fields(e.input))
+      post.append(el('div', 'field', el('strong', '', name), valueNode(value)))
+    $('#content').append(post)
+  }
+}
+
+export function history({ board, controls, runs, openTime, openBoard }) {
+  const {
+    person,
+    kind: action,
+    match,
+  } = controls(
+    [],
+    board.history.map((op) => op.identity),
+    board.history.map((op) => op.action),
+    'All actions',
+    'All actors',
+  )
+  const zone = $('#zone').value
+  const rows = []
+  for (const [i, op] of board.history.entries()) {
+    if (
+      (person && op.identity !== person) ||
+      (zone && op.zone !== zone) ||
+      (action && op.action !== action) ||
+      !match(op)
+    )
+      continue
+    const run = runs.find((r) => r.activationId === op.activationId)
+    const post = op.action === 'publish' ? op.detail : undefined
+    const summary = post?.topic ?? op.detail?.text ?? JSON.stringify(op.detail) ?? '—'
+    const info = detail('operation-' + i, [el('span', 'preview', summary)], json(op))
+    if (post) info.append(button('Message →', () => openBoard(board, post.id)))
+    if (run) info.append(button('Timeline →', () => openTime(run, post?.id ?? '', op.member)))
+    rows.push([
+      boardTime(op.time),
+      el(
+        'div',
+        '',
+        role(op.member === 'main' && op.role !== 'leader' ? 'main as ' + op.role : op.member),
+        el('br', ''),
+        small(op.identity),
+      ),
+      op.zone,
+      el('code', 'topic', op.action),
+      info,
+    ])
+  }
+  const box = panel(
+    'Operations · ' + rows.length,
+    rows.length
+      ? table(['Time', 'Actor', 'Zone', 'Action', 'Detail'], rows.reverse())
+      : small(board.history.length ? 'No matching operations.' : 'No operations yet.'),
+  )
+  box.classList.add('history')
+}
+function download(board, entries) {
   const a = el('a', '')
-  a.href = URL.createObjectURL(new Blob([markdown(entries)], { type: 'text/markdown;charset=utf-8' }))
+  a.href = URL.createObjectURL(
+    new Blob([messagesMarkdown(board, entries)], { type: 'text/markdown;charset=utf-8' }),
+  )
   a.download = 'teamwork-board.md'
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
-function copy(entry) {
+function copy(board, entry) {
   const btn = button(
     'Copy',
     async () => {
       try {
-        await navigator.clipboard.writeText(markdown([entry]))
+        await navigator.clipboard.writeText(messagesMarkdown(board, [entry]))
         btn.textContent = 'Copied'
       } catch {
         btn.textContent = 'Copy unavailable'
@@ -71,80 +228,4 @@ function copy(entry) {
     'secondary',
   )
   return btn
-}
-export function feed({ posts, controls, openTime }) {
-  const messageKind = $('#kind').value
-  const {
-    mode,
-    person,
-    kind: topic,
-    match,
-  } = controls(
-    ['Feed', 'Inspect'],
-    posts.map((p) => p.role),
-    posts.map((p) => p.topic),
-    'All topics',
-    'All publishers',
-  )
-  const selected = posts.filter(
-    (p) =>
-      (!person || p.role === person) &&
-      (!topic || p.topic === topic) &&
-      (!messageKind || p.kind === messageKind) &&
-      match(p),
-  )
-  $('#download').disabled = !selected.length
-  $('#download').onclick = () => download(selected)
-  if (!selected.length) {
-    $('#content').append(small(posts.length ? 'No matching messages.' : 'No messages recorded.'))
-    return
-  }
-  const box = mode
-    ? panel('Post details', small('Readers include list and search results.'))
-    : $('#content')
-  for (const e of selected) {
-    const provenance =
-      (e.playbook ?? 'Unknown') +
-      ' · Session ' +
-      short(e.session) +
-      ' · Activation ' +
-      short(e.activationId)
-    const author = e.asRole ? e.role + ' as ' + e.asRole : e.role
-    const badges = [
-      role(author),
-      el('code', 'topic', e.topic),
-      el('span', 'badge', e.kind),
-      el('time', '', date(e.time)),
-    ]
-    const origin = button(provenance, () => openTime(e, e.postId))
-    origin.title = 'Session ' + e.session + ' · Activation ' + e.activationId
-    const by = button(author, () => openTime(e, e.batchId ?? '', e.batchId ? undefined : e.role), 'role')
-    const refs = el(
-      'div',
-      'row foot',
-      small('Subscribers · ' + (e.subscribers.join(', ') || '—')),
-      small('Readers · ' + (e.readers.join(', ') || '—')),
-      ...e.batches.map((b) =>
-        button((b.steeredAt ? 'Steered → ' : '→ ') + b.role + ' · ' + short(b.batchId), () =>
-          openTime(e, b.batchId),
-        ),
-      ),
-    )
-    const id = JSON.stringify([e.session, e.activationId, e.postId])
-    if (mode) {
-      box.append(detail(id, [...badges, small(provenance)], origin, refs, json(e), copy(e)))
-      continue
-    }
-    const post = el(
-      'article',
-      'panel',
-      el('div', 'row post-head', by, ...badges.slice(1), copy(e)),
-      el('div', 'row origin', origin, small('Post ' + short(e.postId))),
-    )
-    post.dataset.id = id
-    for (const [name, value] of fields(e.input))
-      post.append(el('div', 'field', el('strong', '', name), valueNode(value)))
-    post.append(refs)
-    box.append(post)
-  }
 }

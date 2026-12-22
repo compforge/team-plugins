@@ -1,10 +1,11 @@
 import { memberState, type BoardMember } from '../board/index.js'
+import { identity } from '../board/store.js'
 import type { FaultReason, Observation, PlaybookEvent, Trigger } from './events.js'
 
 type Queued = Extract<PlaybookEvent, { type: 'member.queued' }>
 type Loop = Omit<Extract<Observation, { loopId: string }>, 'type' | 'loopId'> & { id: string }
 type RecordedMember = BoardMember & { latestProgress?: string }
-type Membership = Omit<RecordedMember, 'id' | 'name' | 'role' | 'state'>
+type Membership = Omit<RecordedMember, 'id' | 'name' | 'role' | 'state' | 'identity'>
 
 interface Batch {
   role: string
@@ -68,7 +69,7 @@ export function summarize(events: PlaybookEvent[]) {
           e.type === 'member.completed' ||
           e.type === 'member.failed' ||
           e.type === 'question.raised' ||
-          e.type.startsWith('board.'))
+          (e.type !== 'board.read' && e.type.startsWith('board.')))
       )
         member.lastActiveAt = e.time
       switch (e.type) {
@@ -219,6 +220,11 @@ export function summarize(events: PlaybookEvent[]) {
         const active = jobs.findLast((b) => !b.outcome)
         roster.push({
           id: role.id,
+          identity: identity(
+            activation?.playbook ?? '',
+            role.id === 'main' ? 'leader' : (role.role ?? role.id),
+            role.name ?? role.id,
+          ),
           name: role.name ?? role.id,
           role: hasMain && role.id === 'main' ? mainRole : (role.role ?? role.id),
           joinedAt: member.joinedAt,

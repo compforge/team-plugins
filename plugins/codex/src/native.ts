@@ -8,7 +8,7 @@ import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
 import type { PlaybookRun, Role, FaultReason } from '@compforge/teamwork'
-import { boardTools, listenMcp, memberOutput, output } from '@compforge/teamwork-acp'
+import { boardTools, type listenMcp, memberOutput, output } from '@compforge/teamwork-acp'
 
 const text = z.string().trim().min(1)
 const invite = z.object({ invitation: z.string().regex(/^tw-[a-zA-Z0-9]{6}\.[a-f0-9-]{36}$/) })
@@ -110,12 +110,13 @@ class Inbox {
 }
 
 /**
- * @spec Each activation shares one Board. A single-use invitation binds a child connection to one member.
+ * @spec A single-use invitation binds a child to one member for this activation only.
  * @case id=native-demand,desc=`first post matches a dormant role`,expect=`only that subscriber needs a child`
  * @case id=native-peer,desc=`reviewer requests changes`,expect=`developer receives the hint without a Leader call`
  * @link docs/sessions.md#codex-conversation-and-subagents
  */
-export async function nativeMembers(
+export function nativeMembers(
+  endpoint: Awaited<ReturnType<typeof listenMcp>>,
   run: PlaybookRun,
   leader: string,
   instructions: (id: string, role: Role) => string,
@@ -138,8 +139,8 @@ export async function nativeMembers(
   function settled() {
     if (!run.busy) for (const inbox of members.values()) inbox.drain()
   }
-  const endpoint = await listenMcp((socket) => {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.12.0' })
+  function accept(socket: Socket) {
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.13.0' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -184,11 +185,12 @@ export async function nativeMembers(
       memberOutput(seat(), await member().receive(args, ctx.mcpReq.signal)),
     )
     return mcp
-  })
+  }
   function ticket(m: Inbox) {
     return basename(dirname(endpoint.path)) + '.' + m.key
   }
   return {
+    accept,
     dispatch(id: string, input: string, batchId: string) {
       const inbox = inboxFor(id)
       if (!inbox.thread || inbox.parked) requestChild()
@@ -257,7 +259,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.12.0' })
+      const client = new Client({ name: 'teamwork-child', version: '0.13.0' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)

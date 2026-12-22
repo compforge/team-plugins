@@ -31,7 +31,8 @@ Listing Playbooks creates neither a PlaybookRun nor a Board. Equal names require
 explicit source. Activation loads the selected Playbook and all declared roles,
 validates their tools and subscriptions and binds a new [PlaybookRun](../core/src/runtime/index.ts)
 to the conversation. A definition can serve many conversations. Each activation
-owns its goal, Board, questions, queues, timers and subscription history. Two conversations
+opens the Board for the harness, Main Session ID and Playbook name. It
+owns its questions, queues, timers and live subscriptions. Two conversations
 using the same Playbook in the same checkout have independent Boards. A post in
 one conversation cannot wake a subscriber in the other.
 
@@ -48,17 +49,36 @@ by `playbook` and the journal distinguishes runs by `activationId`.
 
 ## Board contract
 
+[Board storage](../core/src/board/store.ts) keeps a private SQLite file at
+`~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`. One host
+at a time writes to a Board. The Inspector reads committed snapshots. A dead
+host's process ID no longer holds the writer slot. Only use trusted definitions.
+Project and user definitions with the same name open the same Board in a
+given Main Session.
+
+**Current** combines the latest roster with open goals and messages derived
+from **History**. History records the acting member, role, time, activation,
+zone and operation. Use `board_history` to page through operations in order,
+passing `next` as `after`. This read adds no entry to its own result stream.
+The Board stores shared content in full even when observation is disabled.
+Private prompts, results, questions and permissions stay outside the Board.
+
 The current conversation joins first as `main`, the Main Member. Its default
 role is Leader. Only this member can act as Leader. Temporary cover changes
 its active role while preserving its identity, oversight and access to Leader
-operations. It consumes no member slots. Every member can read three zones.
+operations. It consumes no member slots. A member's global identity combines the
+Playbook, role and member names. For example, `patch-review/developer/api`
+uses the address `developer@api`. Main keeps `patch-review/leader/main`
+through coverage. Each Board tracks membership, limits and operations
+independently. Every member can read three zones.
 
 - **Members** — `board_members` lists members who have joined, with their
   addresses, roles, states, join times, last wake times and the most recent
   activity, progress report and heartbeat timestamps. Binding a member
   can precede its first wake. Receiving a batch advances its last wake time.
-- **Goals** — `board_goals` lists open goals in creation order, starting
-  with the activation goal. Each has only `text` and `createdAt`. Only the
+- **Goals** — `board_goals` lists open goals in creation order. The
+  first activation adds its goal. Reopening reuses an exact open goal or
+  attempts to add a new one. A full Board remains accessible. Each has only `text` and `createdAt`. Only the
   Leader can use `board_add_goal({text: "Verify the CSV fix"})` and pass
   an exact entry to `board_complete_goal` when finished. Playbook `maxGoals`
   is a positive safe integer, default 5. When full, adding a goal fails
@@ -91,8 +111,8 @@ The loader rejects legacy grants, duplicate writers and unknown subscriptions.
 
 1. Activation binds the exact topics in each role's `subscribe` list before
    any child starts. An omitted list means no Board wakeups.
-2. [Board](../core/src/board/index.ts) saves each post in the activation's
-   in-memory history, then sends its ID, author and topic once to each
+2. [Board](../core/src/board/index.ts) commits each post to the
+   Board's History, then sends its ID, author and topic once to each
    matching subscriber except the author in the publishing role. An unsubscribed role can still
    look up the post later.
 3. A member's notification enters its serial inbox. A Leader's notification
@@ -107,7 +127,7 @@ cannot substitute for human approval.
 ## From an inbox to a turn
 
 A role declares instructions, collaboration tools and execution settings.
-A member has a stable address and a serial inbox within one activation.
+A member keeps its address across activations and has one serial inbox per activation.
 The Leader gives each member a name. Reuse one member per role unless the
 tasks can proceed independently. For example, two reports can use separate
 researchers. A follow-up on the first report goes back to the first researcher.
@@ -124,11 +144,12 @@ use up to 32 lowercase letters or digits with single hyphens between groups.
 Use non-sensitive names because addresses appear in the Board and local history.
 
 An optional `config.json` beside `PLAYBOOK.md` sets `maxMembers` for the whole
-activation, excluding the Leader. Each role can set its own limit in its
+Board, excluding the Leader. Each role can set its own limit in its
 [configuration](sessions.md#role-profiles). Both apply to direct work and
 subscriptions. Neither limit reserves places for particular roles.
 Teamwork reserves a slot when the first task for a name enters the queue.
-The slot lasts for the activation, even while the member is idle or faulted.
+Joined members retain slots across activations, even when idle or faulted.
+On reentry, the current Playbook's roles and limits apply in roster order.
 New names over the limit are rejected before queueing. Follow-ups, answers and
 [session recovery](sessions.md#recovering-one-member) retain the same identity.
 
@@ -279,11 +300,12 @@ start or resume that child. The child receives the queued hint directly.
 ### Ending an activation
 
 Delivering a result leaves the Playbook available for follow-ups. `playbook_exit`
-cancels routing and closes the Board. The Leader also closes or interrupts
-native Codex children through Codex. Switching Playbooks
-requires exiting first. A fresh activation has a fresh identity. Losing the
-host process also loses the activation, even when the harness retains a
-transcript.
+cancels routing and releases the Board writer. The Leader also closes or
+interrupts native Codex children through Codex. Switch by exiting first.
+Returning after exit or a host restart opens the same Board with a new
+activation ID. Main returns as Leader. The runtime restores shared evidence
+without replaying work, subscription notifications, questions or approvals.
+See the [recovery tests](../core/test/boards.test.mjs).
 
 [Core tests](../core/test/teamwork.test.mjs) cover routing, access,
 batching, questions, reminders, loop detection and cancellation. The [host tests](sessions.md#verification)

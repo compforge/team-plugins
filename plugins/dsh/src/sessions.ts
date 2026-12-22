@@ -5,7 +5,13 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
-import { delegationDisabled, PlaybookRun, type Playbook, type Seat } from '@compforge/teamwork'
+import {
+  delegationDisabled,
+  PlaybookRun,
+  type Host,
+  type Playbook,
+  type Seat,
+} from '@compforge/teamwork'
 
 import { acpProvider } from './acp.js'
 
@@ -81,7 +87,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
         )
     }
     const sessions = new Map<string, SessionId>()
-    const run: PlaybookRun = new PlaybookRun(playbook, goal, {
+    const host: Host = {
       async run(role, task, signal, batchId, memberId) {
         signal.throwIfAborted()
         const input = batchPrompt(batchId, task)
@@ -191,7 +197,8 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
         if (event.includes('failed')) ctx.logger.warn('teamwork %s %s %s', run.id, event, detail)
         else ctx.logger.info('teamwork %s %s %s', run.id, event, detail)
       },
-    })
+    }
+    const run = new PlaybookRun(playbook, goal, host, { harness: 'dsh', session: parent.id })
     leaders.set(parent, run)
 
     ctx.logger.info('teamwork activated %s %s', playbook.name, run.id)

@@ -7,58 +7,75 @@ the printed URL on the same machine. Use `teamwork inspect` to skip browser laun
 The server binds to IPv4 loopback on a random
 port, checks the Host and requires a random path. Treat the URL as private.
 Stop it with Ctrl+C. The page polls the session catalog every two seconds
-while visible and reloads changed recordings. Use Auto-refresh to pause.
+while visible and reloads changed Boards and recordings. Use Auto-refresh to pause.
 
-## Find a Playbook
+## Find a Board
 
-The Inspector starts at **All Playbooks**. Filter by Playbook name, Codex session,
-recorded status and time of the last event. The counters use this selection.
-Each row is a distinct activation. **Members** counts entries in its Board
-roster, including `main` from activation. **Declared roles** counts the
-Playbook’s role definitions excluding the Leader. Two developers working in
-parallel count as two members sharing one role. Select a row to
-open its details, or the post count to go straight to its Board. Use
-**Activations** to return to the list. Starting with `view <thread-id>`
-opens the most recently updated activation of that session.
+The Inspector opens **Boards** for the Codex harness. Each row identifies a
+Playbook and its Main Session. Repeated activations of that Playbook in the
+same session share one Board. Use the Playbook, Main Session and update time
+filters to narrow the list. Select a row to open **Current**, or choose
+**History** to see operations. `teamwork view <session>` opens the most
+recently updated Board for that session. Pass `--harness dsh` to `view`,
+`inspect` or `board` to read DSH Boards.
 
 ## Reading the Board
 
-Open **Board** inside an activation to see all three zones.
+**Current** shows three zones even when observation is off.
 
-- **Members** shows each member's ID, role and last recorded state.
-  The Leader keeps the ID `main` across role switches and never receives a
-  batch. Other members join on their first session binding or batch receipt.
-  **Last wake** shows the latest receipt. **Active** shows the most recent
-  activity, including Board access and batch results. **Reminder** shows the
-  last heartbeat. Select a member ID to see its timeline or a progress
-  preview to read that member’s reports.
-- **Goals** shows open goals with their creation times. In metadata mode
-  only the time is retained. Each addition records the shared text once
-  in full mode. Completion records the entry’s zero-based position among
-  open goals at that moment. Replay preserves the order of remaining entries.
-- **Messages** shows accepted posts in time order. Filter by publisher,
-  kind or topic, search any recorded field, copy a post or export visible messages as
-  Markdown. The filters and export apply only to messages. Feed renders local
-  Markdown formatting including lists, tables and code. HTML and external
-  media stay inert. Missing payloads are marked _Content omitted_.
-  Inspect shows full IDs, notified roles, readers and triggered batches.
-  Select a source or a triggered batch to open its timeline. A list or search
-  that returned a post counts as access. Resolving feedback or getting human
-  approval requires separate evidence.
+- **Members** shows the local address, global identity, state and activity
+  times. Select a member to see their operations in History. The Leader
+  keeps the address `main` and identity `<playbook>/leader/main` while
+  covering another role. Two developers named `api` and `ui` have distinct
+  identities and can work in parallel.
+- **Goals** lists open goals in creation order. Completing a goal removes
+  it from Current and records the completion in History.
+- **Messages** shows published posts in order. Filter by publisher, kind
+  or topic, search any message field, copy a post or export visible messages
+  as Markdown. These controls apply only to messages. HTML and external
+  media stay inert. Select **History** on a message to see operations that
+  reference its ID. **Timeline** opens its originating activation when
+  a recording is available.
 
-From the activation list, **Board** combines only messages across the
-selection. Each message names its Playbook, session and activation.
+**History** shows the newest operations first. Filter by actor, zone and
+action or search for text, a post ID or an activation ID. Expand **Detail**
+to see the full timestamp, role, activation and recorded payload. A read,
+list or search can establish that a post was returned. Resolving feedback
+or obtaining human approval requires separate evidence.
+
+## Export a Board
+
+```sh
+teamwork board
+teamwork board <session> --playbook patch-review > current.md
+teamwork board <session> --playbook patch-review --kind progress --member developer@api
+teamwork board <session> --playbook patch-review --history --format json
+teamwork board <session> --playbook patch-review --history --zone goals --action complete
+teamwork board --harness dsh
+```
+
+Without a session, `board` lists update times, sessions and Playbook names.
+When the session has several Boards, specify `--playbook`. The default
+export is Current in Markdown. Use `--format json` for structured data
+or `--history` for operations in append order. Use `--search` in either view.
+`--member` selects a publisher by local address in Current or an actor by
+local address or global identity in History. Treat exports as private.
 
 ## What a recording covers
 
+When recordings exist, select **Recordings** beside the Board title to inspect its activations. The
+**Activations** tab beside **Boards** lists recordings across sessions,
+including sessions that have no saved Board. Filter by status or event time
+and select a row to open diagnostics. **Open Board** returns to the matching
+session and Playbook when a Board exists.
+
 The Codex Leader's MCP server writes
 `~/.teamwork/sessions/codex/<thread-id>/events.jsonl`. A thread can host
-several activations. Each `activationId` has its own Board, bindings and loop history.
+several activations. Each `activationId` has its own bindings and loop history.
 The `playbook.activated` event records the definition name in `playbook`.
-A `playbook.closed` event marks the end of the run.
-Selecting an older activation only reads the recording. No member is woken.
-Only activations started with a recording-capable plugin are visible. DSH
-does not enable the recorder in this release.
+A `playbook.closed` event marks the end of the run. Diagnostics count events
+within that activation. Reading a recording or Board never wakes a member.
+DSH supports Boards without enabling the recorder.
 
 - **Overview** shows batch counts, queued inputs, questions and paused
   notification chains. Select a chain’s post or loop ID to review its origin
@@ -71,7 +88,7 @@ does not enable the recorder in this release.
   the Playbook definition. A dispatched edge requires a recorded batch trigger.
   Select a node or expand a route for its events and posts.
 - **Timeline** shows parallel activity and ordered events. Click a batch to
-  filter the feed. Queue time starts at the oldest included input. Pickup
+  filter the events. Queue time starts at the oldest included input. Pickup
   measures dispatch to the first native `playbook_next` delivery or ACP invocation.
   Work measures pickup to settlement. A reported result ends the batch and
   makes no claim about correctness or task completion.
@@ -137,6 +154,14 @@ sockets can leave gaps.
 
 ## Local data
 
+Each Board is saved in
+`~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`.
+It preserves shared goals, membership, messages and operation details
+independently of the optional recording. Observation settings and journal
+redaction apply only to the recording. Keep secrets out of Board content.
+Removing the event journal leaves Boards intact. Removing a session directory
+also discards every Board saved under it.
+
 The default recording includes Board goals and messages, member results, failures
 and questions and answers. With Leader hooks enabled it also includes human
 submissions. It omits raw assignments, assembled model prompts, private
@@ -146,11 +171,11 @@ secrets in submitted text. Free text can still
 contain sensitive data. Only share recordings after checking them.
 
 Set `TEAMWORK_OBSERVATION=metadata` in the **MCP server environment** to omit
-human input text, goals, message payloads, results and question text, or `off` to disable writing.
+human input text, goals, message payloads, results and question text, or `off` to disable the journal.
 An environment variable in a parent shell must reach that server to take effect.
 The CLI reads existing data in either case. Files are owner-only on creation.
 There is no automatic expiry. To discard a recording, remove that thread's
-recording directory after its writer stops. This leaves native sessions intact.
+`events.jsonl` file after its writer stops. This leaves native sessions intact.
 
 ## Event contract
 
@@ -181,21 +206,12 @@ final line until it is terminated. The event file cannot resume a Playbook.
 ```sh
 teamwork sessions
 teamwork stats <thread-id>
-teamwork board <thread-id> > board.md
-teamwork board <thread-id> --activation <activation-id> --format json
-teamwork board <thread-id> --kind progress --member developer@api
 teamwork tail <thread-id>
 teamwork view <thread-id>
 ```
 
-`board` exports messages as Markdown by default. Without `--activation`, it
-includes all activations in the session. Pass the full activation ID from
-`stats` to select one. Combine `--kind progress|collaboration` with
-`--member <id>` to filter by kind and exact publisher ID. JSON includes
-readers and triggered batches matched within the originating activation. Treat exports as private.
-
 `stats` reports one summary per activation. The `roster` includes
 `lastActiveAt`, `lastProgressAt`, `latestProgress` and `lastHeartbeatAt`
-when recorded. The `goals` array lists open goals. The `loops` array
+when recorded. The `goals` array reflects goal events in that activation. Use Current for the full set of open goals. The `loops` array
 lists unresolved pauses. `tail` prints complete JSON records
 from the beginning and follows new appends until interrupted.
