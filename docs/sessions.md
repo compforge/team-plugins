@@ -17,6 +17,31 @@ the DSH Leader.
 | Codex thread | Local stdio MCP server started by the plugin | Native Codex subagents by default, optional ACP |
 | DeepSeek Harness (DSH) root | In-process Cordis plugin | Native DSH children by default, Codex via ACP for selected roles |
 
+## Reopening a Board
+
+The host supplies the harness and Main Session to `PlaybookRun`. Codex uses
+the Leader's `_meta.threadId` and DSH uses the root Agent's session ID.
+Together with the Playbook name, these select the [Board](architecture.md#board-contract).
+Changing the working directory or choosing another source for the same
+name in that session still opens the same Board. Only activate trusted
+definitions that can share the existing goals and messages.
+
+Exiting or restarting the plugin ends the live activation. Reopening the
+Playbook restores open goals, posts and joined members allowed by the
+current definition. Check `board_goals` for outstanding work. Each new
+goal needs a free slot. Review past posts before continuing because the
+new activation starts with empty queues and no pending questions.
+Restoring posts never wakes subscribers. The Board persists even with
+[Observation](observation.md) disabled.
+
+Member identity has the form `Playbook/role/name`. For example, the
+same `patch-review/developer/api` can appear on two independent Boards.
+Use its local address `developer@api` when delegating. The original
+conversation keeps the identity `patch-review/leader/main` while covering
+a role. Each activation starts with the Leader's own permissions and
+fresh host bindings. Invitations, private context and child handles
+from an earlier activation grant no access.
+
 ## Codex conversation and subagents
 
 The [Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) guides the
@@ -107,10 +132,12 @@ let the member read original evidence without copying message bodies or
 private session history into the prompt. The new session must still check
 side effects and ask for any missing context. A failed assignment is never
 replayed. First assignments and turns that reuse a session get no extra
-instructions. Recovery is scoped to the live activation.
+instructions. Recovery of a fault or an open question is scoped to the live activation.
 
 All participants can check `board_members` for joined members and
-`board_goals` for current priorities. Call `bound` on a successful binding
+`board_goals` for current priorities. Use `board_history` to trace
+operations across activations, including goals that were completed.
+Pass the returned `next` as `after` to read another page. Call `bound` on a successful binding
 and `received` when the member receives the batch. A new binding alone
 leaves the last wake time unchanged. The Leader uses `board_add_goal`
 and `board_complete_goal` to keep several goals in progress. Only publishing a
@@ -289,10 +316,11 @@ execution. Use trusted Playbooks, workspaces and commands.
 
 - [Codex server tests](../plugins/codex/test/server.test.mjs) check thread
   isolation, invitations, questions, review rounds and disconnects across
-  separate instances of the bundled MCP server.
+  separate instances of the bundled MCP server. They also check that the
+  Board survives a process restart without an Observation journal.
 - [DSH plugin tests](../plugins/dsh/test/plugin.test.mjs) exercise native
-  continuation, answers, external sessions and setup failures with a scripted
-  Agent Loop.
+  continuation, answers, external sessions, setup failures and Board
+  isolation across root sessions with a scripted Agent Loop.
 
 The tests drive MCP clients and scripted ACP peers. For changes to the
 Codex lifecycle, also exercise spawn and resume in the CLI. Verify a

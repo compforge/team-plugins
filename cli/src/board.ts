@@ -1,8 +1,8 @@
-import type { PlaybookEvent, summarize } from '@compforge/teamwork'
+import type { BoardSnapshot, PlaybookEvent, Post, summarize } from '@compforge/teamwork'
 
 type Run = ReturnType<typeof summarize>[number]
-type Post = Extract<PlaybookEvent, { type: 'board.published' }>
-type Entry = Post & {
+type RecordedPost = Extract<PlaybookEvent, { type: 'board.published' }>
+type Entry = RecordedPost & {
   playbook?: string
   session: string
   readers: string[]
@@ -10,7 +10,7 @@ type Entry = Post & {
 }
 
 /**
- * @spec Resolve post references within one activation, even in a combined feed.
+ * @spec Resolve post references within the recorded activation. Never count persistent messages as observed events.
  * @case id=board-scope,desc=Two activations reuse a post ID,expect=Readers stay separate
  * @link docs/observation.md
  */
@@ -57,36 +57,70 @@ export function fields(input: unknown): [string, unknown][] {
 }
 
 // Literal fences preserve multiline values, including embedded Markdown and HTML.
-export function markdown(entries: Entry[]) {
-  const lines = ['# Teamwork Board', '']
-  for (const e of entries) {
+function literal(value: unknown) {
+  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  let fence = '~~~'
+  for (const [sequence] of (text ?? '').matchAll(/~+/g)) {
+    if (sequence.length >= fence.length) fence = sequence + '~'
+  }
+  return [fence + (typeof value === 'string' ? 'text' : 'json'), text ?? 'Content omitted', fence, '']
+}
+
+const heading = (board: BoardSnapshot) => [
+  '# ' + board.playbook + ' Board',
+  '',
+  board.harness + ' · Session ' + board.session,
+  '',
+]
+
+export function messagesMarkdown(board: BoardSnapshot, messages: Post[], includeCurrent = false) {
+  const lines = heading(board)
+  if (includeCurrent) {
+    lines.push('## Members', '')
+    for (const m of board.members)
+      lines.push(
+        '- ' +
+          [
+            m.identity,
+            m.id,
+            m.role,
+            m.state,
+            'Joined ' + m.joinedAt,
+            'Last wake ' + (m.lastWakeAt ?? '—'),
+          ].join(' · '),
+      )
+    lines.push('', '## Goals', '')
+    for (const goal of board.goals) lines.push(goal.createdAt, '', ...literal(goal.text))
+  }
+  lines.push('## Messages', '')
+  for (const e of messages) {
     lines.push(
-      '## ' + e.time + ' · ' + e.role + (e.asRole ? ' as ' + e.asRole : '') + ' · ' + e.topic,
+      '### ' + e.createdAt + ' · ' + e.by + (e.asRole ? ' as ' + e.asRole : '') + ' · ' + e.topic,
       '',
-      [
-        e.playbook ?? 'Unknown',
-        'Session ' + e.session,
-        'Activation ' + e.activationId,
-        'Post ' + e.postId,
-        e.kind,
-      ].join(' · '),
+      'Post ' + e.id + ' · ' + e.kind,
       '',
     )
     for (const [name, value] of fields(e.input)) {
-      const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-      let fence = '~~~'
-      for (const [sequence] of (text ?? '').matchAll(/~+/g)) {
-        if (sequence.length >= fence.length) fence = sequence + '~'
-      }
       lines.push(
-        '### ' + name.replace(/[^a-zA-Z0-9 _-]/gu, (c) => '&#' + c.codePointAt(0) + ';'),
+        '#### ' + name.replace(/[^a-zA-Z0-9 _-]/gu, (c) => '&#' + c.codePointAt(0) + ';'),
         '',
-        fence + (typeof value === 'string' ? 'text' : 'json'),
-        text ?? 'Content omitted',
-        fence,
-        '',
+        ...literal(value),
       )
     }
+  }
+  return lines.join('\n')
+}
+
+export function historyMarkdown(board: BoardSnapshot, operations: BoardSnapshot['history']) {
+  const lines = [...heading(board), '## History', '']
+  for (const op of operations) {
+    lines.push(
+      '### ' + [op.time, op.identity, op.role, op.zone, op.action].join(' · '),
+      '',
+      'Activation ' + op.activationId,
+      '',
+    )
+    if (op.detail !== undefined) lines.push(...literal(op.detail))
   }
   return lines.join('\n')
 }

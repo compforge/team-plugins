@@ -1,11 +1,10 @@
 import { inspectorAssets } from './assets.js'
-import { boardPosts } from './board.js'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
-import { readEvents, sessions, summarize } from '@compforge/teamwork'
+import { listBoards, readBoard, readEvents, sessions, summarize } from '@compforge/teamwork'
 
-async function describe(session: string) {
-  const { events, skipped } = await readEvents('codex', session)
+async function describe(harness: string, session: string) {
+  const { events, skipped } = await readEvents(harness, session)
   const runs = summarize(events).map((run) => ({
     session,
     playbook: run.playbook,
@@ -25,10 +24,10 @@ async function describe(session: string) {
 
 // Poll file stamps. Only changed sessions need to be summarized again.
 // The catalog never holds Board payloads or member results.
-function catalog() {
+function catalog(harness: string) {
   const cache = new Map<string, { stamp: string; summary: Awaited<ReturnType<typeof describe>> }>()
   return async () => {
-    const rows = await sessions('codex')
+    const rows = await sessions(harness)
     const ids = new Set(rows.map((r) => r.session))
     for (const key of cache.keys()) if (!ids.has(key)) cache.delete(key)
     const result = []
@@ -36,7 +35,7 @@ function catalog() {
       const cached = cache.get(row.session)
       if (cached?.stamp !== row.updated) {
         try {
-          cache.set(row.session, { stamp: row.updated, summary: await describe(row.session) })
+          cache.set(row.session, { stamp: row.updated, summary: await describe(harness, row.session) })
         } catch {
           result.push({ ...row, unavailable: true, runs: [] })
           continue
@@ -48,9 +47,8 @@ function catalog() {
   }
 }
 
-export async function inspect(session?: string) {
-  if (session) await readEvents('codex', session)
-  const list = catalog()
+export async function inspect(harness: string, session?: string) {
+  const list = catalog(harness)
   const prefix = '/' + randomUUID() + '/'
   const assets = await inspectorAssets()
   const server = createServer(async (req, res) => {
@@ -75,13 +73,25 @@ export async function inspect(session?: string) {
     }
     try {
       res.setHeader('Content-Type', 'application/json')
-      if (route === 'sessions') res.end(JSON.stringify({ selected: session, sessions: await list() }))
-      else if (route.startsWith('posts/')) {
-        const thread = route.slice(6)
-        const { events } = await readEvents('codex', thread)
-        res.end(JSON.stringify(boardPosts(thread, events, summarize(events))))
+      if (route === 'sessions') {
+        res.end(
+          JSON.stringify({
+            harness,
+            selected: session,
+            boards: listBoards(harness),
+            sessions: await list(),
+          }),
+        )
+      } else if (route.startsWith('boards/')) {
+        const parts = route.split('/')
+        if (parts.length !== 3) return deny()
+        res.end(
+          JSON.stringify(
+            readBoard(harness, decodeURIComponent(parts[1]!), decodeURIComponent(parts[2]!)),
+          ),
+        )
       } else if (route.startsWith('events/')) {
-        const data = await readEvents('codex', route.slice(7))
+        const data = await readEvents(harness, route.slice(7))
         res.end(JSON.stringify({ ...data, runs: summarize(data.events) }))
       } else deny()
     } catch {

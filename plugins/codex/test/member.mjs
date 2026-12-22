@@ -54,6 +54,8 @@ async function handle(method, params) {
     )
     if (process.argv.includes('--expect-quick')) {
       assert.match(input, /You are developer@api\./)
+      const { operations } = await call('board_history', {})
+      assert.ok(operations.some((op) => op.identity === 'patch-review/developer/api'))
       assert.deepEqual(
         (await call('board_goals', {})).goals.map((g) => g.text),
         ['Export data', 'Export API'],

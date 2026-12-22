@@ -118,6 +118,7 @@ export function apply(ctx: Context) {
       'playbook_progress',
       'board_members',
       'board_goals',
+      'board_history',
       'board_list',
       'board_read',
       'board_search',
@@ -155,7 +156,7 @@ export function apply(ctx: Context) {
   )
   tool(
     'playbook_activate',
-    'Activate a Playbook for this conversation. Include the user goal and constraints safe to share with all members. Use source project or user to resolve duplicate names.',
+    'Activate a Playbook and reopen its Board for this root session. Include the user goal and constraints safe to share with all members. Use source project or user to resolve duplicate names.',
     { name: str, goal: str, source: optional },
     async (agent, args, signal) => {
       const catalog = await refresh(agent)
@@ -185,7 +186,7 @@ export function apply(ctx: Context) {
   )
   tool(
     'playbook_exit',
-    'Stop the Playbook and interrupt members when the user exits or switches.',
+    'Stop this activation and interrupt members. Keep the Board for later use.',
     {},
     (agent) => {
       leader(agent)
@@ -260,7 +261,7 @@ export function apply(ctx: Context) {
       return 'Answer queued'
     },
   )
-  tool('board_members', 'List members who have joined this activation.', {}, (agent) => {
+  tool('board_members', 'List members who have joined this Board.', {}, (agent) => {
     const { run, id } = active(agent)
     return { members: run.board.members(id) }
   })
@@ -279,6 +280,15 @@ export function apply(ctx: Context) {
     'Remove one finished goal. Copy its text and createdAt from board_goals.',
     { text: { type: 'string', required: true }, createdAt: { type: 'string', required: true } },
     (agent, goal) => leader(agent).board.completeGoal('main', goal),
+  )
+  tool(
+    'board_history',
+    'Read Board operations in order across activations. Pass next as after for another page.',
+    { after: { type: 'integer' } },
+    (agent, { after }) => {
+      const { run, id } = active(agent)
+      return run.history(id, after)
+    },
   )
   const filters = {
     topic: optional,

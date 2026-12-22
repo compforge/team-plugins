@@ -442,10 +442,6 @@ th:first-child {
   color: var(--green);
   font-weight: 600;
 }
-#board > small {
-  display: block;
-  margin: -8px 0 14px;
-}
 @media (max-width: 1080px) {
   .zones {
     grid-template-columns: 1fr;
@@ -460,9 +456,6 @@ article time {
 }
 article .role {
   font-size: 15px;
-}
-article .role:hover {
-  background: #dae4f5;
 }
 .origin {
   margin: 9px 0 20px;
@@ -663,4 +656,35 @@ pre {
   .card p {
     overflow-wrap: anywhere;
   }
+}
+.history td {
+  vertical-align: top;
+}
+.history td:last-child {
+  white-space: normal;
+  min-width: 220px;
+  width: 100%;
+}
+.history summary {
+  padding: 0;
+  flex-wrap: nowrap;
+}
+.preview {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.history details[open] .preview {
+  display: none;
+}
+.history details[open] summary:after {
+  content: 'Hide detail';
+}
+.history pre {
+  max-height: 48vh;
+  overflow: auto;
+}
+#title small {
+  overflow-wrap: anywhere;
 }

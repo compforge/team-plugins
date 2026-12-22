@@ -1,7 +1,7 @@
 import { PlaybookError } from '../errors.js'
 import { randomUUID } from 'node:crypto'
 import { required, type Playbook, type Role } from '../loader/index.js'
-
+import type { BoardSnapshot } from './store.js'
 import type { Observation } from '../observation/events.js'
 
 export function memberState(member: {
@@ -16,6 +16,7 @@ export function memberState(member: {
 }
 
 export interface BoardMember {
+  identity: string
   id: string
   name: string
   role: string
@@ -43,7 +44,7 @@ export interface Post {
 }
 
 /**
- * @spec Each activation owns its roster, goals and append-only message history. Only publishing wakes subscribers.
+ * @spec Each session and Playbook own a roster, goals and append-only message history. Only publishing wakes subscribers.
  * @case id=invalid-post,desc=`missing required field`,expect=`no entry and no wakeup`
  * @link docs/architecture.md#board-contract
  */
@@ -67,6 +68,7 @@ export class Board {
         { type: 'board.published' | 'board.read' | 'board.goal_added' | 'board.goal_completed' }
       >,
       time?: string,
+      completed?: Goal,
     ) => void,
   ) {
     this.maxGoals = playbook.config.maxGoals ?? 5
@@ -81,6 +83,14 @@ export class Board {
     this.role(id)
     this.record({ type: 'board.read', role: id, via: 'members', postIds: [] })
     return this.roster()
+  }
+
+  // Hydration bypasses publish and its subscriptions. Past posts are evidence, never fresh work.
+  restore(saved: BoardSnapshot) {
+    this.openGoals.push(...saved.goals)
+    const latest = saved.history.findLast((op) => op.action === 'add')
+    if (latest) this.lastGoalTime = Date.parse(latest.time)
+    for (const message of saved.messages) this.posts.set(message.id, message)
   }
 
   get hasGoals() {
@@ -105,8 +115,8 @@ export class Board {
     // A completion references text and createdAt. Never reuse a timestamp, even after removal.
     this.lastGoalTime = Math.max(Date.now(), this.lastGoalTime + 1)
     const goal = { text, createdAt: new Date(this.lastGoalTime).toISOString() }
-    this.openGoals.push(goal)
     this.record({ type: 'board.goal_added', role: id, input: goal.text }, goal.createdAt)
+    this.openGoals.push(goal)
     return { ...goal }
   }
 
@@ -115,9 +125,10 @@ export class Board {
     if (id !== 'main') throw new Error('Only the Leader can complete Board goals')
     const index = this.openGoals.findIndex((g) => g.createdAt === goal.createdAt && g.text === goal.text)
     if (index < 0) throw PlaybookError.unknownGoal()
-    const [completed] = this.openGoals.splice(index, 1)
-    this.record({ type: 'board.goal_completed', role: id, index })
-    return completed!
+    const completed = this.openGoals[index]!
+    this.record({ type: 'board.goal_completed', role: id, index }, undefined, completed)
+    this.openGoals.splice(index, 1)
+    return completed
   }
 
   publish(id: string, name: string, input: unknown) {
@@ -168,7 +179,6 @@ export class Board {
   }
 
   private append(post: Post, subscribers: string[]) {
-    this.posts.set(post.id, post)
     this.record(
       {
         type: 'board.published',
@@ -182,6 +192,7 @@ export class Board {
       },
       post.createdAt,
     )
+    this.posts.set(post.id, post)
   }
 
   read(id: string, message: string) {

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
+import { listBoards, readBoard } from '@compforge/teamwork'
 
 const workspace = mkdtempSync(join(tmpdir(), 'teamwork-smoke-'))
 const home = join(workspace, 'home')
@@ -42,7 +43,12 @@ try {
     'Returned to Leader',
   ])
     assert.ok(result.includes(token), result.slice(-1200))
-  console.log('DSH headless loaded the bundle and completed the review cycle.')
+  process.env.HOME = home
+  const boards = listBoards('dsh')
+  assert.equal(boards.length, 1)
+  const board = readBoard('dsh', boards[0].session, 'patch-review')
+  assert.ok(board.messages.some((post) => post.topic === 'reviews.approved'))
+  console.log('DSH headless loaded the bundle and saved the completed review on its Board.')
 } finally {
   rmSync(workspace, { recursive: true, force: true })
 }

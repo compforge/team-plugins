@@ -2,13 +2,13 @@
 
 Teamwork lets a user delegate a goal in the current conversation.
 A Playbook guides the work through completion. The current agent becomes the Leader and handles follow-ups. Each
-member has an address within the activation. Reuse its session when possible.
+member has a Playbook/role/name identity and a Board-local address. Reuse its session when possible.
 Members share selected work through a Board and can wake each other without
 a Leader turn.
 
-Keep ordinary work in the current thread. Activation creates a Board shared
-by participants in that conversation. Two threads in the same project must never
-share messages or wakeups. Codex uses native subagents by default.
+Keep ordinary work in the current thread. Activation opens the Board for that
+harness, Main Session and Playbook name. Preserve Current and History across
+activations. Never share messages, grants or wakeups across Boards. Codex uses native subagents by default.
 
 ## Where changes belong
 

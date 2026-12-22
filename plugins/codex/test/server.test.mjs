@@ -1,5 +1,6 @@
 import test from 'node:test'
 import { execSync } from 'node:child_process'
+import { listenMcp } from '@compforge/teamwork-acp'
 import { nativeMembers } from '../dist/native.js'
 import { connect as socketConnect } from 'node:net'
 import { setImmediate as tick } from 'node:timers/promises'
@@ -21,10 +22,10 @@ function writer(dir, name, topic) {
   )
 }
 
-async function connect(t, id = 'first', acp = false, mode = 'full') {
-  const cwd = mkdtempSync(join(tmpdir(), 'tw-codex-'))
-  t.after(() => rmSync(cwd, { recursive: true, force: true }))
-  cpSync('examples/patch-review', join(cwd, '.agents/playbooks/patch-review'), { recursive: true })
+async function connect(t, id = 'first', acp = false, mode = 'full', existingHome) {
+  const cwd = existingHome ?? mkdtempSync(join(tmpdir(), 'tw-codex-'))
+  if (!existingHome)
+    cpSync('examples/patch-review', join(cwd, '.agents/playbooks/patch-review'), { recursive: true })
   const plugin = resolve('dist/codex/plugins/teamwork')
   const config = JSON.parse(readFileSync(join(plugin, '.mcp.json'), 'utf8')).mcpServers.teamwork_leader
   const client = new Client({ name: 'codex-test', version: '1.0.0' })
@@ -47,7 +48,10 @@ async function connect(t, id = 'first', acp = false, mode = 'full') {
     )
   }
   await client.connect(new StdioClientTransport({ ...config, cwd: plugin, env }))
-  t.after(() => client.close())
+  t.after(async () => {
+    await client.close()
+    if (!existingHome) rmSync(cwd, { recursive: true, force: true })
+  })
   async function call(name, args = {}, threadId = id) {
     const result = await client.callTool({ name, arguments: args, _meta: { threadId } })
     if (result.isError) throw new Error(result.content[0].text)
@@ -111,6 +115,10 @@ test(
     await assert.rejects(child.call('board_complete_goal', initial), /No active Playbook/)
     assert.deepEqual(await call('board_complete_goal', initial), initial)
     assert.deepEqual(await child.call('board_goals'), { goals: [dates] })
+    const { operations } = await child.call('board_history')
+    assert.deepEqual(operations.find((op) => op.action === 'complete').detail, initial)
+    assert.ok(operations.some((op) => op.identity === joined[1].identity && op.action === 'join'))
+    await assert.rejects(child.call('board_history', { after: -1 }))
     await child.call('playbook_next')
     assert.ok((await call('board_members')).members[1].lastWakeAt)
     await child.call('playbook_call', {
@@ -167,7 +175,7 @@ test(
     ])
     await call('playbook_exit')
     await call('playbook_activate', activate)
-    assert.deepEqual((await call('board_search', { query: 'reviews.' })).messages, [])
+    assert.deepEqual((await call('board_search', { query: 'reviews.' })).messages, reviews.messages)
     await assert.rejects(call('playbook_answer', { questionId, answer: 'stale' }), /Unknown/)
     await call('playbook_exit')
   },
@@ -273,10 +281,21 @@ test(
       (await call('playbook_status')).members.slice(1).map((m) => m.lastResult),
       ['B', 'approved B'],
     )
+    const changes = await call('board_list', { topic: 'changes.ready' })
+    const roster = async () =>
+      (await call('board_members')).members.map(({ identity, joinedAt, lastWakeAt }) => ({
+        identity,
+        joinedAt,
+        lastWakeAt,
+      }))
+    const joinedMembers = await roster()
     await call('playbook_exit')
     await assert.rejects(review('board_list', { topic: 'changes.ready' }))
-    await call('playbook_activate', activate)
-    assert.deepEqual((await call('board_list', { topic: 'changes.ready' })).messages, [])
+    const reopened = await call('playbook_activate', activate)
+    assert.deepEqual(reopened.native, [])
+    assert.deepEqual((await call('board_list', { topic: 'changes.ready' })).messages, changes.messages)
+    assert.deepEqual(await roster(), joinedMembers)
+    assert.deepEqual((await call('playbook_wait', { seconds: 0 })).notices, [])
     await assert.rejects(call('playbook_join', reviewer, 'late'))
     await call('playbook_exit')
     const lines = readFileSync(join(activate.cwd, '.teamwork/sessions/codex/root/events.jsonl'), 'utf8')
@@ -339,25 +358,38 @@ test(
     })
     t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.now() })
     const events = []
-    const run = new PlaybookRun(playbook, 'Goal', {
+    const home = mkdtempSync(join(tmpdir(), 'tw-native-'))
+    const previous = process.env.HOME
+    process.env.HOME = home
+    let run, native
+    t.after(async () => {
+      try {
+        run?.close()
+      } finally {
+        if (previous === undefined) delete process.env.HOME
+        else process.env.HOME = previous
+        await native?.close()
+        rmSync(home, { recursive: true, force: true })
+      }
+    })
+    const host = {
       run: (role, input, signal, batch, id) => native.dispatch(id, input, batch),
       notify() {},
       log() {},
       observe(e) {
         events.push(e)
       },
-    })
-    const native = await nativeMembers(
+    }
+    run = new PlaybookRun(playbook, 'Goal', host, { harness: 'codex', session: 'root' })
+    const endpoint = await listenMcp((socket) => native.accept(socket))
+    native = nativeMembers(
+      endpoint,
       run,
       'root',
       () => '',
       () => {},
       new Map(),
     )
-    t.after(async () => {
-      run.close()
-      await native.close()
-    })
     const joinMember = async (threadId, invitation) => {
       const socket = socketConnect(join(tmpdir(), invitation.split('.')[0], 'mcp'))
       const client = new Client({ name: 'test', version: '1' })
@@ -1093,11 +1125,30 @@ test('bundled hooks retain only active Leader coordination with bound members', 
   ])
 })
 
-test('observation off in the Leader leaves no recording even with hooks installed', async (t) => {
-  const { call, activate } = await connect(t, 'root', false, 'off')
-  await call('playbook_activate', activate)
-  await call('playbook_delegate', { role: 'developer', name: 'developer', task: 'Fix export' })
+test('the Board survives a Codex process restart with observation off', async (t) => {
+  const { call, activate, close } = await connect(t, 'root', false, 'off')
+  const first = await call('playbook_activate', activate)
+  const { post } = await call('playbook_progress', { text: 'Checked headers' })
+  await call('playbook_delegate', { role: 'developer', name: 'api', task: 'Fix export' })
   hooks(activate.cwd, 'root')()
-  await call('playbook_exit')
-  assert.ok(!existsSync(join(activate.cwd, '.teamwork')))
+  const other = await connect(t, 'root', false, 'off', activate.cwd)
+  await assert.rejects(
+    other.call('playbook_activate', { ...activate, goal: 'Rejected' }),
+    /already active/,
+  )
+  await assert.rejects(other.call('board_list'), /No active Playbook/)
+  await close()
+  const reopened = await other.call('playbook_activate', { ...activate, goal: 'Check dates' })
+  assert.notEqual(reopened.activation, first.activation)
+  assert.deepEqual(reopened.native, [])
+  assert.deepEqual(
+    (await other.call('board_goals')).goals.map((g) => g.text),
+    [activate.goal, 'Check dates'],
+  )
+  assert.deepEqual((await other.call('board_list')).messages, [post])
+  const { operations } = await other.call('board_history')
+  assert.equal(operations.find((op) => op.action === 'publish').activationId, first.activation)
+  assert.equal(operations.at(-1).activationId, reopened.activation)
+  await other.call('playbook_exit')
+  assert.ok(!existsSync(join(activate.cwd, '.teamwork/sessions/codex/root/events.jsonl')))
 })

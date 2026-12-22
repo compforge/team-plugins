@@ -13,6 +13,7 @@ import * as Spawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionQuery from '@deepseek-ai/dsh-session-query'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { listBoards, readBoard } from '@compforge/teamwork'
 import * as plugin from '../dist/plugin.js'
 
 import { Script, reviewScript } from './script.mjs'
@@ -26,9 +27,12 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
   const home = join(cwd, 'home')
   process.env.HOME = home
   t.after(async () => {
-    if (previous === undefined) delete process.env.HOME
-    else process.env.HOME = previous
-    await ctx.fiber.dispose()
+    try {
+      await ctx.fiber.dispose()
+    } finally {
+      if (previous === undefined) delete process.env.HOME
+      else process.env.HOME = previous
+    }
     await rm(cwd, { recursive: true, force: true })
   })
   await cp(
@@ -80,12 +84,48 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
   }
   return { leader, errors, model, tools, ids, settle, cwd, ctx }
 }
+test('DSH reopens the Board only for the same root session', async (t) => {
+  const { leader, ctx, cwd, ids } = await fixture(t, () => {})
+  const other = await ctx.agentLoop.create('other', { provider: 'script', model: 'script' }, { cwd })
+  const invoke = async (agent, name, args = {}) =>
+    JSON.parse(
+      await ctx.tools.get(name, agent).execute(args, { agent, signal: new AbortController().signal }),
+    )
+  const goal = { name: 'patch-review', goal: 'Review changes' }
+  const first = await invoke(leader, 'playbook_activate', goal)
+  await invoke(leader, 'playbook_cover', { role: 'developer' })
+  const { post } = await invoke(leader, 'playbook_progress', { text: 'Reviewed imports' })
+  await invoke(leader, 'playbook_exit')
+  await invoke(other, 'playbook_activate', goal)
+  assert.deepEqual((await invoke(other, 'board_list')).messages, [])
+  const reopened = await invoke(leader, 'playbook_activate', goal)
+  assert.notEqual(reopened.activation, first.activation)
+  assert.deepEqual((await invoke(leader, 'board_list')).messages, [post])
+  const [main] = (await invoke(leader, 'board_members')).members
+  assert.equal(main.identity, 'patch-review/leader/main')
+  assert.equal(main.role, 'leader')
+  assert.deepEqual(ids, [])
+  assert.deepEqual(
+    listBoards('dsh')
+      .map((board) => board.session)
+      .sort(),
+    [leader.id, other.id],
+  )
+  const saved = readBoard('dsh', leader.id, goal.name)
+  assert.deepEqual(saved.messages, [post])
+  assert.deepEqual(
+    saved.goals.map((g) => g.text),
+    [goal.goal],
+  )
+  assert.equal(saved.activationId, reopened.activation)
+})
+
 test(
   'a native member with no writers retains shared read tools and its model preference',
   { timeout: 15000 },
   async (t) => {
     const { leader, model, settle, cwd, ids } = await fixture(t, ({ sessionId, turn, call }) => {
-      if (sessionId !== 'leader') return
+      if (sessionId !== 'leader') return turn === 1 ? call('board_history', {}) : undefined
       if (turn === 1)
         return call('playbook_activate', {
           name: 'patch-review',
@@ -109,7 +149,15 @@ test(
     const member = model.requests.find((r) => r.sessionId === ids[0])
     assert.ok(member.tools.some((tool) => tool.name === 'playbook_ask'))
     assert.ok(!member.tools.some((tool) => tool.name === 'playbook_cover'))
-    for (const name of ['board_search', 'board_members', 'board_goals', 'playbook_progress'])
+    const response = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
+    assert.match(JSON.stringify(response.messages.at(-1)), /patch-review\/leader\/main/)
+    for (const name of [
+      'board_search',
+      'board_members',
+      'board_goals',
+      'board_history',
+      'playbook_progress',
+    ])
       assert.ok(member.tools.some((tool) => tool.name === name))
     assert.ok(
       !member.tools.some((tool) =>
@@ -136,6 +184,7 @@ test(
     assert.deepEqual(ids, [])
     assert.ok(tools().includes('playbook_activate'))
     assert.ok(!tools().includes('playbook_delegate'))
+    assert.deepEqual(listBoards('dsh'), [])
     assert.match(
       JSON.stringify(model.requests.at(-1).messages),
       /developer requires a local DSH spawn provider for bound Playbook tools/,

@@ -27,7 +27,7 @@
     <main class="wrap">
       <div class="pick">
         <label>Playbook<select id="playbook"></select></label>
-        <label>Codex session<select id="session"></select></label>
+        <label>Main Session<select id="session"></select></label>
         <label
           >Status<select id="status">
             <option value="">Any status</option>
@@ -36,7 +36,7 @@
           </select></label
         >
         <label
-          >Last event<select id="range">
+          >Updated<select id="range">
             <option value="0">All time</option>
             <option value="1">Past 24 hours</option>
             <option value="7">Past 7 days</option>
@@ -47,10 +47,8 @@
       <div id="notice" role="status"></div>
       <div id="title"></div>
       <div id="metrics"></div>
-      <nav aria-label="Views">
-        <button>Overview</button><button>Graph</button><button>Timeline</button><button>Board</button>
-      </nav>
-      <div id="board" hidden></div>
+      <nav aria-label="Views"></nav>
+      <div id="board"></div>
       <div id="tools" class="row">
         <div id="modes" class="switch"></div>
         <input type="search" placeholder="Search…" aria-label="Filter records" />
@@ -59,6 +57,12 @@
           <option value="">All kinds</option>
           <option value="progress">Progress</option>
           <option value="collaboration">Collaboration</option>
+        </select>
+        <select id="zone" aria-label="Board zone">
+          <option value="">All zones</option>
+          <option value="members">Members</option>
+          <option value="goals">Goals</option>
+          <option value="messages">Messages</option>
         </select>
         <select id="category" aria-label="Topic or relationship"></select>
         <button id="download" class="secondary">Export messages (.md) ↓</button>

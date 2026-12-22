@@ -24,14 +24,14 @@ Teamwork 实现了 0.3 草案的 [Board 协作契约](https://github.com/compfor
 完整复制到可信项目的 `.agents/playbooks/shipyard`，在该项目中开启对话，试试「用 shipyard 修复 CSV 的日期过滤问题并验证改动」。
 
 Teamwork 在项目目录和用户主目录下查找 `.agents/playbooks/<name>/PLAYBOOK.md`。
-每次激活后，当前会话拥有独立的团队和 Board。升级已有安装时，请同步更新插件、CLI 并
+同一个主会话中，每个 Playbook 各有一块 Board。再次激活时会打开原来的 Board。升级已有安装时，请同步更新插件、CLI 并
 [迁移定义目录](docs/sessions.md#upgrading-to-draft-03)。
 
 ## 配置角色
 
 Leader 通常为一个角色指定一位成员并取名，追加任务沿用这个名字。
 遇到相互独立的任务，例如分析两家公司的财报，可以分别派给 `researcher@acme` 和 `researcher@contoso`。
-在 `PLAYBOOK.md` 同级的 `config.json` 中写入 `{"maxMembers":10}`，每次激活各角色合计最多 10 位成员，Leader 不计入。
+在 `PLAYBOOK.md` 同级的 `config.json` 中写入 `{"maxMembers":10}`，每块 Board 各角色合计最多 10 位成员，Leader 不计入。
 另在 `roles/researcher/config.json` 写入 `{"maxMembers":1}`，则其中最多有一位研究员。
 省略某一层上限时，该层不限人数。设为 0 时，该范围内不启动成员。Leader 可以根据当前任务[临时顶岗](docs/architecture.md#from-an-inbox-to-a-turn)。
 
@@ -86,9 +86,20 @@ teamwork view
 用 Codex 插件激活 Playbook 后，在任意目录执行 `teamwork view`，默认浏览器会自动打开
 Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可用 `teamwork inspect`。
 
-按 Playbook、会话、状态或最近活动时间筛选激活记录。选择一次激活，打开 **Board**，
-即可查看已加入的成员（Members）、Leader 维护的近期目标（Goals）和交流原文（Messages）。
-也可跨多次激活浏览消息。用 `teamwork board <thread-id>` 将该会话的消息导出为 Markdown。
+在 **Boards** 中按 Playbook 和主会话选择一块 Board。**Current** 展示成员（Members）、
+未完成的目标（Goals）和交流原文（Messages）。**History** 可以跨多次激活查看成员的操作，
+包括已完成的目标。比如 Shipyard 中的 `developer@api`，全局身份是 `shipyard/developer/api`。
+同一个身份可以参与多个主会话，各自保留独立的协作记录。
+
+```sh
+teamwork board
+teamwork board <thread-id> --playbook shipyard
+teamwork board <thread-id> --playbook shipyard --history
+```
+
+即使可观测性设置为 `metadata` 或 `off`，Teamwork 仍会在本机保存完整的
+[Board](docs/architecture.md#board-contract)。只共享允许该 Board 所有成员查看的信息。
+旧版观测记录不会自动导入 Board。
 
 要查看 Leader 通过 Codex 原生工具进行的协调，可在 `/hooks` 中审阅并信任
 Teamwork 的两条可选 Hook。启用后，默认会在本机记录 Playbook 激活期间你发给 Leader 的原话，
@@ -183,6 +194,6 @@ dsh teamwork
 
 - 每个根会话同时激活一个 Playbook。Codex、DSH 和 ACP 均支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)。
   Codex 原生成员还可在保留 Board 的情况下[单独恢复故障成员](docs/sessions.md#recovering-one-member)。
-- Board、成员绑定、问题和待送达的提醒保存在内存中，退出 Playbook、销毁根 Agent 或插件进程结束后失效。
+- 退出 Playbook 或插件进程结束后，Board 继续保留。下次激活时，成员绑定、问题和待执行的工作会清空。
 - 研发流程由示例 Playbook 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
 - [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。

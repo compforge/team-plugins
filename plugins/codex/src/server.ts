@@ -11,6 +11,7 @@ import {
   guidance,
   delegationDisabled,
   loadPlaybook,
+  type Host,
   type Role,
   type Playbook,
 } from '@compforge/teamwork'
@@ -18,6 +19,7 @@ import {
   resolveProfiles,
   memberSessions,
   boardTools,
+  listenMcp,
   diagnostic,
   output,
   batchPrompt,
@@ -26,7 +28,7 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.12.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.13.0' })
 const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -53,7 +55,7 @@ function skills(role: Role) {
 
 class Activation {
   readonly run: PlaybookRun
-  native?: Awaited<ReturnType<typeof nativeMembers>>
+  native?: ReturnType<typeof nativeMembers>
   stopHooks?: () => void
   private notices: string[] = []
   private heartbeat?: string
@@ -69,7 +71,7 @@ class Activation {
     readonly commands: Map<string, string[]>,
   ) {
     this.history = journal('codex', threadId)
-    const run: PlaybookRun = new PlaybookRun(playbook, goal, {
+    const host: Host = {
       observe: this.history.record,
       run: async (role, input, signal, batchId, memberId) => {
         const command = commands.get(role.id)
@@ -99,7 +101,8 @@ class Activation {
       log(event, detail) {
         console.error('Teamwork', run.id, event, detail)
       },
-    })
+    }
+    const run = new PlaybookRun(playbook, goal, host, { harness: 'codex', session: threadId })
     this.run = run
   }
 
@@ -186,7 +189,7 @@ server.registerTool(
   'playbook_activate',
   {
     description:
-      'Use a Playbook and become Leader in this conversation. Use the current absolute project cwd and a goal safe to share with members. Follow the returned instructions.',
+      'Become Leader and open this Playbook’s Board for the current thread. Use the current absolute project cwd and a goal safe to share with members. Follow the returned instructions.',
     inputSchema: z.object({ cwd, name: str, goal: str, source: z.enum(['project', 'user']).optional() }),
   },
   async (args, ctx) => {
@@ -205,30 +208,30 @@ server.registerTool(
       )
     const playbook = await loadPlaybook(matches[0]!)
     const commands = await resolveProfiles(playbook)
-    ctx.mcpReq.signal.throwIfAborted()
-    if (stopping) throw new Error('Teamwork is shutting down')
-    if (leaders.has(id) || children.has(id)) throw new Error('Exit the active Playbook before switching')
-    const seat = new Activation(id, playbook, args.goal, directory, commands)
     const nativeCount = [...playbook.roles.values()].filter(
       (role) => !delegationDisabled(playbook, role) && !commands.has(role.id),
     ).length
-    if (nativeCount) {
-      try {
-        seat.native = await nativeMembers(
+    // Prepare the socket before PlaybookRun records a durable goal. Another binding can win meanwhile.
+    let seat: Activation
+    const endpoint = nativeCount ? await listenMcp((socket) => seat.native!.accept(socket)) : undefined
+    try {
+      ctx.mcpReq.signal.throwIfAborted()
+      if (stopping) throw new Error('Teamwork is shutting down')
+      if (leaders.has(id) || children.has(id))
+        throw new Error('Exit the active Playbook before switching')
+      seat = new Activation(id, playbook, args.goal, directory, commands)
+      if (endpoint)
+        seat.native = nativeMembers(
+          endpoint,
           seat.run,
           id,
           (id, role) => guidance({ run: seat.run, id }, skills(role)),
           () => seat.requestChild(),
           commands,
         )
-      } catch (error) {
-        await seat.close('setup failed')
-        throw error
-      }
-      if (stopping || ctx.mcpReq.signal.aborted || leaders.has(id) || children.has(id)) {
-        await seat.close('cancelled')
-        throw new Error('Activation cancelled or thread already bound')
-      }
+    } catch (error) {
+      await endpoint?.close()
+      throw error
     }
     leaders.set(id, seat)
     try {
@@ -352,7 +355,7 @@ server.registerTool(
   'playbook_exit',
   {
     description:
-      'Release the Playbook and Board. Close any native subagents you started using Codex tools.',
+      'End the activation and keep the Board for later use. Close any native subagents you started using Codex tools.',
     inputSchema: z.object({}),
   },
   async (_, ctx) => {

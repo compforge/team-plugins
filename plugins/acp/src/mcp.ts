@@ -51,7 +51,7 @@ export function boardTools(
   )
   mcp.registerTool(
     'board_members',
-    { description: 'List members who have joined this activation.', inputSchema: z.strictObject({}) },
+    { description: 'List members who have joined this Board.', inputSchema: z.strictObject({}) },
     (args, ctx) =>
       call(ctx, 'board_members', args, ({ run, id }) => ({ members: run.board.members(id) })),
   )
@@ -62,6 +62,15 @@ export function boardTools(
       inputSchema: z.strictObject({}),
     },
     (args, ctx) => call(ctx, 'board_goals', args, ({ run, id }) => ({ goals: run.board.goals(id) })),
+  )
+  mcp.registerTool(
+    'board_history',
+    {
+      description:
+        'Read Board operations in order across activations. Pass next as after for another page.',
+      inputSchema: z.strictObject({ after: z.number().int().nonnegative().optional() }),
+    },
+    (args, ctx) => call(ctx, 'board_history', args, ({ run, id }) => run.history(id, args.after)),
   )
   const filters = {
     topic: opt,

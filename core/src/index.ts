@@ -24,3 +24,12 @@ export type {
 } from './observation/events.js'
 export { journal, readEvents, sessions } from './observation/store.js'
 export { summarize } from './observation/summary.js'
+export type { Goal } from './board/index.js'
+export {
+  readBoard,
+  listBoards,
+  type BoardInfo,
+  type BoardScope,
+  type BoardSnapshot,
+  type BoardOperation,
+} from './board/store.js'
