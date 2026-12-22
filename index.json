@@ -6,7 +6,7 @@
       "name": "@compforge/dsh-teamwork",
       "title": "Teamwork",
       "description": {
-        "en": "Delegate work to a team in one DSH conversation and coordinate member sessions through a shared Board.",
+        "en": "Follow a Playbook to complete a goal in DSH with optional members and a shared Board.",
         "zh": "在一个 DSH 会话中委托团队，通过 Board 协调独立的成员会话。"
       },
       "author": "Compforge",
@@ -17,13 +17,25 @@
       },
       "metadata": {
         "keywords": [
-          "teams",
+          "playbooks",
           "agents",
           "board",
           "codex"
         ]
       },
       "versions": [
+        {
+          "version": "0.8.0",
+          "publishTimestamp": 1797921224,
+          "engines": {
+            "dsh": "0.3.0-rc.4"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/compforge/teamwork",
+            "commit": "c5aa1855e631e3856af468a4f28ff3c4474f0d77"
+          }
+        },
         {
           "version": "0.7.0",
           "publishTimestamp": 1797913893,
