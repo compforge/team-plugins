@@ -32,28 +32,28 @@ async function projectRoots(cwd: string) {
   }
 }
 
+/** @why Any unreadable root can hide policy files for any name, even one discovered earlier. */
 export async function catalog(cwd: string, home: string, errors: string[]) {
   const groups = new Map<string, Layer[]>()
   const roots: Layer[] = []
   try {
     for (const directory of await projectRoots(cwd)) roots.push({ source: 'project', directory })
-  } catch (error) {
-    errors.push(String(error))
-    return groups
-  }
-  roots.push({ source: 'user', directory: home })
-  for (const { source, directory } of roots) {
-    const root = join(directory, '.agents', 'playbooks')
-    try {
+    roots.push({ source: 'user', directory: home })
+    for (const { source, directory } of roots) {
+      const agents = join(directory, '.agents')
+      if ((await lookup(agents))?.isSymbolicLink()) await stat(agents)
+      const root = join(agents, 'playbooks')
+      if (!(await lookup(root))) continue
       for (const item of await readdir(root, { withFileTypes: true })) {
         if (!item.isDirectory() && !item.isSymbolicLink()) continue
         const layers = groups.get(item.name) ?? []
         layers.push({ source, directory: join(root, item.name) })
         groups.set(item.name, layers)
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(String(error))
     }
+  } catch (error) {
+    errors.push(String(error))
+    groups.clear()
   }
   return groups
 }
@@ -141,12 +141,13 @@ export async function contents(file: string) {
   return new TextDecoder('utf-8', { fatal: true }).decode(await readFile(file))
 }
 
-/** Resolve Markdown links in logical space. Keep physical paths out of the portable definition. */
+/** @why Only active physical files break cycles. Independent aliases have distinct relative links. */
 export async function addLinks(
   files: PlaybookFiles,
   links: Map<string, string>,
   from: string,
   text: string,
+  active = new Set<string>(),
 ) {
   const targets = new Set<string>()
   walkTokens(lexer(text), (token) => {
@@ -163,6 +164,9 @@ export async function addLinks(
     const file = await files.required(path)
     if (!(await stat(file)).isFile()) throw new Error(`${from}: expected file at ${path}`)
     links.set(path, file)
-    if (path.endsWith('.md')) await addLinks(files, links, path, await contents(file))
+    if (!path.endsWith('.md') || active.has(file)) continue
+    active.add(file)
+    await addLinks(files, links, path, await contents(file), active)
+    active.delete(file)
   }
 }

@@ -57,6 +57,30 @@ test('canonical cwd through nearest Git root, otherwise cwd only, then user', as
   assert.deepEqual(playbook.roles.get('editor').config, { maxMembers: 0 })
 })
 
+test('an inaccessible catalog root prevents activation with incomplete layers', async (t) => {
+  const { home, cwd } = await fixture(t)
+  const root = dirname(book(cwd))
+  await mkdir(dirname(root))
+  await writeFile(root, 'not a directory')
+  const blocked = await discover(cwd, home)
+  assert.deepEqual(blocked.entries, [])
+  assert.match(blocked.errors[0], /ENOTDIR/)
+  await rm(root)
+  await symlink('missing', root)
+  const dangling = await discover(cwd, home)
+  assert.deepEqual(dangling.entries, [])
+  assert.match(dangling.errors[0], /ENOENT/)
+  assert.deepEqual((await discover(home, cwd)).entries, [])
+})
+
+test('a malformed manifest does not block an unrelated Playbook', async (t) => {
+  const { cwd, home } = await fixture(t)
+  await put(cwd, '../bad/PLAYBOOK.md', 'invalid')
+  const { entries, errors } = await discover(cwd, home)
+  assert.match(errors[0], /bad\/PLAYBOOK.md/)
+  assert.equal((await loadPlaybook(entries[0])).name, 'demo')
+})
+
 test('only effective definitions are validated and distinct tool files contribute writers', async (t) => {
   const { cwd, repo, home, load } = await fixture(t)
   await mkdir(join(repo, '.git'))
@@ -132,6 +156,29 @@ test('members receive the selected paths for logical links across layers without
     (await load()).roles.get('editor').links.get('references/more/details(1).md'),
     join(book(home), 'references/more/details(1).md'),
   )
+})
+
+test('Markdown cycles through directory aliases stop at the repeated file', async (t) => {
+  const { cwd, home, load } = await fixture(t)
+  await put(home, 'PLAYBOOK.md', manifest + ' [Guide](docs/guide.md)')
+  await put(home, 'docs/guide.md', '[Next](latest/guide.md)')
+  await symlink('.', join(book(home), 'docs/latest'))
+  // Bound the failing traversal even if cycle detection regresses.
+  await put(cwd, 'docs/latest/latest/guide.md', '[Too deep](missing.md)')
+  const { links } = (await load()).leader
+  assert.deepEqual([...links.keys()], ['docs/guide.md', 'docs/latest/guide.md'])
+})
+
+test('independent aliases of one Markdown file resolve links from each logical directory', async (t) => {
+  const { home, load } = await fixture(t)
+  await put(home, 'PLAYBOOK.md', manifest + ' [Guide](guide.md) [Alias](docs/guide.md)')
+  await put(home, 'guide.md', '[Details](info.txt)')
+  await put(home, 'info.txt', 'Root')
+  await put(home, 'docs/info.txt', 'Docs')
+  await symlink('../guide.md', join(book(home), 'docs/guide.md'))
+  const { links } = (await load()).leader
+  assert.equal(links.get('info.txt'), join(book(home), 'info.txt'))
+  assert.equal(links.get('docs/info.txt'), join(book(home), 'docs/info.txt'))
 })
 
 test('invalid higher files never fall back, including links and malformed manifests', async (t) => {
