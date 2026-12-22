@@ -7,8 +7,9 @@ description: Discover local Teams and lead work defined by TEAM.md. Use for Team
 
 If you received a Teamwork invitation, call team_join with it once and follow
 the returned role instructions. Check referenced skills in your own catalog.
-Call team_next for the assignment or Board reference. Use team_ask for
-questions. During long work signal real progress with team_progress and
+Call team_next for the assignment or Board reference. Check board_members
+and board_goals on demand. Use team_ask for questions.
+During long work signal real progress with team_progress and
 the received batch ID before 30 minutes of silence. Stop if rejected.
 Report each batch with team_next using its batch ID and either
 result or failure, including when waiting for an answer. This completes the
@@ -36,7 +37,8 @@ result to its original assignment and revision.
    and a goal safe to share. Tell the user which Team took over. Follow its
    instructions and check referenced skills against your catalog.
 3. Choose only the roles needed for this request. Use team_delegate for
-   assignments. For independent native Codex assignments under one role,
+   assignments. Check board_members for joined members. Use board_update_goals
+   when the user changes near-term priorities. For independent assignments under one role,
    use distinct instance labels such as api and ui. Reuse the same label
    for follow-ups. Only the default member receives subscriptions, so route
    named follow-ups explicitly with the post ID. Track handles by the full

@@ -4,8 +4,8 @@
 
 > Teams define collaboration. Teamwork makes it happen.
 
-你在一个 Codex 或 DeepSeek Harness（DSH）会话里把目标交给 Leader。成员各自维护 Session，
-把需要协作的结果发布到 Board。订阅匹配时，Teamwork 直接唤醒下一个成员。
+你在一个 Codex 或 DeepSeek Harness（DSH）会话里把目标交给 Leader。成员把需要协作的结果发布到 Board。
+Teamwork 在再次唤醒同一成员时尽量复用其会话。订阅匹配时，Teamwork 直接唤醒下一个成员。
 Leader 处理分歧、向你提问并判断目标是否达成。
 
 [Teams](https://github.com/compforge/teams) 定义协作规范。
@@ -17,13 +17,13 @@ Teamwork 实现了 0.2 草案的 [Board 协作契约](https://github.com/compfor
 Team 需要单独添加。把 [shipyard 目录](https://github.com/compforge/teams/tree/main/teams/shipyard)
 完整复制到可信项目的 `.agents/teams/shipyard`，在该项目中开启对话，试试「用 shipyard 修复 CSV 的日期过滤问题并验证改动」。
 
-## 按成员选择模型和 Harness
+## 按角色选择模型和 Harness
 
-可在 `members/shipper/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
+可在 `members/steward/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
 也可以使用 `profile` 引用宿主配置的 ACP 适配器，或用 `native` 选择原生子 Agent。
-不同成员可以使用不同 Harness 或版本。省略文件或填写 `{}` 时使用默认值。
+同一角色的成员共用这份配置。省略文件或填写 `{}` 时使用默认值。
 
-宿主可在 `~/.teamwork/config.json` 按 `shipyard/shipper` 等角色逐字段覆盖。
+宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色逐字段覆盖。
 [配置示例](docs/sessions.md#member-profiles) 展示了如何指定不同版本。启动命令只写在宿主配置中。
 原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
@@ -66,15 +66,14 @@ teamwork view
 用 Codex 插件激活 Team 后，在任意目录执行 `teamwork view`，默认浏览器会自动打开
 Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可用 `teamwork inspect`。
 
-按 Team、会话、状态或
-最近活动时间筛选激活记录。打开 Board 可跨实例阅读帖子全文，选择单次激活
-可查看协作关系、订阅和时间线。用 `teamwork board <thread-id>`
-可将该会话的 Board 导出为 Markdown。
+按 Team、会话、状态或最近活动时间筛选激活记录。选择一次激活，打开 **Board**，
+即可查看已加入的成员（Members）、Leader 维护的近期目标（Goals）和交流原文（Messages）。
+也可跨多次激活浏览消息。用 `teamwork board <thread-id>` 将该会话的消息导出为 Markdown。
 
 要查看 Leader 通过 Codex 原生工具进行的协调，可在 `/hooks` 中审阅并信任
 Teamwork 的两条可选 Hook。Hook 只记录协作元数据。
 
-插件默认在本机保存 Board 内容、问答和成员结果。如何只记录元数据、关闭记录或
+插件默认在本机保存共享目标、消息、问答和成员结果。如何只记录元数据、关闭记录或
 用命令行查询，见[可观测性说明](docs/observation.md)。
 
 ## DSH 插件
@@ -136,7 +135,7 @@ dsh teamwork
 > 时区约定不明确时问我，交付时给我最终 diff 和对应版本的验证证据。
 
 开发成员发布 `changes.ready`，评审成员被唤醒并检查改动。
-如果发现问题，评审发布 `reviews.changes_requested`，原开发会话自动继续。
+如果发现问题，评审发布 `reviews.changes_requested`，同一位开发成员会被再次唤醒。
 通过时发布 `reviews.approved`。团队空闲后，Leader 对照目标检查结果。
 在聊天中要求退出团队即可结束本次协作。
 
@@ -160,8 +159,8 @@ dsh teamwork
 
 ## 当前范围
 
-- 每个根会话同时激活一个 Team。Codex 原生成员支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)，
-  也可在保留 Board 的情况下[单独恢复故障成员](docs/sessions.md#recovering-one-member)。
-- Board、角色绑定、问题和调度预算保存在内存中，退出 Team、销毁根 Agent 或插件进程结束后失效。
+- 每个根会话同时激活一个 Team。Codex、DSH 和 ACP 均支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)。
+  Codex 原生成员还可在保留 Board 的情况下[单独恢复故障成员](docs/sessions.md#recovering-one-member)。
+- Board、成员绑定、问题和调度预算保存在内存中，退出 Team、销毁根 Agent 或插件进程结束后失效。
 - 研发流程由示例 Team 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
 - [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。

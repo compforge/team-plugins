@@ -1,7 +1,7 @@
 import { $, button, el, metrics, panel, small, short, date, table, unique, options } from './ui.js'
 import { boardPosts } from './board.js'
 import { feed } from './feed.js'
-import { overview, graph, timeline } from './views.js'
+import { overview, graph, timeline, boardHeader } from './views.js'
 
 const team = $('#team'),
   session = $('#session'),
@@ -10,6 +10,7 @@ const team = $('#team'),
   category = $('#category')
 const tabs = [...document.querySelectorAll('nav button')]
 const content = $('#content'),
+  board = $('#board'),
   live = $('#live')
 let catalog = [],
   runs = [],
@@ -199,14 +200,19 @@ function render() {
     b.setAttribute('aria-current', String(i === page))
   })
   $('#metrics').hidden = page !== 0
+  board.hidden = page !== 3
+  board.replaceChildren()
   $('#tools').hidden = page === 0
   $('#download').hidden = page !== 3
-  search.placeholder = page === 3 ? 'Search post text, topic or ID…' : 'Filter by role, topic or ID…'
+  search.placeholder = page === 3 ? 'Search messages, topics or IDs…' : 'Filter by role, topic or ID…'
   const ctx = { ...detail, controls, posts, openTime, openBoard }
   if (page === 0 && selected) overview(ctx)
   if (page === 1) graph(ctx)
   if (page === 2) timeline(ctx)
-  if (page === 3) feed(ctx)
+  if (page === 3) {
+    boardHeader(ctx, runs.length)
+    feed(ctx)
+  }
   for (const n of content.querySelectorAll('details')) if (expanded.has(n.dataset.id)) n.open = true
 }
 const cache = new Map()
@@ -294,7 +300,10 @@ async function refresh(navigate = false) {
     if (id === revision) {
       stamp = undefined
       $('#notice').textContent = String(e)
-      if (navigate) content.replaceChildren()
+      if (navigate) {
+        board.replaceChildren()
+        content.replaceChildren()
+      }
     }
   } finally {
     if (id === revision) loading = false

@@ -169,6 +169,10 @@ test('plain 0.2 roles, warnings, malformed Teams and invalid subscriptions', asy
     assert.deepEqual(role.subscribe, [])
     assert.deepEqual(role.config, {})
   }
+  const { run } = await setup(t, undefined, 8, team)
+  run.bound('writer', 'test')
+  assert.deepEqual(run.board.goals('writer'), [run.goal])
+  assert.equal(run.board.members('writer')[0].id, 'writer')
   await define(valid + '\nsubscribe: [notes.created]')
   await assert.rejects(load(), /no writer for notes.created/)
 })
@@ -202,6 +206,39 @@ test('validate local definitions, one writer per topic, authority and member con
     )
     await assert.rejects(load(), pattern)
   }
+})
+
+test('goals are private to one activation and only the Leader can replace or clear them', async (t) => {
+  const { run, calls, notices } = await setup(t)
+  const { board } = run
+  const other = await setup(t)
+  assert.deepEqual(board.goals('reviewer'), [run.goal])
+  assert.throws(() => board.members('unknown'), /Unknown/)
+  assert.throws(() => board.goals('unknown'), /Unknown/)
+  assert.throws(() => board.updateGoals('developer', ['edit']), /Leader/)
+  const next = ['verify', 'report']
+  board.updateGoals('leader', next).pop()
+  next.pop()
+  board.goals('developer').pop()
+  for (const invalid of ['edit', [null], ['edit', '  ']])
+    assert.throws(() => board.updateGoals('leader', invalid), /Expected/)
+  assert.deepEqual(board.goals('reviewer'), ['verify', 'report'])
+  assert.equal(run.goal, 'Goal')
+  assert.deepEqual(other.run.board.goals('leader'), ['Goal'])
+  assert.deepEqual(board.updateGoals('leader', []), [])
+  assert.deepEqual(board.goals('reviewer'), [])
+  assert.deepEqual(board.list('leader').messages, [])
+  assert.match(guidance({ run, id: 'leader' }, ''), /board_update_goals/)
+  const instructions = guidance({ run, id: 'developer' }, '')
+  assert.match(instructions, /board_members.*board_goals/)
+  assert.doesNotMatch(instructions, /board_update_goals/)
+  await tick()
+  assert.deepEqual(calls, [])
+  assert.deepEqual(notices, [])
+  run.close()
+  assert.throws(() => board.updateGoals('leader', []), /abort/i)
+  assert.throws(() => board.goals('leader'), /abort/i)
+  assert.throws(() => board.members('leader'), /abort/i)
 })
 
 test('read history without grants or side effects, reject unauthorized and invalid writes', async (t) => {

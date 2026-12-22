@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { delegationDepthOf, type SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { memberSessions, diagnostic } from '@compforge/teamwork-acp'
-import type { Role, TeamRun } from '@compforge/teamwork'
+import type { TeamRun } from '@compforge/teamwork'
 
 type Job = { parent: Agent; execute: (cwd: string, signal: AbortSignal) => Promise<string> }
 
@@ -68,7 +68,7 @@ export function acpProvider(ctx: Context) {
     async dispatch(
       parent: Agent,
       run: TeamRun,
-      role: Role,
+      memberId: string,
       command: string[],
       input: string,
       instructions: string,
@@ -78,7 +78,7 @@ export function acpProvider(ctx: Context) {
       jobs.set(label, {
         parent,
         async execute(cwd, active) {
-          return sessions.dispatch(run, role, command, cwd, input, instructions, active)
+          return sessions.dispatch(run, memberId, command, cwd, input, instructions, active)
         },
       })
       try {

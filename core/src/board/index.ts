@@ -3,6 +3,25 @@ import { required, type Team, type Role } from '../loader/index.js'
 
 import type { Observation } from '../observation/events.js'
 
+export function memberState(member: {
+  fault?: unknown
+  running: boolean
+  receivedAt?: string
+  queue: readonly unknown[]
+}) {
+  if (member.fault) return 'faulted'
+  if (member.running) return member.receivedAt ? 'working' : 'dispatched'
+  return member.queue.length ? 'queued' : 'idle'
+}
+
+export interface BoardMember {
+  id: string
+  role: string
+  state: ReturnType<typeof memberState>
+  joinedAt: string
+  lastWakeAt?: string
+}
+
 interface Post {
   id: string
   topic: string
@@ -11,25 +30,50 @@ interface Post {
 }
 
 /**
- * @spec One activation owns an append-only history. Reads never change subscribers.
+ * @spec Each activation owns its roster, goals and append-only message history. Only publishing wakes subscribers.
  * @case id=invalid-post,desc=`missing required field`,expect=`no entry and no wakeup`
  * @link docs/architecture.md#board-contract
  */
 export class TeamBoard {
+  private recentGoals: string[] = []
   private readonly posts = new Map<string, Post>()
   private readonly topics = new Map<string, Set<string>>()
   constructor(
     team: Team,
     signal: AbortSignal,
     private role: (id: string) => Role,
+    private roster: () => BoardMember[],
     private deliver: (role: string, post: Post) => void,
-    private record: (event: Extract<Observation, { type: 'board.published' | 'board.read' }>) => void,
+    private record: (
+      event: Extract<Observation, { type: 'board.published' | 'board.read' | 'board.goals' }>,
+    ) => void,
   ) {
     const roles = [team.leader, ...team.members.values()]
     for (const role of roles)
       for (const writer of role.writers.values()) this.topics.set(writer.topic, new Set())
     for (const role of roles) for (const topic of role.subscribe) this.topics.get(topic)!.add(role.id)
     signal.addEventListener('abort', () => this.posts.clear(), { once: true })
+  }
+
+  members(id: string) {
+    this.role(id)
+    this.record({ type: 'board.read', role: id, via: 'members', postIds: [] })
+    return this.roster()
+  }
+
+  goals(id: string) {
+    this.role(id)
+    this.record({ type: 'board.read', role: id, via: 'goals', postIds: [] })
+    return [...this.recentGoals]
+  }
+
+  updateGoals(id: string, goals: string[]) {
+    this.role(id)
+    if (id !== 'leader') throw new Error('Only the Leader can update Board goals')
+    if (!Array.isArray(goals)) throw new Error('Expected a list of goals')
+    this.recentGoals = Array.from(goals, (goal) => required(goal, 'goal'))
+    this.record({ type: 'board.goals', role: id, input: [...this.recentGoals] })
+    return [...this.recentGoals]
   }
 
   publish(id: string, name: string, input: unknown) {

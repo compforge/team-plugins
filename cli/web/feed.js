@@ -86,7 +86,7 @@ export function feed({ posts, controls, openTime }) {
   $('#download').disabled = !selected.length
   $('#download').onclick = () => download(selected)
   if (!selected.length) {
-    panel('Board', small('No matching posts.'))
+    $('#content').append(small(posts.length ? 'No matching messages.' : 'No messages recorded.'))
     return
   }
   const box = mode

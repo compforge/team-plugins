@@ -13,21 +13,38 @@ while visible and reloads changed recordings. Use Auto-refresh to pause.
 
 The Inspector starts at **All teams**. Filter by Team name, Codex session,
 recorded status and time of the last event. The counters use this selection.
-Each row is a distinct activation. **Members** counts participants bound
-or dispatched. **Declared roles** counts the member definitions in the Team.
+Each row is a distinct activation. **Members** counts entries in its Board
+roster. **Declared roles** counts the member definitions in the Team.
 Two developers working in parallel count as two members sharing one role.
 Both counts exclude the Leader. Select a row to
 open its details, or the post count to go straight to its Board. Use
 **Activations** to return to the list. Starting with `view <thread-id>`
 opens the most recently updated activation of that session.
 
-**Board** is also available across the selection. Feed shows full posts in
-time order with Team, session and activation labels. Filter by publisher or
-topic, search the text, copy one post or export the visible selection as
-Markdown. Text supports local Markdown formatting including lists, tables
-and code. HTML and external media stay inert. Inspect shows the recorded
-fields, including full IDs. Select a source or a triggered batch to open its
-timeline. Missing payloads are marked *Content omitted*.
+## Reading the Board
+
+Open **Board** inside an activation to see all three zones.
+
+- **Members** shows each member's ID, role and last recorded state. The first
+  session binding or batch receipt marks when a member joined. **Last wake**
+  shows the latest batch receipt. A dash means no receipt was recorded.
+  Select a member ID to see its events in the timeline.
+- **Goals** starts with the activation goal. The Leader can replace this list.
+  _Goals cleared_ means the Leader set an empty list. _Content omitted_ means
+  an update was recorded without its contents. Older recordings without goal
+  events show _No goals recorded_.
+- **Messages** shows accepted posts in time order. Filter by publisher or
+  topic, search any recorded field, copy a post or export visible messages as
+  Markdown. The filters and export apply only to messages. Feed renders local
+  Markdown formatting including lists, tables and code. HTML and external
+  media stay inert. Missing payloads are marked _Content omitted_.
+  Inspect shows full IDs, notified roles, readers and triggered batches.
+  Select a source or a triggered batch to open its timeline. A list or search
+  that returned a post counts as access. Resolving feedback or getting human
+  approval requires separate evidence.
+
+From the activation list, **Board** combines only messages across the
+selection. Each message names its Team, session and activation.
 
 ## What a recording covers
 
@@ -52,10 +69,6 @@ does not enable the recorder in this release.
   measures dispatch to the first native `team_next` delivery or ACP invocation.
   Work measures pickup to settlement. A reported result ends the batch and
   makes no claim about correctness or task completion.
-- **Board** lists accepted posts with their notified roles, readers and
-  dispatched batches. Search any recorded field or part of a post ID.
-  A list or search that returned a post counts as access. Resolving feedback
-  or getting human approval requires separate evidence.
 
 ## Reading the timeline
 
@@ -101,14 +114,14 @@ targets or unavailable sockets can leave gaps. There is no backfill.
 
 ## Local data
 
-The default recording includes shared Board payloads, member results, failures
+The default recording includes Board goals and messages, member results, failures
 and questions and answers. It omits raw assignments, model prompts, private
 transcripts, command lines and child invitations. The writer masks known
 credential fields, invitation strings and bearer tokens. Free text can still
 contain sensitive data. Only share recordings after checking them.
 
 Set `TEAMWORK_OBSERVATION=metadata` in the **MCP server environment** to omit
-Board payloads, results and question text, or `off` to disable writing.
+goal text, message payloads, results and question text, or `off` to disable writing.
 An environment variable in a parent shell must reach that server to take effect.
 The CLI reads existing data in either case. Files are owner-only on creation.
 There is no automatic expiry. To discard a recording, remove that thread's
@@ -141,10 +154,11 @@ teamwork tail <thread-id>
 teamwork view <thread-id>
 ```
 
-`board` uses Markdown by default. Without `--activation`, it exports every
-recorded Board in the specified session. Pass the full activation ID from
+`board` exports messages as Markdown by default. Without `--activation`, it
+includes all activations in the session. Pass the full activation ID from
 `stats` to select one. JSON includes readers and triggered batches matched
 within the originating activation. Treat exports as private.
 
-`stats` reports one summary per activation. `tail` prints complete JSON
-records from the beginning and follows new appends until interrupted.
+`stats` reports one summary per activation, including `roster` and the latest
+`goals` and `goalsUpdatedAt` when recorded. `tail` prints complete JSON records
+from the beginning and follows new appends until interrupted.

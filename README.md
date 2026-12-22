@@ -5,12 +5,12 @@
 > Teams define collaboration. Teamwork makes it happen.
 
 Give a goal to one Leader in a Codex or DeepSeek Harness (DSH) conversation. The Leader
-can start members, answer questions and check delivery. Members keep their own
-sessions and publish selected work to a shared Board. A subscription can wake
-another member without asking the Leader to relay the message.
+can start members, answer questions and check delivery. Members publish selected
+work to a shared Board. Teamwork reuses their sessions when possible.
+A subscription can wake another member without a Leader turn.
 
 [Teams](https://github.com/compforge/teams) defines the portable format.
-Teamwork implements the 0.2 draft for local sessions, including the
+Teamwork follows draft 0.2 for local collaboration, including the
 [Board contract](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md#board). [See the example](examples/patch-review/TEAM.md) ·
 [Read the architecture](docs/architecture.md)
 
@@ -21,13 +21,13 @@ Team definitions are separate. Copy the entire
 to `.agents/teams/shipyard` in a trusted project. Open a conversation there and
 ask “Use shipyard to fix the CSV date filter and verify the change.”
 
-## Choose a model or harness per member
+## Choose a model or harness per role
 
-Set `{"model":"fast-model"}` in `members/shipper/config.json`, replacing the
+Set `{"model":"fast-model"}` in `members/steward/config.json`, replacing the
 example with an available model ID. An optional `profile` selects a local
 ACP adapter or `native`. Omit the file or use `{}` to inherit defaults.
 
-Override either field for a role such as `shipyard/shipper` in
+Override either field for a role such as `shipyard/steward` in
 `~/.teamwork/config.json`. See [member profiles](docs/sessions.md#member-profiles)
 for different harnesses and versions. Only the host supplies commands.
 Native Codex relies on the Leader to pass the invitation's model to spawn.
@@ -75,15 +75,16 @@ With the Codex plugin running, activate a Team. Run `teamwork view` from
 any directory to open the Inspector in your default browser. Press Ctrl+C
 to stop the server. Use `teamwork inspect` to serve it without opening a browser.
 
-Filter the activation list by Team, session, status or
-last activity. Open Board to read posts across the selection, or choose a
-single activation to explore its handoffs, subscriptions and timeline.
-Use `teamwork board <thread-id>` to export a session as Markdown.
+Filter by Team, session, status or last activity. Select one activation and
+open **Board** to see who joined (Members), what the Leader wants done next
+(Goals) and the original posts (Messages). You can also browse messages
+across activations. Use `teamwork board <thread-id>` to export a session's
+messages as Markdown.
 
 To include native Leader coordination, review the two optional Teamwork
 hooks in `/hooks`. They record interaction metadata only.
 
-The plugin records Board content, questions and results locally by default.
+The plugin records shared goals, messages, questions and results locally by default.
 See [observation](docs/observation.md) for metadata-only mode, disabling
 recording and reading the same data from the command line.
 
@@ -155,7 +156,7 @@ The plugin links to this checkout. Run `pnpm build` and restart DSH after edits.
 
 The developer publishes `changes.ready`. The reviewer reads the patch and
 publishes `reviews.changes_requested` or `reviews.approved`. A revision request
-resumes the developer's session. When work settles the Leader checks the
+wakes the same developer. When work settles the Leader checks the
 result. Ask to exit the Team to stop routing subsequent messages to it.
 
 ## Run a developer over ACP
@@ -182,9 +183,9 @@ checkout first.
 
 ## Scope
 
-- Each live root session can lead one active Team. Native Codex can assign
-  [several independent members](docs/architecture.md#from-an-inbox-to-a-turn)
-  to one role and [recover a single member](docs/sessions.md#recovering-one-member)
+- Each live root session can lead one active Team. Codex, DSH and ACP support
+  [several members in one role](docs/architecture.md#from-an-inbox-to-a-turn).
+  Native Codex can [recover a single member](docs/sessions.md#recovering-one-member)
   without replacing the Board.
 - The Board, bindings, questions and dispatch budget live in memory. Exiting
   the Team, disposing the root or losing the plugin process ends the activation.

@@ -88,8 +88,15 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     id: 'launch',
     type: 'team.activated',
     team: 'gallery',
-    roles: [],
+    roles: [{ id: 'editor', subscribe: [] }],
     budget: 5,
+  }
+  const goals = {
+    ...second,
+    id: 'goals',
+    type: 'board.goals',
+    role: 'leader',
+    input: ['Check lighting', 'Approve <labels>'],
   }
   const post = {
     ...second,
@@ -108,6 +115,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   }
   for (const writer of [reading, metadata]) {
     writer.record(launch)
+    writer.record(goals)
     writer.record(post)
     writer.record({
       ...second,
@@ -138,8 +146,21 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   }
   const summaries = (await catalog()).flatMap((s) => s.runs)
   assert.deepEqual(summaries.map((r) => r.team).sort(), ['example', 'gallery', 'gallery'])
+  assert.ok(summaries.every((r) => r.members === 0)) // Dispatch alone does not establish membership.
+  assert.ok(!JSON.stringify(summaries).includes('Check lighting'))
+  const [legacy, omitted] = (await current()).runs
+  assert.equal(legacy.goalsUpdatedAt, undefined)
+  assert.equal(omitted.goalsUpdatedAt, goals.time)
+  assert.equal(omitted.goals, undefined)
+  const recorded = async () => (await (await get('events/reading')).json()).runs[0]
+  assert.deepEqual((await recorded()).goals, goals.input)
+  assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, goals.input)
+  assert.doesNotMatch(run('board', 'reading').stdout, /Check lighting/)
+  reading.record({ ...goals, id: 'cleared', input: [] })
+  await reading.flush()
+  assert.deepEqual((await recorded()).goals, [])
   const parallel = journal('codex', 'parallel', 'metadata')
-  parallel.record({ ...launch, roles: [{ id: 'editor', subscribe: [] }] })
+  parallel.record(launch)
   for (const role of ['editor@api', 'editor@ui']) {
     parallel.record({ ...second, id: role, type: 'member.created', role, definition: 'editor' })
     parallel.record({ ...second, id: 'bind-' + role, type: 'member.bound', role, backend: 'codex' })
@@ -148,6 +169,16 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const [row] = (await catalog()).find((entry) => entry.session === 'parallel').runs
   assert.equal(row.members, 2)
   assert.equal(row.declared, 1)
+  const [parallelRun] = (await (await get('events/parallel')).json()).runs
+  assert.deepEqual(
+    parallelRun.roster,
+    ['editor@api', 'editor@ui'].map((id) => ({
+      id,
+      role: 'editor',
+      state: 'idle',
+      joinedAt: second.time,
+    })),
+  )
   const posts = await (await get('posts/thread')).json()
   assert.deepEqual(
     posts.map((p) => p.readers),

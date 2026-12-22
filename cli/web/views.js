@@ -15,6 +15,49 @@ import {
   duration,
 } from './ui.js'
 
+function boardTime(value) {
+  if (!value) return '—'
+  const time = el('time', '', date(value))
+  time.dateTime = time.title = value
+  return time
+}
+
+// @spec Only a single activation owns a roster and goals. Message filters never alter either.
+// @case id=goals-omitted,desc=`update recorded without content`,expect=`do not claim goals were cleared`
+// @link docs/observation.md#reading-the-board
+export function boardHeader({ run, openTime }, count) {
+  const box = $('#board')
+  if (!run) {
+    const scope = count + (count === 1 ? ' activation' : ' activations')
+    box.append(
+      el('h2', '', 'Messages · ' + scope),
+      small('Open an activation to see its members and goals.'),
+    )
+    return
+  }
+  const members = el('section', 'panel', el('h2', '', 'Members'))
+  members.append(
+    run.roster.length
+      ? table(
+          ['Member', 'Role', run.closed ? 'State at close' : 'State', 'Joined', 'Last wake'],
+          run.roster.map((m) => [
+            button(m.id, () => openTime(run, '', m.id)),
+            role(m.role),
+            m.state,
+            boardTime(m.joinedAt),
+            boardTime(m.lastWakeAt),
+          ]),
+        )
+      : small('No members recorded.'),
+  )
+  const goals = el('section', 'panel', el('h2', '', 'Goals'))
+  if (!run.goals) goals.append(small(run.goalsUpdatedAt ? 'Content omitted' : 'No goals recorded.'))
+  else if (!run.goals.length) goals.append(small('Goals cleared.'))
+  else goals.append(el('ol', '', ...run.goals.map((goal) => el('li', '', goal))))
+  if (run.goalsUpdatedAt) goals.append(el('small', '', 'Updated · ', boardTime(run.goalsUpdatedAt)))
+  box.append(el('div', 'zones', members, goals), el('h2', '', 'Messages'))
+}
+
 export function overview({ run: r, events, posts, openTime, openBoard }) {
   const rows = r.roles.map((p) => {
     const leader = p.id === 'leader'
