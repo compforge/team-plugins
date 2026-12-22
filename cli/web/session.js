@@ -166,6 +166,7 @@ export function project({ boards, runs, events }, filter = '') {
   const label = (g, id) => (groups.length > 1 && id !== 'Human' ? g.playbook + '/' + id : id)
   const timeline = groups
     .flatMap((g) => g.events.map((e) => ({ ...e, playbook: g.playbook })))
+    .filter((e) => Number.isFinite(Date.parse(e.time)))
     .sort((a, b) => a.time.localeCompare(b.time))
   const batches = groups
     .flatMap((g) => g.batches.map((b) => ({ ...b, role: label(g, b.role) })))

@@ -22,54 +22,76 @@ let catalog = [],
   pending,
   stamp,
   contextStamp,
+  linkedBatch,
   revision = 0,
   loading = false,
   initialized = false
-
-const timeForm = $('#time-range')
-const from = $('#time-from')
-const to = $('#time-to')
-let range = { minutes: 0 }
-let editing = false
 
 function localTime(ms) {
   const date = new Date(ms)
   return new Date(ms - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
 }
 
-function showRange(start, end) {
-  for (const button of timeForm.querySelectorAll('[data-minutes]'))
-    button.setAttribute('aria-pressed', String(Number(button.dataset.minutes) === range.minutes))
-  if (editing || document.activeElement === from || document.activeElement === to) return
-  from.value = localTime(start)
-  to.value = localTime(Math.ceil(end / 1000) * 1000)
+// Keep the two forms mounted while live updates replace the plots. A draft
+// belongs to its form and may still be open when the other range changes.
+function rangePicker(section, onApply) {
+  const form = $('#time-range').content.firstElementChild.cloneNode(true)
+  const heading = section.querySelector('h2')
+  form.setAttribute('aria-label', heading.textContent + ' time range')
+  heading.after(form)
+  const from = form.elements.namedItem('from')
+  const to = form.elements.namedItem('to')
+  const presets = form.querySelectorAll('[data-minutes]')
+  let editing = false
+  let range = { minutes: 0 }
+
+  function apply(next) {
+    range = next
+    editing = false
+    to.setCustomValidity('')
+    onApply()
+  }
+  form.oninput = () => {
+    editing = true
+    to.setCustomValidity('')
+  }
+  form.onsubmit = (event) => {
+    event.preventDefault()
+    const start = Date.parse(from.value)
+    const end = Date.parse(to.value)
+    if (end <= start) {
+      to.setCustomValidity('Choose an end time after the start time.')
+      to.reportValidity()
+      return
+    }
+    apply({ start, end })
+  }
+  for (const button of presets) button.onclick = () => apply({ minutes: Number(button.dataset.minutes) })
+
+  return {
+    get range() {
+      return range
+    },
+    reset() {
+      range = { minutes: 0 }
+      editing = false
+      to.setCustomValidity('')
+    },
+    show(start, end) {
+      for (const button of presets)
+        button.setAttribute('aria-pressed', String(Number(button.dataset.minutes) === range.minutes))
+      if (editing || document.activeElement === from || document.activeElement === to) return
+      from.value = localTime(start)
+      to.value = localTime(Math.ceil(end / 1000) * 1000)
+    },
+  }
 }
 
-function applyRange(next) {
-  range = next
-  editing = false
-  to.setCustomValidity('')
+const activity = rangePicker($('#activity'), () => {
   if (detail.view.batches.some((b) => b.batchId === search.value)) search.value = ''
   render()
-}
-
-timeForm.oninput = () => {
-  editing = true
-  to.setCustomValidity('')
-}
-timeForm.onsubmit = (event) => {
-  event.preventDefault()
-  const start = Date.parse(from.value)
-  const end = Date.parse(to.value)
-  if (end <= start) {
-    to.setCustomValidity('Choose an end time after the start time.')
-    to.reportValidity()
-    return
-  }
-  applyRange({ start, end })
-}
-for (const button of timeForm.querySelectorAll('[data-minutes]'))
-  button.onclick = () => applyRange({ minutes: Number(button.dataset.minutes) })
+})
+const usage = rangePicker($('#usage'), render)
 
 async function get(path) {
   const response = await fetch(path)
@@ -79,13 +101,16 @@ async function get(path) {
 
 function go(tab, text = '', filters) {
   if (tab !== 'Timeline' || page !== tab || detail?.filter !== filter) {
-    range = { minutes: 0 }
-    editing = false
-    to.setCustomValidity('')
+    activity.reset()
+    usage.reset()
   }
   page = tab
   mode = 0
   pending = filters
+  linkedBatch =
+    tab === 'Timeline' && text && detail?.view?.batches.some((b) => b.batchId === text)
+      ? text
+      : undefined
   search.value = text
   for (const node of document.querySelectorAll('#tools select')) node.value = ''
   $('#download').disabled = true
@@ -202,7 +227,7 @@ function render() {
   $('#tools').hidden = !selected || page === 'Overview'
   $('#kind').hidden = $('#download').hidden = page !== 'Board'
   $('#zone').hidden = page !== 'Timeline'
-  timeForm.hidden = !selected || page !== 'Timeline'
+  $('#charts').hidden = !selected || page !== 'Timeline'
   if (!selected) {
     title.append(
       el('h1', '', 'Teamwork'),
@@ -255,8 +280,8 @@ function render() {
   if (page === 'Overview') overview(ctx)
   if (page === 'Graph') graph(ctx)
   if (page === 'Timeline') {
-    timeForm.hidden = !ctx.events.length
-    timeline({ ...ctx, main: selected, context: detail.context, range, showRange })
+    $('#charts').hidden = !ctx.events.length
+    timeline({ ...ctx, main: selected, context: detail.context, linkedBatch, activity, usage })
   }
   for (const n of content.querySelectorAll('details')) if (expanded.has(n.dataset.id)) n.open = true
 }
@@ -292,8 +317,13 @@ async function refresh(navigate = false) {
         ? await get('context/' + encodeURIComponent(row.session)).catch(() => ({}))
         : undefined
     if (id !== revision) return
-    const usage = JSON.stringify(context)
-    if (!navigate && stamp === version && usage === contextStamp && (row || $('#range').value === '0'))
+    const usageStamp = JSON.stringify(context)
+    if (
+      !navigate &&
+      stamp === version &&
+      usageStamp === contextStamp &&
+      (row || $('#range').value === '0')
+    )
       return
     const names = unique(catalog.flatMap(playbooks)).sort()
     options(playbook, [['', 'All Playbooks'], ...names.map((p) => [p, p])], playbook.value)
@@ -303,7 +333,7 @@ async function refresh(navigate = false) {
       detail = next
     }
     if (row) detail.context = context
-    contextStamp = usage
+    contextStamp = usageStamp
     const rows = row ? [row] : catalog
     const skipped = rows.reduce((n, r) => n + r.skipped, 0)
     const unavailable = rows.filter((r) => r.unavailable || r.boards.some((b) => b.unavailable)).length
@@ -333,7 +363,7 @@ async function refresh(navigate = false) {
       $('#notice').textContent = String(e)
       if (navigate) {
         for (const n of [$('#board'), content, $('#title'), $('nav'), $('#metrics')]) n.replaceChildren()
-        timeForm.hidden = $('#tools').hidden = true
+        $('#charts').hidden = $('#tools').hidden = true
         $('#title').append(button('← Main Sessions', () => enter(undefined), 'back'))
       }
     }
@@ -352,7 +382,8 @@ search.oninput =
   $('#kind').onchange =
   $('#zone').onchange =
   category.onchange =
-    () => {
+    (event) => {
+      if (event.target === search) linkedBatch = undefined
       if (!loading) render()
       else refresh(true)
     }

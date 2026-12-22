@@ -65,17 +65,29 @@
         <select id="category" aria-label="Topic or relationship"></select>
         <button id="download" class="secondary">Export messages (.md) ↓</button>
       </div>
-      <form id="time-range" class="row" aria-label="Timeline range" hidden>
-        <div class="switch" role="group" aria-label="Range ending at latest observation">
-          <button type="button" data-minutes="0">All time</button>
-          <button type="button" data-minutes="15">15m</button>
-          <button type="button" data-minutes="60">1h</button>
-          <button type="button" data-minutes="360">6h</button>
-        </div>
-        <label>From<input type="datetime-local" id="time-from" step="1" required /></label>
-        <label>To<input type="datetime-local" id="time-to" step="1" required /></label>
-        <button class="secondary" type="submit">Apply</button>
-      </form>
+      <template id="time-range"
+        ><form class="row time-range">
+          <div class="switch" role="group" aria-label="Range ending at latest observation">
+            <button type="button" data-minutes="0">All time</button>
+            <button type="button" data-minutes="15">15m</button>
+            <button type="button" data-minutes="60">1h</button>
+            <button type="button" data-minutes="360">6h</button>
+          </div>
+          <label>From<input type="datetime-local" name="from" step="1" required /></label>
+          <label>To<input type="datetime-local" name="to" step="1" required /></label>
+          <button class="secondary" type="submit">Apply</button>
+        </form></template
+      >
+      <div id="charts" hidden>
+        <section class="panel" id="activity">
+          <h2>Activity</h2>
+          <div class="plot"></div>
+        </section>
+        <section class="panel" id="usage">
+          <h2>Context usage</h2>
+          <div class="plot"></div>
+        </section>
+      </div>
       <div id="content"></div>
     </main>
   </body>

@@ -8,7 +8,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { journal, loadPlaybook, PlaybookRun, readBoard, summarize } from '@compforge/teamwork'
 import { project, totals, playbooks } from '../web/session.js'
-import { timelineWindow, timing } from '../web/views.js'
+import { timelineWindows, timing } from '../web/views.js'
 
 test('an in-flight subscription links its Board post to the existing batch', () => {
   const role = 'editor'
@@ -44,9 +44,23 @@ test('Timeline separates time waiting for pickup from observed work', () => {
   assert.equal(timing({ started, received }, updated).end, Date.parse(updated))
 })
 
+test('Timeline ignores invalid timestamps when determining chart bounds', () => {
+  const events = ['2026-12-01T10:00:00Z', 'bad timestamp'].map((time) => ({
+    time,
+    type: 'user.input',
+    activationId: 'a',
+    id: time,
+  }))
+  const view = project({ events, runs: [], boards: [] })
+  assert.deepEqual(
+    view.events.map((e) => e.time),
+    [events[0].time],
+  )
+})
+
 test('Timeline presets track the latest observation and custom ranges stay fixed', () => {
   const minute = 60000
-  const window = (end, range) => timelineWindow(100, end, range, [])
+  const window = (end, range) => timelineWindows(100, end, { activity: range, usage: range }, [])
   const recent = { minutes: 15 }
   assert.equal(window(10 * minute, recent).start, 100)
   assert.equal(window(20 * minute, recent).start, 5 * minute)
@@ -55,6 +69,25 @@ test('Timeline presets track the latest observation and custom ranges stay fixed
   assert.deepEqual(window(20 * minute, fixed), window(21 * minute, fixed))
   assert.equal(window(20 * minute, fixed).end, 2000)
   assert.equal(window(20 * minute, { minutes: 0 }).start, 100)
+})
+
+test('Activity zoom and event range stay fixed while only Context usage follows new samples', () => {
+  const activity = { start: 1000, end: 3000 }
+  const batch = {
+    batchId: 'focus',
+    started: new Date(1500).toISOString(),
+    finished: new Date(2500).toISOString(),
+  }
+  const view = (last, usage) => timelineWindows(0, last, { activity, usage }, [batch], 'focus')
+  const { usage, ...before } = view(1000000, { minutes: 15 })
+  const { usage: next, ...after } = view(1100000, { minutes: 15 })
+  assert.deepEqual(usage, { from: 100000, to: 1000000 })
+  assert.deepEqual(next, { from: 200000, to: 1100000 })
+  assert.deepEqual(before, after)
+  assert.deepEqual([after.from, after.to, after.start, after.end], [1000, 3000, 1500, 2500])
+  const { usage: fixed, ...custom } = view(1100000, { start: 4000, end: 6000 })
+  assert.deepEqual(fixed, { from: 4000, to: 6000 })
+  assert.deepEqual(custom, before)
 })
 
 test('Timeline clips batch zoom to the selection, including queue overlap and empty ranges', () => {
@@ -71,18 +104,23 @@ test('Timeline clips batch zoom to the selection, including queue overlap and em
     batch('after', 230, 260),
   ]
   const range = { start: 100, end: 200 }
-  const view = (focus) => timelineWindow(0, 300, range, work, focus)
+  const view = (focus) =>
+    timelineWindows(0, 300, { activity: range, usage: { minutes: 0 } }, work, focus)
   assert.deepEqual(
     view().batches.map(({ b }) => b.batchId),
     ['left', 'queue'],
   )
   assert.equal(view('left').start, 100)
   assert.equal(view('left').end, 130)
+  assert.deepEqual(view('left').usage, { from: 0, to: 300 })
   assert.equal(view('queue').start, 180)
   assert.equal(view('queue').end, 200)
   assert.equal(view('before').focus, undefined)
   assert.deepEqual([view().start, view().end], [100, 200])
-  assert.deepEqual(timelineWindow(0, 300, { start: 140, end: 150 }, work).batches, [])
+  assert.deepEqual(
+    timelineWindows(0, 300, { activity: { start: 140, end: 150 }, usage: { minutes: 0 } }, work).batches,
+    [],
+  )
 })
 
 test('CLI and the loopback inspector share the same live history', { timeout: 10000 }, async (t) => {
