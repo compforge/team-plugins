@@ -688,6 +688,23 @@ pre {
     600 14px ui-monospace,
     monospace;
 }
+.session-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.session-label .session-id {
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  white-space: normal;
+}
+.session-label small {
+  display: block;
+  margin-top: 3px;
+  font:
+    12px ui-monospace,
+    monospace;
+}
 tbody tr:has(.session-id) {
   cursor: pointer;
 }

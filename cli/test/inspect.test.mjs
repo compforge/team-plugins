@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -74,7 +74,10 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const check = spawnSync(installed, ['sessions'], { cwd, encoding: 'utf8' })
   assert.equal(check.status, 0, check.stderr)
   assert.match(check.stdout, /thread/)
-  const child = spawn(installed, ['inspect', 'thread'], { cwd })
+  const child = spawn(installed, ['inspect', 'thread'], {
+    cwd,
+    env: { ...process.env, CODEX_HOME: cwd },
+  })
   t.after(() => child.kill())
   const [message] = await once(child.stdout, 'data')
   const url = String(message).match(/http:\/\/127\.0\.0\.1:\d+\/\S+/)[0]
@@ -105,6 +108,16 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const before = await catalog()
   assert.equal(before[0].runs[0].posts, 1)
   assert.ok(!JSON.stringify(before).includes('abc'))
+  assert.equal(before[0].name, undefined)
+  const index = join(cwd, 'session_index.jsonl')
+  const named = (id, name) => JSON.stringify({ id, thread_name: name }) + '\n'
+  await writeFile(index, named('thread', '  展览  ') + named('reading', 'Books'))
+  assert.deepEqual(await catalog(), [{ ...before[0], name: '展览' }])
+  await appendFile(
+    index,
+    'bad\nnull\n' + named('thread', 'Gallery') + named('thread', ' ') + named('thread', 1) + '{"id":',
+  )
+  assert.deepEqual(await catalog(), [{ ...before[0], name: 'Gallery' }])
   assert.equal((await get('posts/..%2Fthread')).status, 404)
   for (const file of ['board.js', 'session.js', 'feed.js', 'views.js', 'ui.js', 'marked.js']) {
     assert.match((await get(file)).headers.get('content-type'), /javascript/)
@@ -177,7 +190,11 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     })
     await writer.flush()
   }
-  const summaries = (await catalog()).flatMap((s) => s.runs)
+  const expanded = await catalog()
+  assert.equal(expanded.find((s) => s.session === 'reading').name, 'Books')
+  await rm(index)
+  assert.ok((await catalog()).every((s) => s.name === undefined))
+  const summaries = expanded.flatMap((s) => s.runs)
   assert.deepEqual(summaries.map((r) => r.playbook).sort(), ['example', 'gallery', 'gallery'])
   assert.ok(summaries.every((r) => r.members.length === 1)) // Dispatch alone does not establish membership.
   assert.ok(!JSON.stringify(summaries).includes('Check lighting'))
@@ -335,7 +352,15 @@ test(
     assert.equal(json().length, 2)
     assert.deepEqual(json('thread', '--playbook', 'patch-review'), current)
 
-    const child = spawn(cli, ['inspect', 'thread'], { cwd })
+    await mkdir(join(cwd, '.codex'))
+    await writeFile(
+      join(cwd, '.codex', 'session_index.jsonl'),
+      JSON.stringify({ id: 'thread', thread_name: 'Exhibits' }),
+    )
+    const child = spawn(cli, ['inspect', 'thread'], {
+      cwd,
+      env: { ...process.env, HOME: cwd, CODEX_HOME: '' },
+    })
     t.after(() => child.kill())
     const [out] = await once(child.stdout, 'data')
     const url = String(out).match(/http:\/\/127\.0\.0\.1:\d+\/\S+/)[0]
@@ -345,6 +370,7 @@ test(
     const [row] = catalog.sessions
     assert.equal(row.session, 'thread')
     assert.equal(row.recorded, false)
+    assert.equal(row.name, 'Exhibits')
     assert.deepEqual(playbooks(row), ['gallery', 'patch-review'])
     assert.deepEqual(totals(row), { members: 2, goals: 2, messages: 2 })
     assert.doesNotMatch(JSON.stringify(catalog), /Check lighting|Second Board/)

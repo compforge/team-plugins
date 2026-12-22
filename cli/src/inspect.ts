@@ -1,4 +1,5 @@
 import { inspectorAssets } from './assets.js'
+import { codexSessionNames } from './codex-names.js'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { listBoards, readBoard, readEvents, sessions, summarize } from '@compforge/teamwork'
@@ -24,6 +25,7 @@ type BoardRow = ReturnType<typeof listBoards>[number] &
   Partial<ReturnType<typeof counts>> & { unavailable?: boolean }
 type SessionRow = Awaited<ReturnType<typeof describe>> & {
   session: string
+  name?: string
   updated: string
   recorded: boolean
   unavailable?: boolean
@@ -34,6 +36,7 @@ type SessionRow = Awaited<ReturnType<typeof describe>> & {
 // @case id=board-only,desc=recording disabled,expect=one session even with several Boards
 // @link docs/observation.md#main-sessions
 function catalog(harness: string) {
+  const resolveNames = harness === 'codex' ? codexSessionNames() : undefined
   const cache = new Map<string, { stamp: string; summary: Awaited<ReturnType<typeof describe>> }>()
   const boards = new Map<string, BoardRow>()
   return async () => {
@@ -79,6 +82,10 @@ function catalog(harness: string) {
       index.set(session, record)
     }
     for (const key of stale) boards.delete(key)
+    if (resolveNames && index.size) {
+      const names = await resolveNames(new Set(index.keys()))
+      if (names) for (const row of index.values()) row.name = names.get(row.session)
+    }
     return [...index.values()].sort((a, b) => b.updated.localeCompare(a.updated))
   }
 }
