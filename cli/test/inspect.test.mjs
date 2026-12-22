@@ -8,7 +8,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { journal, loadPlaybook, PlaybookRun, readBoard, summarize } from '@compforge/teamwork'
 import { project, totals, playbooks } from '../web/session.js'
-import { timelineWindows, timing } from '../web/views.js'
+import { activityLanes, timelineWindows, timing } from '../web/views.js'
 
 test('an in-flight subscription links its Board post to the existing batch', () => {
   const role = 'editor'
@@ -151,6 +151,38 @@ test('Timeline clips batch zoom to the selection, including queue overlap and em
     timelineWindows(0, 300, { activity: { start: 140, end: 150 }, usage: { minutes: 0 } }, work).batches,
     [],
   )
+})
+
+test('Activity lanes follow visible markers and concurrent batches while zooming', () => {
+  const time = (ms) => new Date(ms).toISOString()
+  const batch = (role, start, end) => ({
+    role,
+    batchId: role,
+    started: time(start),
+    finished: time(end),
+  })
+  const work = [batch('spanning', 0, 500), batch('short', 110, 111), batch('zoom', 120, 180)]
+  const events = [
+    { role: 'main', type: 'leader.action', time: time(99) },
+    { role: 'Human', type: 'user.input', time: time(201) },
+    { role: 'queued', type: 'member.queued', time: time(150) },
+    { role: 'hidden', type: 'member.heartbeat', time: time(150) },
+    { role: 'writer', type: 'board.published', kind: 'progress', time: time(120) },
+    { role: 'reader', type: 'board.read', operation: {}, time: time(180) },
+  ]
+  const participants = [...work, ...events].map((e) => e.role)
+  const lanes = (start, end, focus) =>
+    activityLanes({
+      ...timelineWindows(0, 500, { activity: { start, end }, usage: {} }, work, focus),
+      participants,
+      events,
+      who: (e) => e.role,
+      visible: (e) => e.role !== 'hidden',
+    }).names
+  assert.deepEqual(lanes(100, 200), ['spanning', 'short', 'zoom', 'writer', 'reader'])
+  assert.deepEqual(lanes(100, 200, 'zoom'), ['spanning', 'zoom', 'writer', 'reader'])
+  assert.deepEqual(lanes(501, 600), [])
+  assert.deepEqual(lanes(0, 500), ['spanning', 'short', 'zoom', 'main', 'Human', 'writer', 'reader'])
 })
 
 test('CLI and the loopback inspector share the same live history', { timeout: 10000 }, async (t) => {

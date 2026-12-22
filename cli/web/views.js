@@ -582,24 +582,30 @@ function timeAxis(start, end) {
   return { scale, axis, tick }
 }
 
-function contextChart(lines, { from: start, to: end }) {
-  const rows = Map.groupBy(lines, (line) => line.name)
-  $('#usage').hidden = !rows.size
-  const plot = $('#usage .plot')
-  plot.replaceChildren()
-  if (!rows.size) return
-  const { scale, axis } = timeAxis(start, end)
-  const { svg, draw } = chart(36 + rows.size * 80)
-  svg.classList.add('context')
+export function contextRows(lines, { from, to }) {
+  const traces = []
   let peak = 0
   for (const line of lines) {
-    line.points = line.points.filter((p) => p.time >= start && p.time <= end)
-    for (const p of line.points) peak = Math.max(peak, p.used)
+    const points = line.points.filter((p) => p.time >= from && p.time <= to)
+    if (points.length) traces.push({ ...line, points })
+    for (const p of points) peak = Math.max(peak, p.used)
   }
-  if (!lines.some((line) => line.points.length)) {
+  return { rows: Map.groupBy(traces, (line) => line.name), peak }
+}
+
+function contextChart(lines, range) {
+  $('#usage').hidden = !lines.length
+  const plot = $('#usage .plot')
+  plot.replaceChildren()
+  if (!lines.length) return
+  const { rows, peak } = contextRows(lines, range)
+  if (!rows.size) {
     plot.append(small('No local Codex samples in this range.'))
     return
   }
+  const { scale, axis } = timeAxis(range.from, range.to)
+  const { svg, draw } = chart(36 + rows.size * 80)
+  svg.classList.add('context')
   axis(draw, 26 + rows.size * 80)
   const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
   const tokens = (p) =>
@@ -614,7 +620,6 @@ function contextChart(lines, { from: start, to: end }) {
     const y = (p) => bottom - (58 * p.used) / Math.max(peak, 1)
     let latest
     for (const { session, points } of traces) {
-      if (!points.length) continue
       const last = points.at(-1)
       if (!latest || last.time > latest.time) latest = last
       draw('polyline', { points: points.map((p) => scale(p.time) + ',' + y(p)).join(' ') })
@@ -627,12 +632,8 @@ function contextChart(lines, { from: start, to: end }) {
         dot.append(tip)
       }
     }
-    const percent = latest?.window ? ' · ' + Math.round((100 * latest.used) / latest.window) + '%' : ''
-    draw(
-      'text',
-      { x: 6, y: bottom - 15, class: 'axis' },
-      latest ? compact.format(latest.used) + percent : 'No samples',
-    )
+    const percent = latest.window ? ' · ' + Math.round((100 * latest.used) / latest.window) + '%' : ''
+    draw('text', { x: 6, y: bottom - 15, class: 'axis' }, compact.format(latest.used) + percent)
     bottom += 80
   }
   plot.append(
@@ -666,6 +667,51 @@ export function timelineWindows(first, last, ranges, work, batchId) {
   return { from, to, start, end, batches, focus, usage: bounds(first, last, ranges.usage) }
 }
 
+// @spec Only plotted intervals and markers create lanes. The participant picker keeps the full roster.
+// @link docs/observation.md#reading-the-timeline
+export function activityLanes({ participants, events, visible, who, start, end, batches, focus }) {
+  const markers = new Map([
+    ['user.input', 'point'],
+    ['leader.action', 'point'],
+    ['board.published', 'point'],
+    ['playbook.activated', 'point'],
+    ['playbook.closed', 'point'],
+    ['question.raised', 'point'],
+    ['question.answered', 'point'],
+    ['member.steered', 'point'],
+    ['member.failed', 'error'],
+    ['member.heartbeat', 'heartbeat'],
+    ['main.cover', 'point'],
+    ['loop.warning', 'loop'],
+    ['loop.paused', 'loop'],
+    ['loop.resumed', 'loop'],
+    ['loop.stopped', 'loop'],
+    ['member.faulted', 'error'],
+    ['member.recovered', 'recovered'],
+  ])
+  const faults = new Map(
+    events.filter((e) => e.type === 'member.faulted' && e.batchId).map((e) => [e.batchId, e]),
+  )
+  const intervals = batches.filter(
+    (item) =>
+      participants.includes(item.b.role) &&
+      (!focus || item === focus || (item.end > start && item.start < end)),
+  )
+  const active = new Set(intervals.map(({ b }) => b.role))
+  const points = []
+  for (const e of events) {
+    if (!visible(e)) continue
+    const marker = e.kind === 'progress' ? 'progress' : e.operation ? 'point' : markers.get(e.type)
+    if (!marker || (e.type === 'member.failed' && faults.has(e.batchId))) continue
+    const time = Date.parse(e.time)
+    if (time < start || time > end) continue
+    const name = who(e)
+    active.add(name)
+    points.push({ e, name, time, marker })
+  }
+  return { names: participants.filter((name) => active.has(name)), intervals, points, faults }
+}
+
 export function timeline({
   linkedBatch,
   activity,
@@ -685,11 +731,13 @@ export function timeline({
     const g = byName.get(e.playbook)
     return label(g, actor(e, g.main))
   }
-  const names = unique([
+  const participants = unique([
     ...groups.flatMap((g) => g.roles.map((p) => label(g, p.id))),
     ...events.map(who),
   ])
   if (!events.length) {
+    $('#activity .plot').replaceChildren()
+    $('#usage .plot').replaceChildren()
     panel('Event timeline', small('No events recorded.'))
     return
   }
@@ -718,7 +766,7 @@ export function timeline({
   if (!focus && linkedBatch && linkedBatch === search.value) search.value = ''
   const { person, kind, match } = controls(
     [],
-    names,
+    participants,
     events.map((e) => e.type),
     'All event types',
   )
@@ -737,6 +785,52 @@ export function timeline({
   }
   activity.show(from, to)
   usage.show(usageRange.from, usageRange.to)
+  const lines = person ? contextSeries(groups, label, main, context, person) : allLines
+  contextChart(lines, usageRange)
+  const lanes = activityLanes({ participants, events, visible, who, start, end, batches, focus })
+  activityChart(lanes, { start, end, batches, focus, openTime, byName, label })
+  const box = panel('Event timeline')
+  const related = focus?.b
+  const fault = lanes.faults.get(related?.batchId)
+  const references = new Set(related?.triggers.flatMap((t) => [t.postId, t.questionId]).filter(Boolean))
+  const queue = new Set(
+    events.flatMap((e) => (related && e.batchId === related.batchId ? (e.queueIds ?? []) : [])),
+  )
+  const selected = events.filter(
+    (e) =>
+      Date.parse(e.time) >= from &&
+      Date.parse(e.time) <= to &&
+      visible(e) &&
+      (match(e) ||
+        (fault && e.faultId === fault.faultId) ||
+        references.has(e.postId) ||
+        references.has(e.questionId) ||
+        queue.has(e.queueId)),
+  )
+  if (!selected.length) box.append(small('No matching events.'))
+  for (const e of selected) {
+    const ids = e.postIds ?? [e.postId ?? e.trigger?.postId].filter(Boolean)
+    const row = detail(
+      e.id,
+      [el('time', '', date(e.time)), role(who(e)), e.type, small(eventSummary(e))],
+      ...ids
+        .filter((id) => byName.get(e.playbook).board?.messages.some((m) => m.id === id))
+        .map((id) => button('Board · ' + short(id), () => openBoard(byName.get(e.playbook), id))),
+      e.type === 'user.input' && typeof e.input === 'string' ? el('pre', '', e.input) : json(e),
+    )
+    if (selected.length === 1) row.open = true
+    box.append(row)
+  }
+}
+
+function activityChart(
+  { names, intervals, points },
+  { start, end, batches, focus, openTime, byName, label },
+) {
+  if (!names.length) {
+    $('#activity .plot').replaceChildren(small('No activity in this range.'))
+    return
+  }
   const { svg, draw } = chart(names.length * 45 + 48)
   svg.classList.add('lanes')
   const y = (id) => 50 + names.indexOf(id) * 45
@@ -772,12 +866,8 @@ export function timeline({
       'Select a batch to zoom or a marker to inspect events. Unfinished intervals stop at the last observation.',
     ),
   )
-  const lines = person ? contextSeries(groups, label, main, context, person) : allLines
-  contextChart(lines, usageRange)
-  for (const item of batches) {
+  for (const item of intervals) {
     const { b } = item
-    if (!names.includes(b.role) || (focus && item !== focus && (item.end <= start || item.start >= end)))
-      continue
     const x = scale(item.sent),
       stop = scale(item.end),
       pickup = scale(item.received),
@@ -787,6 +877,8 @@ export function timeline({
       [x, pickup, 'pickup'],
       [pickup, stop, b.outcome === 'completed' ? 'work' : (b.outcome ?? 'pending')],
     ]
+    // An instantaneous batch still needs a visible target, including at a range boundary.
+    if (queued === stop) spans.push([x, x + 3, 'point'])
     const bars = draw('g', { class: focus === item ? 'focused' : '' })
     for (const [a, z, cls] of spans) {
       if (z <= a) continue
@@ -824,36 +916,8 @@ export function timeline({
       () => openTime(null, b.batchId),
     )
   }
-  const markers = new Map([
-    ['user.input', 'point'],
-    ['leader.action', 'point'],
-    ['board.published', 'point'],
-    ['playbook.activated', 'point'],
-    ['playbook.closed', 'point'],
-    ['question.raised', 'point'],
-    ['question.answered', 'point'],
-    ['member.steered', 'point'],
-    ['member.failed', 'error'],
-    ['member.heartbeat', 'heartbeat'],
-    ['main.cover', 'point'],
-    ['loop.warning', 'loop'],
-    ['loop.paused', 'loop'],
-    ['loop.resumed', 'loop'],
-    ['loop.stopped', 'loop'],
-    ['member.faulted', 'error'],
-    ['member.recovered', 'recovered'],
-  ])
-  const faults = new Map(
-    events.filter((e) => e.type === 'member.faulted' && e.batchId).map((e) => [e.batchId, e]),
-  )
-  for (const e of events) {
-    if (!visible(e)) continue
+  for (const { e, name, time, marker } of points) {
     const g = byName.get(e.playbook)
-    const marker = e.kind === 'progress' ? 'progress' : e.operation ? 'point' : markers.get(e.type)
-    if (!marker || (e.type === 'member.failed' && faults.has(e.batchId))) continue
-    const name = who(e)
-    const time = Date.parse(e.time)
-    if (!names.includes(name) || time < start || time > end) continue
     const dot = draw('circle', {
       cx: scale(time),
       cy: y(name) - (name === label(g, g.main) || name === 'Human' ? 0 : 11),
@@ -869,37 +933,5 @@ export function timeline({
             ? coverSummary(e)
             : (e.action ?? e.topic ?? e.reason ?? e.type)
     interactive(dot, tick(time) + ' · ' + title, () => openTime(null, e.faultId ?? e.loopId ?? e.id))
-  }
-  const box = panel('Event timeline')
-  const related = focus?.b
-  const fault = faults.get(related?.batchId)
-  const references = new Set(related?.triggers.flatMap((t) => [t.postId, t.questionId]).filter(Boolean))
-  const queue = new Set(
-    events.flatMap((e) => (related && e.batchId === related.batchId ? (e.queueIds ?? []) : [])),
-  )
-  const selected = events.filter(
-    (e) =>
-      Date.parse(e.time) >= from &&
-      Date.parse(e.time) <= to &&
-      visible(e) &&
-      (match(e) ||
-        (fault && e.faultId === fault.faultId) ||
-        references.has(e.postId) ||
-        references.has(e.questionId) ||
-        queue.has(e.queueId)),
-  )
-  if (!selected.length) box.append(small('No matching events.'))
-  for (const e of selected) {
-    const ids = e.postIds ?? [e.postId ?? e.trigger?.postId].filter(Boolean)
-    const row = detail(
-      e.id,
-      [el('time', '', date(e.time)), role(who(e)), e.type, small(eventSummary(e))],
-      ...ids
-        .filter((id) => byName.get(e.playbook).board?.messages.some((m) => m.id === id))
-        .map((id) => button('Board · ' + short(id), () => openBoard(byName.get(e.playbook), id))),
-      e.type === 'user.input' && typeof e.input === 'string' ? el('pre', '', e.input) : json(e),
-    )
-    if (selected.length === 1) row.open = true
-    box.append(row)
   }
 }
