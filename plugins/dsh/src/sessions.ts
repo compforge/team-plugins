@@ -1,4 +1,4 @@
-import { batchPrompt, resolveProfiles } from '@compforge/teamwork-acp'
+import { batchPrompt, resolveHarnesses } from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -63,7 +63,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
   }
 
   async function activate(parent: Agent, playbook: Playbook, goal: string, signal: AbortSignal) {
-    const commands = await resolveProfiles(playbook)
+    const commands = await resolveHarnesses(playbook, 'dsh')
     signal.throwIfAborted()
     if (seat(parent)) throw new Error('Exit the current Playbook before activating another')
     const spawn = ctx.subagents.getProvider('spawn')
@@ -86,8 +86,15 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
             ' uses a fresh DSH session for each batch. Include any necessary context in follow-ups.',
         )
     }
-    const sessions = new Map<string, SessionId>()
+    function bind(id: SessionId, memberId: string) {
+      children.set(id, { run, id: memberId })
+      const ids = owned.get(parent) ?? new Set<SessionId>()
+      owned.set(parent, ids)
+      ids.add(id)
+    }
     const host: Host = {
+      cwd: ctx.workingDirectory.get(parent.session),
+      nativeModel: parent.model.current()?.model,
       async run(role, task, signal, batchId, memberId) {
         signal.throwIfAborted()
         const input = batchPrompt(batchId, task)
@@ -103,8 +110,11 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
             '\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.'
           return acp.dispatch(parent, run, memberId, command, input, instructions, signal)
         }
-        const previous = sessions.get(memberId)
-        if (previous) {
+        const saved = reusable && run.previousSession(memberId, 'dsh')
+        if (saved) {
+          const previous = SessionId(saved)
+          const restoring = !children.has(previous)
+          if (restoring) bind(previous, memberId)
           const child = children.get(previous)!
           const pending = Promise.withResolvers<SubagentRunEndInfo>()
           child.pending = pending
@@ -112,7 +122,10 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
             const [, result] = await Promise.all([
               ctx.subagents
                 .sendMessage(parent, previous, [{ type: 'text', text: input }], { signal })
-                .then(() => run.received(memberId)),
+                .then(() => {
+                  if (restoring) run.bound(memberId, 'dsh', previous)
+                  run.received(memberId)
+                }),
               pending.promise,
             ])
             if (result.stopReason !== 'completed')
@@ -129,7 +142,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
               throw error
             signal.throwIfAborted()
             children.delete(previous)
-            sessions.delete(memberId)
+            run.released(memberId, previous)
             ctx.logger.warn(
               'teamwork %s %s replacing DSH session %s: %s',
               run.id,
@@ -146,10 +159,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
           }
         }
         const childId = SessionId(randomUUID())
-        children.set(childId, { run, id: memberId })
-        const ids = owned.get(parent) ?? new Set<SessionId>()
-        owned.set(parent, ids)
-        ids.add(childId)
+        bind(childId, memberId)
         try {
           const text = run.newSessionPrompt(memberId, input)
           const activation = await ctx.subagents.startActivation({
@@ -163,7 +173,6 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
             delivery: 'caller',
             maxDepth: ctx.subagents.resolveMaxDepth(),
           })
-          if (reusable) sessions.set(memberId, childId)
           run.bound(memberId, 'dsh', childId)
           run.received(memberId)
           const result = await activation.result
@@ -174,7 +183,8 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
             .map((b) => b.text)
             .join('\n')
         } finally {
-          if (!sessions.has(memberId)) children.delete(childId)
+          if (!reusable || run.closed || run.previousSession(memberId, 'dsh') !== childId)
+            children.delete(childId)
         }
       },
       notify(text, kind) {

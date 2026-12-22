@@ -14,7 +14,7 @@ export interface Writer {
   validate: ValidateFunction
 }
 export interface ExecutionConfig {
-  profile?: string
+  harness?: string
   model?: string
 }
 export interface PlaybookConfig {
@@ -181,7 +181,7 @@ async function writersFor(
 export function executionConfig(value: unknown): ExecutionConfig {
   const data = mapping(value)
   for (const key of Object.keys(data)) {
-    if (key !== 'model' && key !== 'profile') throw new Error('Unknown execution config field ' + key)
+    if (key !== 'model' && key !== 'harness') throw new Error('Unknown execution config field ' + key)
     required(data[key], key)
   }
   return data

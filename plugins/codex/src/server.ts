@@ -8,6 +8,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
   PlaybookRun,
   journal,
+  listBoards,
   discover,
   guidance,
   delegationDisabled,
@@ -17,7 +18,7 @@ import {
   type Playbook,
 } from '@compforge/teamwork'
 import {
-  resolveProfiles,
+  resolveHarnesses,
   memberSessions,
   boardTools,
   listenMcp,
@@ -29,8 +30,8 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.17.0' })
-const sessions = memberSessions((error) => console.error('Teamwork adapter shutdown failed', error))
+const server = new McpServer({ name: 'teamwork-leader', version: '0.19.1' })
+const sessions = memberSessions((error) => console.error('Teamwork ACP', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
 let stopping = false
@@ -74,6 +75,7 @@ class Activation {
   ) {
     this.history = journal('codex', threadId)
     const host: Host = {
+      cwd,
       observe: this.history.record,
       run: async (role, input, signal, batchId, memberId) => {
         const command = commands.get(role.id)
@@ -113,7 +115,7 @@ class Activation {
       { run: this.run, id: 'main' },
       skills(this.run.role('main')),
       (this.native
-        ? 'Use the model on each new invitation when spawning. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after delegation, answers and playbook_wait. For each new invitation, spawn one fresh-context Codex child once. Use its taskName as task_name when supported. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from playbook_status before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
+        ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after delegation, answers and playbook_wait. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from playbook_status before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
         : '') +
         'Invoke your declared write tools via playbook_call({name, input}). For required work call playbook_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
     )
@@ -204,11 +206,15 @@ server.registerTool(
   'playbook_list',
   {
     description:
-      'List each Playbook once with layers in priority order for the absolute working directory.',
+      'List Playbooks for the absolute working directory and saved Board names for this Main thread.',
     inputSchema: z.object({ cwd }),
     annotations: { readOnlyHint: true },
   },
-  async ({ cwd }) => output(await discover(cwd)),
+  async ({ cwd }, ctx) =>
+    output({
+      ...(await discover(cwd)),
+      boards: listBoards('codex', thread(ctx)).map((b) => b.playbook),
+    }),
 )
 
 server.registerTool(
@@ -226,7 +232,7 @@ server.registerTool(
     const entry = catalog.entries.find((e) => e.name === args.name)
     if (!entry) throw new Error('Playbook unavailable. See playbook_list.')
     const playbook = await loadPlaybook(entry)
-    const commands = await resolveProfiles(playbook)
+    const commands = await resolveHarnesses(playbook, 'codex')
     const nativeCount = [...playbook.roles.values()].filter(
       (role) => !delegationDisabled(playbook, role) && !commands.has(role.id),
     ).length

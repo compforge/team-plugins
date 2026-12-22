@@ -52,8 +52,8 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
     await writeFile(
       join(home, '.teamwork/config.json'),
       JSON.stringify({
-        profiles: { script: command },
-        roles: { 'patch-review/developer': { profile: 'script' } },
+        harnesses: { codex: command },
+        roles: { 'patch-review/developer': { harness: 'codex' } },
       }),
     )
   }
@@ -175,7 +175,7 @@ test(
     const directory = join(cwd, '.agents/playbooks/patch-review/roles')
     await rm(join(directory, 'developer/tools'), { recursive: true })
     await writeFile(join(directory, 'reviewer/ROLE.md'), '---\ndescription: Review\n---\nReview changes')
-    await writeFile(join(directory, 'developer/config.json'), '{"model":"small"}')
+    await writeFile(join(directory, 'developer/config.json'), '{"harness":"dsh","model":"small"}')
     await writeFile(
       join(directory, 'developer/ROLE.md'),
       '---\ndescription: Inspect a patch\n---\nReport observations to the Leader.',
@@ -250,7 +250,7 @@ for (const scope of ['Playbook', 'role']) {
         await writeFile(join(playbook, 'roles/developer/config.json'), '{"maxMembers":0}')
         await writeFile(
           join(playbook, 'roles/reviewer/config.json'),
-          '{"maxMembers":0,"profile":"missing"}',
+          '{"maxMembers":0,"harness":"missing"}',
         )
       }
       const developer = join(playbook, 'roles/developer/ROLE.md')
@@ -680,3 +680,36 @@ test('Leader can retry after an ACP handshake failure', { timeout: 20000 }, asyn
   const review = model.requests.filter((r) => r.sessionId !== 'leader').at(-1)
   assert.match(JSON.stringify(review?.messages ?? []), /patch B/)
 })
+
+test(
+  'reopening DSH rebinds a saved member only when new work arrives',
+  { timeout: 15000 },
+  async (t) => {
+    const { leader, ctx, ids, settle, model } = await fixture(t, () => {})
+    const invoke = async (name, args = {}) =>
+      JSON.parse(
+        await ctx.tools
+          .get(name, leader)
+          .execute(args, { agent: leader, signal: new AbortController().signal }),
+      )
+    const goal = { name: 'patch-review', goal: 'Verify sessions' }
+    const task = { role: 'developer', name: 'api', task: 'Inspect' }
+    await invoke('playbook_activate', goal)
+    await invoke('playbook_delegate', task)
+    await settle()
+    assert.equal(ids.length, 1)
+    await invoke('playbook_exit')
+    assert.deepEqual((await invoke('playbook_list')).boards, ['patch-review'])
+    await invoke('playbook_activate', goal)
+    assert.equal(ids.length, 1)
+    await invoke('playbook_delegate', { ...task, task: 'Check prior results' })
+    await settle()
+    assert.deepEqual(ids, [ids[0], ids[0]])
+    const last = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
+    assert.ok(last.tools.some((tool) => tool.name === 'submit-change'))
+    assert.equal(last.model, 'script')
+    assert.match(JSON.stringify(last.messages), /Check prior results/)
+    assert.doesNotMatch(JSON.stringify(last.messages), /Fresh session/)
+    await invoke('playbook_exit')
+  },
+)

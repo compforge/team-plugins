@@ -5,16 +5,18 @@ import { z } from 'zod'
 import { executionConfig, delegationDisabled, type Playbook } from '@compforge/teamwork'
 
 const config = z.strictObject({
-  profiles: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).default({}),
+  harnesses: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).default({}),
   roles: z.record(z.string(), z.unknown()).default({}),
 })
 
 /**
- * @spec Playbook packages can reference a host profile. Only the host supplies executables.
- * @link docs/sessions.md#role-profiles
+ * @spec A matching harness runs natively even when an ACP command exists for other hosts.
+ * Only the host supplies executables.
+ * @link docs/sessions.md#role-harnesses
  */
-export async function resolveProfiles(
+export async function resolveHarnesses(
   playbook: Playbook,
+  host: 'codex' | 'dsh',
   file = join(homedir(), '.teamwork', 'config.json'),
 ) {
   let source = '{}'
@@ -27,10 +29,10 @@ export async function resolveProfiles(
   try {
     parsed = config.parse(JSON.parse(source))
   } catch (error) {
-    throw new Error('Invalid host profiles in ' + file, { cause: error })
+    throw new Error('Invalid Teamwork configuration in ' + file, { cause: error })
   }
-  const { profiles, roles } = parsed
-  if (Object.hasOwn(profiles, 'native'))
+  const { harnesses, roles } = parsed
+  if (Object.hasOwn(harnesses, 'native'))
     throw new Error(file + ': native is reserved for host subagents')
   const commands = new Map<string, string[]>()
   for (const role of playbook.roles.values()) {
@@ -38,11 +40,11 @@ export async function resolveProfiles(
     const override = Object.hasOwn(roles, key) ? executionConfig(roles[key]) : {}
     role.config = { ...role.config, ...override }
     if (delegationDisabled(playbook, role)) continue
-    const profile = role.config.profile
-    if (profile === undefined || profile === 'native') continue
-    if (!Object.hasOwn(profiles, profile))
-      throw new Error(key + ' requires an available ACP profile: ' + profile)
-    commands.set(role.id, profiles[profile]!)
+    const harness = role.config.harness
+    if (harness === undefined || harness === 'native' || harness === host) continue
+    if (!Object.hasOwn(harnesses, harness))
+      throw new Error(key + ' requires an ACP command for harness ' + harness)
+    commands.set(role.id, harnesses[harness]!)
   }
   return commands
 }

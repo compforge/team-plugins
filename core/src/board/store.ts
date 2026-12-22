@@ -16,6 +16,14 @@ export interface BoardScope {
   harness: string
   session: string
 }
+interface MemberSession {
+  id: string
+  backend: string
+  harness: string
+  model?: string
+  cwd?: string
+}
+
 export interface BoardInfo extends BoardScope {
   playbook: string
   activationId: string
@@ -95,7 +103,13 @@ function info(db: DatabaseSync) {
 function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
   const meta = info(db)
   if (!meta) throw new Error('No saved Board')
-  const members: BoardMember[] = JSON.parse(meta.members)
+  // Session references share the roster commit but never enter public Board views.
+  const stored: (BoardMember & { sessionRef?: MemberSession })[] = JSON.parse(meta.members)
+  const sessions = new Map<string, MemberSession>()
+  const members = stored.map(({ sessionRef, ...member }) => {
+    if (sessionRef) sessions.set(member.identity, sessionRef)
+    return member
+  })
   if (!active(meta.owner))
     for (const member of members) {
       member.state = 'idle'
@@ -126,7 +140,7 @@ function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
     members,
     goals,
   }
-  return { board, lastGoalTime }
+  return { board, lastGoalTime, sessions }
 }
 
 function inspect<T>(
@@ -209,9 +223,9 @@ function dirs(path: string) {
     .map((entry) => entry.name)
 }
 
-export function listBoards(harness: string): BoardInfo[] {
+export function listBoards(harness: string, mainSession?: string): BoardInfo[] {
   const boards: BoardInfo[] = []
-  for (const session of dirs(directory(harness))) {
+  for (const session of mainSession === undefined ? dirs(directory(harness)) : [mainSession]) {
     const scope = { harness, session }
     for (const playbook of dirs(directory(harness, session))) {
       if (!existsSync(join(directory(harness, session, playbook), 'board.sqlite'))) continue
@@ -231,11 +245,12 @@ export function listBoards(harness: string): BoardInfo[] {
 
 /**
  * @spec One writer per harness/session/playbook. Readers see the roster and operation log at a single commit.
- * @case id=dead-host,desc=writer terminated without exit,expect=next activation restores shared state only
+ * @case id=dead-host,desc=writer terminated without exit,expect=next activation restores the roster and session references without live grants
  * @link docs/architecture.md#board-contract
  */
 export class BoardStore {
   private db: DatabaseSync
+  sessions = new Map<string, MemberSession>()
   constructor(
     private scope: BoardScope | undefined,
     private playbook: string,
@@ -264,7 +279,8 @@ export class BoardStore {
 
   restore() {
     if (!this.scope) return
-    const { board, lastGoalTime } = state(this.db, this.scope, this.playbook)
+    const { board, lastGoalTime, sessions } = state(this.db, this.scope, this.playbook)
+    this.sessions = sessions
     const latest = this.db
       .prepare(
         'SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind)',
@@ -300,7 +316,12 @@ export class BoardStore {
         this.db.prepare('INSERT INTO operations(payload) VALUES(?)').run(JSON.stringify(operation))
       this.db
         .prepare('UPDATE board SET updated=?,members=? WHERE id=1')
-        .run(updated, JSON.stringify(members))
+        .run(
+          updated,
+          JSON.stringify(
+            members.map((member) => ({ ...member, sessionRef: this.sessions.get(member.identity) })),
+          ),
+        )
       this.db.exec('COMMIT')
     } catch (e) {
       this.db.exec('ROLLBACK')

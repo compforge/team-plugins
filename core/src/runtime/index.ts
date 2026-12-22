@@ -16,6 +16,8 @@ import { required, type Playbook, type Role } from '../loader/index.js'
 
 /** One invocation covers a batch through the end of its work, not just admission. */
 export interface Host {
+  cwd?: string
+  nativeModel?: string
   run(role: Role, input: string, signal: AbortSignal, batchId: string, memberId: string): Promise<string>
   observe?(event: PlaybookEvent): void
   notify(input: string, kind?: 'heartbeat'): void
@@ -74,7 +76,7 @@ interface Member {
 }
 
 /**
- * @spec An activation binds one shared Board and owns one serial inbox per member. Only the host maps members to sessions.
+ * @spec An activation binds one shared Board and owns one serial inbox per member. Hosts decide whether a stored member session can resume.
  * @case id=relay,desc=`review asks for a revision`,expect=`developer receives the queued hint from the Board`
  * @link docs/architecture.md
  */
@@ -451,18 +453,61 @@ export class PlaybookRun {
       .filter(Boolean)
       .join('\n')
   }
+  private sessionTarget(m: Member, backend: string) {
+    const { harness, model } = m.role.config
+    return {
+      backend,
+      harness: harness && harness !== 'native' ? harness : backend,
+      model: model ?? (backend === 'acp' ? undefined : this.host.nativeModel),
+      cwd: this.host.cwd,
+    }
+  }
+
+  /** A returning child must never claim a different member's invitation. */
+  canBindSession(id: string, backend: string, session: string) {
+    for (const ref of this.store.sessions.values()) {
+      if (ref.id === session && ref.backend === backend)
+        return this.previousSession(id, backend) === session
+    }
+    return true
+  }
+
+  /**
+   * @spec One private session reference per Board member. Only a compatible host may try it.
+   * @case id=resume-member,desc=Main reopens its Board,expect=the same member can resume without replaying work
+   * @link docs/sessions.md#reopening-a-board
+   */
+  previousSession(id: string, backend: string) {
+    const m = this.member(id)
+    if (!m.joinedAt) return
+    const ref = this.store.sessions.get(this.identity(m))
+    if (!ref || ref.backend !== backend) return
+    const target = this.sessionTarget(m, backend)
+    if (ref.harness === target.harness && ref.model === target.model && ref.cwd === target.cwd)
+      return ref.id
+  }
+
   bound(role: string, backend: string, session?: string) {
     const m = this.members.get(role)
     if (this.closed || !m) return
     const time = new Date().toISOString()
+    const key = this.identity(m)
+    const prior = this.store.sessions.get(key)
+    if (prior && (!session || this.previousSession(role, backend) !== session))
+      this.notice(role + ' started a fresh session. Check prior effects and supply missing context.')
+    if (session) this.store.sessions.set(key, { id: session, ...this.sessionTarget(m, backend) })
+    else this.store.sessions.delete(key)
     if (!m.joinedAt) {
       m.joinedAt = time
       this.operation(m, 'members', 'join', undefined, time)
-    }
+    } else this.store.save(this.roster())
     this.record({ type: 'member.bound', role, backend, session }, time)
   }
   released(role: string, session: string) {
     if (this.closed || !this.members.has(role)) return
+    const key = this.identity(this.member(role))
+    if (this.store.sessions.get(key)?.id !== session) return
+    // Releasing a live binding frees a slot. Keep the session ID until a successor binds.
     this.record({ type: 'member.released', role, session })
     this.host.log('member released', role + ' session=' + session)
   }

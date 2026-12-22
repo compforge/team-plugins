@@ -194,7 +194,7 @@ Use non-sensitive names because addresses appear in the Board and local history.
 
 An optional `config.json` beside `PLAYBOOK.md` sets `maxMembers` for the whole
 Board, excluding the Leader. Each role can set its own limit in its
-[configuration](sessions.md#role-profiles). Both apply to direct work and
+[configuration](sessions.md#role-harnesses). Both apply to direct work and
 subscriptions. Neither limit reserves places for particular roles.
 Teamwork reserves a slot when the first task for a name enters the queue.
 Joined members retain slots across activations, even when idle or faulted.
@@ -369,7 +369,10 @@ cancels routing and releases the Board writer. The Leader also closes or
 interrupts native Codex children through Codex. Switch by exiting first.
 Returning after exit or a host restart opens the same Board with a new
 activation ID. Main returns as Leader. The runtime restores shared evidence
-without replaying work, subscription notifications, questions or approvals.
+and private session references without replaying work, subscription
+notifications, questions or approvals. On the next assignment or wakeup,
+the [member harness](sessions.md#reopening-a-board) tries to resume the
+session saved for that identity.
 See the [recovery tests](../core/test/boards.test.mjs).
 
 [Core tests](../core/test/teamwork.test.mjs) cover routing, access,
