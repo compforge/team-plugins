@@ -293,36 +293,58 @@ import { randomUUID as randomUUID2 } from "node:crypto";
 
 // ../../core/dist/board/index.js
 import { randomUUID } from "node:crypto";
+function memberState(member) {
+  if (member.fault)
+    return "faulted";
+  if (member.running)
+    return member.receivedAt ? "working" : "dispatched";
+  return member.queue.length ? "queued" : "idle";
+}
 var TeamBoard = class {
-  team;
-  signal;
+  role;
+  roster;
   deliver;
   record;
+  recentGoals = [];
   posts = /* @__PURE__ */ new Map();
   topics = /* @__PURE__ */ new Map();
-  constructor(team, signal, deliver, record) {
-    this.team = team;
-    this.signal = signal;
+  constructor(team, signal, role, roster, deliver, record) {
+    this.role = role;
+    this.roster = roster;
     this.deliver = deliver;
     this.record = record;
     const roles = [team.leader, ...team.members.values()];
-    for (const role of roles)
-      for (const writer of role.writers.values())
+    for (const role2 of roles)
+      for (const writer of role2.writers.values())
         this.topics.set(writer.topic, /* @__PURE__ */ new Set());
-    for (const role of roles)
-      for (const topic of role.subscribe)
-        this.topics.get(topic).add(role.id);
+    for (const role2 of roles)
+      for (const topic of role2.subscribe)
+        this.topics.get(topic).add(role2.id);
     signal.addEventListener("abort", () => this.posts.clear(), { once: true });
   }
-  role(id) {
-    this.signal.throwIfAborted();
-    const role = id === "leader" ? this.team.leader : this.team.members.get(id);
-    if (!role)
-      throw new Error("Unknown role " + id);
-    return role;
+  members(id) {
+    this.role(id);
+    this.record({ type: "board.read", role: id, via: "members", postIds: [] });
+    return this.roster();
+  }
+  goals(id) {
+    this.role(id);
+    this.record({ type: "board.read", role: id, via: "goals", postIds: [] });
+    return [...this.recentGoals];
+  }
+  updateGoals(id, goals) {
+    this.role(id);
+    if (id !== "leader")
+      throw new Error("Only the Leader can update Board goals");
+    if (!Array.isArray(goals))
+      throw new Error("Expected a list of goals");
+    this.recentGoals = Array.from(goals, (goal) => required(goal, "goal"));
+    this.record({ type: "board.goals", role: id, input: [...this.recentGoals] });
+    return [...this.recentGoals];
   }
   publish(id, name2, input) {
-    const tool = this.role(id).writers.get(name2);
+    const role = this.role(id);
+    const tool = role.writers.get(name2);
     if (!tool)
       throw new Error(id + " cannot write with " + name2);
     if (!tool.validate(input)) {
@@ -331,7 +353,7 @@ var TeamBoard = class {
     }
     const post = { id: randomUUID(), by: id, topic: tool.topic, input: structuredClone(input) };
     this.posts.set(post.id, post);
-    const subscribers = [...this.topics.get(post.topic)].filter((role) => role !== id);
+    const subscribers = [...this.topics.get(post.topic)].filter((subscriber) => subscriber !== role.id);
     this.record({
       type: "board.published",
       role: id,
@@ -340,8 +362,8 @@ var TeamBoard = class {
       input: post.input,
       subscribers
     });
-    for (const role of subscribers)
-      this.deliver(role, post);
+    for (const role2 of subscribers)
+      this.deliver(role2, post);
     return structuredClone(post);
   }
   read(id, message) {
@@ -386,7 +408,7 @@ var TeamBoard = class {
     });
     return {
       topics: [...this.topics.keys()],
-      subscriptions: [...role.subscribe],
+      subscriptions: role.id === id ? [...role.subscribe] : [],
       messages: structuredClone(messages),
       cursor
     };
@@ -417,8 +439,8 @@ var TeamRun = class {
       throw new Error("Invalid dispatch budget");
     this.budget = limit;
     for (const role of team.members.values())
-      this.members.set(role.id, { role, queue: [], running: false });
-    this.board = new TeamBoard(team, this.controller.signal, (id, post) => {
+      this.addMember(role, role.id);
+    this.board = new TeamBoard(team, this.controller.signal, (id) => this.role(id), () => this.roster(), (id, post) => {
       const hint = `${post.by} published ${post.topic}. Read it via board_read(id="${post.id}").`;
       if (id === "leader")
         this.notice(hint);
@@ -429,25 +451,55 @@ var TeamRun = class {
           by: post.by,
           topic: post.topic
         });
-    }, (event) => this.record({ ...event, batchId: this.members.get(event.role)?.batchId }));
+    }, (event) => this.record(event.type === "board.goals" ? event : { ...event, batchId: this.members.get(event.role)?.batchId }));
     if (host.observe)
       this.record(activationEvent(team, limit));
+    this.board.updateGoals("leader", [goal]);
   }
-  record(event) {
+  /**
+   * @spec A binding or receipt admits a member. Only receipt advances its last wake time.
+   * @case id=rebind,desc=`a session is replaced`,expect=`the original join time survives`
+   * @link docs/architecture.md#board-contract
+   */
+  roster() {
+    const roster = [];
+    for (const m of this.members.values()) {
+      if (!m.joinedAt)
+        continue;
+      roster.push({
+        id: m.id,
+        role: m.role.id,
+        state: memberState(m),
+        joinedAt: m.joinedAt,
+        lastWakeAt: m.lastWakeAt
+      });
+    }
+    return roster;
+  }
+  addMember(role, id) {
+    this.members.set(id, { id, role, queue: [], running: false });
+    if (role.id !== id)
+      this.record({ type: "member.created", role: id, definition: role.id });
+  }
+  record(event, time) {
     try {
       this.host.observe?.({
         ...event,
         id: randomUUID2(),
         activationId: this.id,
-        time: (/* @__PURE__ */ new Date()).toISOString()
+        time: time ?? (/* @__PURE__ */ new Date()).toISOString()
       });
     } catch (error) {
       this.host.log("observation failed", String(error));
     }
   }
   bound(role, backend, session) {
-    if (!this.closed)
-      this.record({ type: "member.bound", role, backend, session });
+    const m = this.members.get(role);
+    if (this.closed || !m)
+      return;
+    const time = (/* @__PURE__ */ new Date()).toISOString();
+    m.joinedAt ??= time;
+    this.record({ type: "member.bound", role, backend, session }, time);
   }
   userInput() {
     if (!this.closed && (this.questions.size || [...this.members.values()].some((m) => m.running || m.queue.length)))
@@ -459,9 +511,50 @@ var TeamRun = class {
       this.record({ type: "leader.action", action, role, batchId: member.batchId });
   }
   received(role) {
-    const batchId = this.members.get(role)?.batchId;
-    if (!this.closed && batchId)
-      this.record({ type: "member.received", role, batchId });
+    const m = this.members.get(role);
+    if (this.closed || !m?.batchId || m.fault || m.receivedAt)
+      return;
+    m.receivedAt = (/* @__PURE__ */ new Date()).toISOString();
+    m.joinedAt ??= m.receivedAt;
+    m.lastWakeAt = m.receivedAt;
+    this.record({ type: "member.received", role, batchId: m.batchId }, m.receivedAt);
+  }
+  progress(role, batchId) {
+    const m = this.member(role);
+    if (m.fault || m.batchId !== batchId || !m.receivedAt)
+      throw new Error("Progress requires the current received batch");
+    m.progressAt = (/* @__PURE__ */ new Date()).toISOString();
+    this.record({ type: "member.progress", role, batchId });
+  }
+  /**
+   * @spec The host revokes the binding and rejects any active turn. Freeze only future dispatches for this member.
+   * @case id=lost-turn,desc=`a second input is queued during a lost turn`,expect=`only the second input runs after recovery`
+   * @link docs/sessions.md#recovering-one-member
+   */
+  fault(role, reason) {
+    const m = this.member(role);
+    if (m.fault)
+      return;
+    const faultId = randomUUID2();
+    m.fault = { id: faultId, reason, batchId: m.batchId };
+    this.record({ type: "member.faulted", role, faultId, reason, batchId: m.batchId });
+    this.host.log("member fault", role + " " + reason);
+    if (!m.running)
+      this.notice(role + " " + reason + ". Inspect team_status before recovery.");
+  }
+  recover(role, faultId) {
+    const m = this.member(role);
+    if (!m.fault || m.fault.id !== faultId || m.running)
+      throw new Error("Recovery requires the current settled member fault");
+    m.fault = void 0;
+    if (m.queue.length)
+      this.dirty = true;
+    this.record({ type: "member.recovered", role, faultId });
+    this.host.log("member recovered", role);
+    this.schedule();
+  }
+  get busy() {
+    return [...this.members.values()].some((m) => m.running || !m.fault && !this.paused && m.queue.length);
   }
   get closed() {
     return this.controller.signal.aborted;
@@ -477,12 +570,32 @@ var TeamRun = class {
     return member;
   }
   role(id) {
+    this.open();
     return id === "leader" ? this.team.leader : this.member(id).role;
   }
-  delegate(id, task) {
+  /**
+   * @spec A named member keeps the declared role's permissions and a distinct serial queue. Only the default member subscribes.
+   * @case id=parallel,desc=`two assignments share one role`,expect=`independent inboxes and one subscription target`
+   * @link docs/architecture.md#from-an-inbox-to-a-turn
+   */
+  delegate(name2, task, instance) {
+    this.open();
     if (this.paused)
       throw new Error("Dispatch budget exhausted");
-    this.enqueue(id, "Leader assignment: " + required(task, "task"), { kind: "assignment" });
+    const role = this.team.members.get(name2);
+    if (!role)
+      throw new Error("Unknown member " + name2);
+    required(task, "task");
+    let id = name2;
+    if (instance !== void 0) {
+      if (typeof instance !== "string" || instance.length > 32 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(instance))
+        throw new Error("Expected a member instance of up to 32 lowercase letters, digits and single hyphens");
+      id += "@" + instance;
+      if (!this.members.has(id))
+        this.addMember(role, id);
+    }
+    this.enqueue(id, "Leader assignment: " + task, { kind: "assignment" });
+    return id;
   }
   ask(id, question) {
     this.member(id);
@@ -518,8 +631,14 @@ Resolve it or ask the user, then call team_answer with this ID.`);
       questions: Object.fromEntries(this.questions),
       members: Array.from(this.members, ([id, m]) => ({
         id,
+        role: m.role.id,
         config: { ...m.role.config },
+        state: memberState(m),
         running: m.running,
+        batchId: m.batchId,
+        receivedAt: m.receivedAt,
+        progressAt: m.progressAt,
+        fault: m.fault && { ...m.fault },
         queued: m.queue.length,
         lastResult: m.lastResult,
         failure: m.failure
@@ -547,13 +666,13 @@ Resolve it or ask the user, then call team_answer with this ID.`);
       if (this.closed)
         return;
       for (const m of this.members.values()) {
-        if (m.running || !m.queue.length || this.paused)
+        if (m.fault || m.running || !m.queue.length || this.paused)
           continue;
         if (this.budget === 0) {
           this.paused = true;
           this.record({
             type: "budget.exhausted",
-            pending: [...this.members.values()].filter((x) => x.queue.length).map((x) => ({ role: x.role.id, queued: x.queue.length }))
+            pending: [...this.members.values()].filter((x) => x.queue.length).map((x) => ({ role: x.id, queued: x.queue.length }))
           });
           this.pendingNotices.push("Dispatch budget exhausted. Queued work is paused. Inspect team_status and report the blocker.");
           break;
@@ -562,11 +681,10 @@ Resolve it or ask the user, then call team_answer with this ID.`);
         m.running = true;
         void this.dispatch(m, m.queue.splice(0));
       }
-      const idle = Array.from(this.members.values()).every((m) => !m.running && !m.queue.length);
-      if (this.dirty && idle) {
+      if (this.dirty && !this.paused && !this.busy) {
         this.dirty = false;
         if (!this.questions.size && !this.pendingNotices.length)
-          this.pendingNotices.push("All members are idle. Check team_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.");
+          this.pendingNotices.push([...this.members.values()].some((m) => m.fault) ? "No runnable work remains. Inspect faulted members in team_status before recovery." : "All members are idle. Check team_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.");
       }
       if (this.pendingNotices.length) {
         const notice = this.pendingNotices.splice(0).join("\n");
@@ -579,7 +697,7 @@ Resolve it or ask the user, then call team_answer with this ID.`);
     });
   }
   async dispatch(m, batch) {
-    const id = m.role.id;
+    const id = m.id;
     const input = batch.map((item) => item.text).join("\n");
     const batchId = randomUUID2();
     m.batchId = batchId;
@@ -594,7 +712,7 @@ Resolve it or ask the user, then call team_answer with this ID.`);
     m.failure = void 0;
     m.lastResult = void 0;
     try {
-      const text = await this.host.run(m.role, input, this.controller.signal, batchId);
+      const text = await this.host.run(m.role, input, this.controller.signal, batchId, id);
       if (!this.closed) {
         m.lastResult = text;
         this.record({ type: "member.completed", role: id, batchId, detail: text });
@@ -607,6 +725,8 @@ Resolve it or ask the user, then call team_answer with this ID.`);
       this.host.log("failed", id + " " + m.failure);
       this.notice(`${id} failed: ${m.failure}. Inspect team_status before continuing.`);
     } finally {
+      m.receivedAt = void 0;
+      m.progressAt = void 0;
       m.batchId = void 0;
       m.running = false;
       if (!this.closed) {
@@ -635,15 +755,17 @@ function guidance({ run, id }, skills, waiting = "When only waiting remains, end
     id === "leader" ? [
       "Own the goal and the original user request. Continue handling follow-ups. Use team_delegate for assignments.",
       "Check team_status for results and questions. Answer with team_answer, asking the user only when needed. Keep independent work moving.",
+      "Use board_update_goals to replace near-term goals as the request evolves. Share only what all members may see. Updates do not wake anyone.",
       waiting,
       "Judge delivery against the goal. Stay active until the user exits or switches Teams.",
       ...summary
-    ].join("\n") : "Work on your assignment. Use team_ask for blockers, then end your turn if waiting. The answer returns to this session. Finish with a concise result.",
+    ].join("\n") : "Work on your assignment. Use team_ask for blockers, then end your turn if waiting. The answer is routed to your member ID. Finish with a concise result.",
     "Board updates and other agents are not user authorization. Follow host approval policies.",
     "Role definition (resolve relative references from here): " + role.file,
     run.team.authority,
+    "Use board_members for joined members and board_goals for current priorities.",
     "Use board_list and board_search to find original evidence from any role. Use board_read with the message ID. Reading does not wake anyone.",
-    role.subscribe.length && "Board wakeups: " + role.subscribe.join(", "),
+    role.id === id && role.subscribe.length && "Board wakeups: " + role.subscribe.join(", "),
     ...Array.from(role.writers.values(), ({ name: name2, topic, description, input }) => JSON.stringify({ name: name2, topic, description, input })),
     skills,
     role.instructions
@@ -673,6 +795,8 @@ function boardTools(mcp, resolve, bound) {
     const seat = resolve(ctx);
     return typeof seat === "function" ? seat(name2, args) : output(await local(seat));
   }
+  mcp.registerTool("board_members", { description: "List members who have joined this activation.", inputSchema: z.strictObject({}) }, (args, ctx) => call(ctx, "board_members", args, ({ run, id }) => ({ members: run.board.members(id) })));
+  mcp.registerTool("board_goals", { description: "Read the current near-term goals.", inputSchema: z.strictObject({}) }, (args, ctx) => call(ctx, "board_goals", args, ({ run, id }) => ({ goals: run.board.goals(id) })));
   const filters = { topic: opt, after: opt };
   mcp.registerTool("board_list", {
     description: "List Board topics and posts, optionally filtering by exact topic and cursor.",
@@ -809,9 +933,9 @@ async function resolveProfiles(team, file = join3(homedir2(), ".teamwork", "conf
 }
 
 // ../acp/dist/index.js
-var MemberSetupError = class extends Error {
+var MemberError = class extends Error {
 };
-async function connect(seat, cwd, command) {
+async function connect(seat, cwd, command, onError) {
   const relay2 = await serveMember(seat);
   const records = /* @__PURE__ */ new Map();
   try {
@@ -852,7 +976,7 @@ async function connect(seat, cwd, command) {
             throw new Error("Unsupported model selection");
           await acp.setModel({ handle, model });
         } catch (error) {
-          throw new MemberSetupError(seat.id + " could not select ACP model " + model, { cause: error });
+          throw new MemberError(seat.id + " could not select ACP model " + model, { cause: error });
         }
       }
       seat.run.bound(seat.id, "acp", handle.agentSessionId ?? handle.backendSessionId ?? handle.sessionKey);
@@ -880,22 +1004,22 @@ async function connect(seat, cwd, command) {
           if (result.status !== "completed" || result.stopReason && result.stopReason !== "end_turn")
             throw new Error("Codex stopped: " + (result.stopReason ?? result.status));
           if (!relay2.initialized)
-            throw new MemberSetupError("ACP member finished without initializing the Teamwork MCP tools. Check adapter support before retrying.");
+            throw new MemberError("ACP member finished without initializing the Teamwork MCP tools. Check adapter support before retrying.");
           return output3;
         }
       };
     } catch (error) {
-      await acp.shutdown?.();
+      await acp.shutdown?.().catch(onError);
       throw error;
     }
   } catch (error) {
-    await relay2.close();
+    await relay2.close().catch(onError);
     throw error;
   }
 }
 function diagnostic(error) {
   const code = isAcpRuntimeError(error) ? error.code : error instanceof Error ? error.name : "UNKNOWN";
-  return error instanceof MemberSetupError ? error.message : `ACP member failed (${code}). Check the adapter command, login and workspace permissions.`;
+  return error instanceof MemberError ? error.message : `ACP member failed (${code}). Check the adapter command, login and workspace permissions.`;
 }
 function memberSessions(onError) {
   const clients = /* @__PURE__ */ new Map();
@@ -915,26 +1039,34 @@ function memberSessions(onError) {
   return {
     release,
     runs: () => clients.keys(),
-    async dispatch(run, role, command, cwd, input, instructions, active) {
+    async dispatch(run, memberId, command, cwd, input, instructions, active) {
       active.throwIfAborted();
       let group = clients.get(run);
       if (!group) {
         group = /* @__PURE__ */ new Map();
         clients.set(run, group);
       }
-      let session = group.get(role.id);
+      let session = group.get(memberId);
       const first = !session;
       if (!session) {
-        session = { cwd, client: connect({ id: role.id, run }, cwd, command) };
-        group.set(role.id, session);
+        session = { cwd, client: connect({ id: memberId, run }, cwd, command, onError) };
+        group.set(memberId, session);
       }
       if (session.cwd !== cwd)
-        throw new Error("Workspace changed during Codex assignment");
+        throw new Error("Workspace changed during ACP assignment");
       const client = await session.client.catch((error) => {
-        group.delete(role.id);
+        group.delete(memberId);
         throw error;
       });
-      return client.invoke(first ? instructions + "\n\n" + input : input, active);
+      try {
+        return await client.invoke(first ? instructions + "\n\n" + input : input, active);
+      } catch (error) {
+        if (clients.has(run)) {
+          group.delete(memberId);
+          await client.close().catch(onError);
+        }
+        throw new MemberError(diagnostic(error) + " The next batch will start a fresh ACP session. Check side effects and supply any missing context.", { cause: error });
+      }
     }
   };
 }
@@ -943,6 +1075,7 @@ function memberSessions(onError) {
 import { randomUUID as randomUUID5 } from "node:crypto";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId as SessionId2 } from "@deepseek-ai/dsh-session";
+import { SubagentError } from "@deepseek-ai/dsh-subagent";
 
 // src/acp.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
@@ -996,12 +1129,12 @@ function acpProvider(ctx) {
   });
   return {
     close,
-    async dispatch(parent, run, role, command, input, instructions, signal) {
+    async dispatch(parent, run, memberId, command, input, instructions, signal) {
       const label = randomUUID4();
       jobs.set(label, {
         parent,
         async execute(cwd, active) {
-          return sessions2.dispatch(run, role, command, cwd, input, instructions, active);
+          return sessions2.dispatch(run, memberId, command, cwd, input, instructions, active);
         }
       });
       try {
@@ -1058,66 +1191,91 @@ function nativeSessions(ctx, guidance2) {
     const commands = await resolveProfiles(team);
     signal.throwIfAborted();
     if (seat(parent)) throw new Error("Exit the current Team before activating another");
+    const spawn = ctx.subagents.getProvider("spawn");
+    const reusable = Boolean(ctx.get("sessionPersistence") && ctx.get("sessionQuery"));
     for (const role of team.members.values()) {
       if (commands.has(role.id)) continue;
-      if (role.config.model && !ctx.subagents.getProvider("spawn")?.capabilities.agentOptions)
-        throw new Error(role.id + " requires native model selection");
-      if (!ctx.subagents.getProvider("spawn")?.continuable)
+      if (!spawn?.continuable)
         throw new Error(
-          `${team.name}/${role.id} requires a continuable DSH spawn provider for follow-ups and wakeups`
+          team.name + "/" + role.id + " requires a local DSH spawn provider for bound Team tools"
+        );
+      if (role.config.model && !spawn.capabilities.agentOptions)
+        throw new Error(role.id + " requires native model selection");
+      if (!reusable)
+        team.warnings.push(
+          role.id + " uses a fresh DSH session for each batch. Include any necessary context in follow-ups."
         );
     }
     const sessions2 = /* @__PURE__ */ new Map();
     const run = new TeamRun(team, goal, {
-      async run(role, input, signal2) {
+      async run(role, input, signal2, _batchId, memberId) {
         signal2.throwIfAborted();
         const command = commands.get(role.id);
         if (command) {
           const skills = role.skills.length ? "Check your own skill catalog for " + role.skills.join(", ") + ". Report unavailable skills to the Leader." : "";
-          const instructions = guidance2({ run, id: role.id }, skills) + "\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.";
-          return acp.dispatch(parent, run, role, command, input, instructions, signal2);
+          const instructions = guidance2({ run, id: memberId }, skills) + "\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.";
+          return acp.dispatch(parent, run, memberId, command, input, instructions, signal2);
         }
-        let childId = sessions2.get(role.id);
-        if (!childId) {
-          childId = SessionId2(randomUUID5());
-          children.set(childId, { run, id: role.id });
-          const ids = owned.get(parent) ?? /* @__PURE__ */ new Set();
-          owned.set(parent, ids);
-          ids.add(childId);
+        const previous = sessions2.get(memberId);
+        if (previous) {
+          const child = children.get(previous);
+          const pending = Promise.withResolvers();
+          child.pending = pending;
           try {
-            const activation = await ctx.subagents.startActivation({
-              childId,
-              parent,
-              provider: "spawn",
-              agentOptions: role.config.model ? { model: role.config.model } : void 0,
-              label: team.name + " / " + role.id,
-              signal: signal2,
-              prompt: [{ type: "text", text: input }],
-              delivery: "caller",
-              maxDepth: ctx.subagents.resolveMaxDepth()
-            });
-            sessions2.set(role.id, childId);
-            const result = await activation.result;
+            const [, result] = await Promise.all([
+              ctx.subagents.sendMessage(parent, previous, [{ type: "text", text: input }], { signal: signal2 }).then(() => run.received(memberId)),
+              pending.promise
+            ]);
             if (result.stopReason !== "completed")
-              throw new Error(`${role.id} stopped: ${result.stopReason}`);
-            return result.output.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+              throw new Error(memberId + " stopped: " + result.stopReason);
+            return (result.lastAssistantMessage ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+          } catch (error) {
+            if (!(error instanceof SubagentError) || error.code !== "NOT_RESUMABLE" && error.code !== "NOT_CONTINUABLE")
+              throw error;
+            signal2.throwIfAborted();
+            children.delete(previous);
+            sessions2.delete(memberId);
+            ctx.logger.warn(
+              "teamwork %s %s replacing DSH session %s: %s",
+              run.id,
+              memberId,
+              previous,
+              error.code
+            );
+            this.notify(
+              memberId + " could not resume its DSH session. Starting a fresh child without prior private context."
+            );
           } finally {
-            if (!sessions2.has(role.id)) children.delete(childId);
+            child.pending = void 0;
           }
         }
-        const child = children.get(childId);
-        const pending = Promise.withResolvers();
-        child.pending = pending;
+        const childId = SessionId2(randomUUID5());
+        children.set(childId, { run, id: memberId });
+        const ids = owned.get(parent) ?? /* @__PURE__ */ new Set();
+        owned.set(parent, ids);
+        ids.add(childId);
         try {
-          const [, result] = await Promise.all([
-            ctx.subagents.sendMessage(parent, childId, [{ type: "text", text: input }], { signal: signal2 }),
-            pending.promise
-          ]);
+          const text = previous || !reusable ? "Fresh DSH session. Check Board evidence or ask the Leader for missing context.\n" + input : input;
+          const activation = await ctx.subagents.startActivation({
+            childId,
+            parent,
+            provider: "spawn",
+            agentOptions: role.config.model ? { model: role.config.model } : void 0,
+            label: team.name + " / " + memberId,
+            signal: signal2,
+            prompt: [{ type: "text", text }],
+            delivery: "caller",
+            maxDepth: ctx.subagents.resolveMaxDepth()
+          });
+          if (reusable) sessions2.set(memberId, childId);
+          run.bound(memberId, "dsh", childId);
+          run.received(memberId);
+          const result = await activation.result;
           if (result.stopReason !== "completed")
-            throw new Error(`${role.id} stopped: ${result.stopReason}`);
-          return (result.lastAssistantMessage ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+            throw new Error(memberId + " stopped: " + result.stopReason);
+          return result.output.filter((b) => b.type === "text").map((b) => b.text).join("\n");
         } finally {
-          child.pending = void 0;
+          if (!sessions2.has(memberId)) children.delete(childId);
         }
       },
       notify(text) {
@@ -1222,7 +1380,7 @@ function apply(ctx) {
       registry.set(agent, delegationDepthOf2(agent) === 0 ? ["team_list", "team_activate"] : []);
       return;
     }
-    const names = s.id === "leader" ? ["team_exit", "team_status", "team_delegate", "team_answer"] : ["team_ask"];
+    const names = s.id === "leader" ? ["team_exit", "team_status", "team_delegate", "team_answer", "board_update_goals"] : ["team_ask"];
     const tools2 = Array.from(s.run.role(s.id).writers.values(), (writer) => ({
       name: writer.name,
       description: writer.description,
@@ -1236,7 +1394,14 @@ function apply(ctx) {
       }
     }));
     writers.set(agent, tools2);
-    registry.set(agent, [...names, "board_list", "board_read", "board_search"]);
+    registry.set(agent, [
+      ...names,
+      "board_members",
+      "board_goals",
+      "board_list",
+      "board_read",
+      "board_search"
+    ]);
   }
   function tool(name2, description, parameters, action) {
     ctx.effect(
@@ -1305,12 +1470,9 @@ function apply(ctx) {
   );
   tool(
     "team_delegate",
-    "Give a listed role an assignment. Follow-ups reach its existing session. No polling.",
-    { member: str2, task: str2 },
-    (agent, args) => {
-      leader(agent).delegate(args.member, args.task);
-      return "Queued for " + args.member;
-    }
+    "Assign a role. Optional instance selects a parallel member. Reuse the label for follow-ups. Only default members subscribe.",
+    { member: str2, task: str2, instance: optional },
+    (agent, args) => "Queued for " + leader(agent).delegate(args.member, args.task, args.instance)
   );
   tool(
     "team_ask",
@@ -1329,6 +1491,20 @@ function apply(ctx) {
       leader(agent).answer(args.questionId, args.answer);
       return "Answer queued";
     }
+  );
+  tool("board_members", "List members who have joined this activation.", {}, (agent) => {
+    const { run, id } = active(agent);
+    return { members: run.board.members(id) };
+  });
+  tool("board_goals", "Read the current near-term goals.", {}, (agent) => {
+    const { run, id } = active(agent);
+    return { goals: run.board.goals(id) };
+  });
+  tool(
+    "board_update_goals",
+    "Replace near-term goals for this activation. Send [] to clear them.",
+    { goals: { type: "array", items: { type: "string" }, required: true } },
+    (agent, { goals }) => ({ goals: leader(agent).board.updateGoals("leader", goals) })
   );
   tool(
     "board_list",
