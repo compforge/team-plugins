@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Trigger } from '../observation/events.js'
-import { TeamError } from '../errors.js'
+import { PlaybookError } from '../errors.js'
 
 type Subscription = Extract<Trigger, { kind: 'subscription' }>
 export interface Trace {
@@ -64,7 +64,7 @@ export class LoopGuard {
 
   resolve(id: string, action: 'resume' | 'stop') {
     const pending = this.held.get(id)
-    if (!pending) throw TeamError.unknownLoop(id)
+    if (!pending) throw PlaybookError.unknownLoop(id)
     if (action !== 'resume' && action !== 'stop') throw new Error('Expected resume or stop')
     this.held.delete(id)
     this.emit(action === 'resume' ? 'resumed' : 'stopped', pending.loop)

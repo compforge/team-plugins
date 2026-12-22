@@ -182,13 +182,13 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
       ['Runtime', 'Codex hooks', 'Board content'],
       [
         [
-          events.some((e) => e.type === 'team.activated') ? 'Recorded' : 'Incomplete history',
+          events.some((e) => e.type === 'playbook.activated') ? 'Recorded' : 'Incomplete history',
           coord ? 'Signals observed' : 'No signals · availability unknown',
           !posts.length ? 'No posts' : count + ' of ' + posts.length + ' recorded',
         ],
       ],
     ),
-    small('Inputs may be unrelated to the Team. No close event leaves liveness unknown.'),
+    small('Inputs may be unrelated to the current goal. No close event leaves liveness unknown.'),
   )
   panel(
     'Dispatch sources',
@@ -218,7 +218,7 @@ export function overview({ run: r, events, posts, openTime, openBoard }) {
   panel(
     'Recording',
     json({
-      team: r.team,
+      playbook: r.playbook,
       session: r.session,
       activation: r.activationId,
       specHash: r.specHash,
@@ -354,7 +354,7 @@ export function graph({ run: r, events, posts, controls, openTime, openBoard }) 
     ])
     if (e.kind === 'Declared' && !declarations.has(e.from)) declarations.set(e.from, row)
     for (const t of e.traces) {
-      const links = el('div', 'row foot', small(t.time ? date(t.time) : 'Team definition'))
+      const links = el('div', 'row foot', small(t.time ? date(t.time) : 'Playbook definition'))
       const topic = t.topic ?? (mode ? (e.kind === 'Published' ? e.to : e.from) : null)
       if (t.postId || posts.some((p) => p.topic === topic))
         links.append(
@@ -416,7 +416,7 @@ function actor(e, main) {
     ['leader.action', 'question.answered', 'main.cover', 'loop.resumed', 'loop.stopped'].includes(e.type)
   )
     return main
-  return e.role ?? e.from ?? 'team'
+  return e.role ?? e.from ?? 'playbook'
 }
 // @spec An unfinished phase ends at the last observation, even after the process exits.
 // @case id=unclaimed,desc=`failure before receipt`,expect=`only the pickup interval is drawn`

@@ -2,27 +2,27 @@ import {
   activationEvent,
   type FaultReason,
   type Observation,
-  type TeamEvent,
+  type PlaybookEvent,
   type Trigger,
 } from '../observation/events.js'
 import { Heartbeat, reviewReminder, progressReminder } from './heartbeat.js'
 import { LoopGuard, ancestry, type Trace } from './loop-guard.js'
-import { TeamError } from '../errors.js'
+import { PlaybookError } from '../errors.js'
 import { randomUUID } from 'node:crypto'
-import { TeamBoard, memberState, type BoardMember } from '../board/index.js'
-import { required, type Team, type Role } from '../loader/index.js'
+import { Board, memberState, type BoardMember } from '../board/index.js'
+import { required, type Playbook, type Role } from '../loader/index.js'
 
 /** One invocation covers a batch through the end of its work, not just admission. */
 export interface Host {
   run(role: Role, input: string, signal: AbortSignal, batchId: string, memberId: string): Promise<string>
-  observe?(event: TeamEvent): void
+  observe?(event: PlaybookEvent): void
   notify(input: string, kind?: 'heartbeat'): void
 
   log(event: string, detail: string): void
 }
 
-export function delegationDisabled(team: Team, role: Role) {
-  return role !== team.leader && (team.config.maxMembers === 0 || role.config.maxMembers === 0)
+export function delegationDisabled(playbook: Playbook, role: Role) {
+  return role !== playbook.leader && (playbook.config.maxMembers === 0 || role.config.maxMembers === 0)
 }
 
 interface Question {
@@ -54,9 +54,9 @@ interface Member {
  * @case id=relay,desc=`review asks for a revision`,expect=`developer wakes without a Leader turn`
  * @link docs/architecture.md
  */
-export class TeamRun {
+export class PlaybookRun {
   readonly id = randomUUID()
-  readonly board: TeamBoard
+  readonly board: Board
   private readonly members = new Map<string, Member>()
   private readonly assigned = new Map<Role, string[]>()
   private readonly questions = new Map<string, Question>()
@@ -69,24 +69,24 @@ export class TeamRun {
     if (action === 'warning' || action === 'paused') {
       const next =
         action === 'paused'
-          ? `Notification held. Use team_resolve_loop with id ${id} and action resume or stop.`
+          ? `Notification held. Use playbook_resolve_loop with id ${id} and action resume or stop.`
           : 'Review the latest reports and intervene if needed.'
       this.notice(
-        TeamError.suspectedLoop(
+        PlaybookError.suspectedLoop(
           `${loop.from} → ${loop.topic} → ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`,
         ).message,
       )
     }
   })
   private get covering() {
-    return this.main.role === this.team.leader ? undefined : this.main.role
+    return this.main.role === this.playbook.leader ? undefined : this.main.role
   }
   private dirty = false
   private scheduled = false
   private pendingNotices: string[] = []
 
   constructor(
-    readonly team: Team,
+    readonly playbook: Playbook,
     readonly goal: string,
     private host: Host,
   ) {
@@ -95,7 +95,7 @@ export class TeamRun {
     this.main = {
       id: 'main',
       name: 'main',
-      role: team.leader,
+      role: playbook.leader,
       joinedAt,
       queue: [],
       running: false,
@@ -103,16 +103,16 @@ export class TeamRun {
     }
     this.main.heartbeat.lastActiveAt = joinedAt
     this.members.set(this.main.id, this.main)
-    this.board = new TeamBoard(
-      team,
+    this.board = new Board(
+      playbook,
       this.controller.signal,
       (id) => this.role(id),
       () => this.roster(),
       (role) => {
-        if (role === team.leader) return 'main'
+        if (role === playbook.leader) return 'main'
         const first = this.assigned.get(role)?.[0]
         if (first) return first
-        if (role === this.covering || delegationDisabled(team, role)) return 'main'
+        if (role === this.covering || delegationDisabled(playbook, role)) return 'main'
       },
       (missing) => {
         // Leave allocation to the Leader when only some new subscribers would fit.
@@ -163,7 +163,7 @@ export class TeamRun {
         )
       },
     )
-    if (host.observe) this.record(activationEvent(team), joinedAt)
+    if (host.observe) this.record(activationEvent(playbook), joinedAt)
     this.board.addGoal('main', goal)
     const timer = setInterval(() => this.tick(), 30_000)
     timer.unref?.()
@@ -238,17 +238,17 @@ export class TeamRun {
     return roster
   }
   private freeSlots() {
-    return (this.team.config.maxMembers ?? Infinity) - (this.members.size - 1)
+    return (this.playbook.config.maxMembers ?? Infinity) - (this.members.size - 1)
   }
-  private teamLimit() {
-    const max = this.team.config.maxMembers
+  private playbookLimit() {
+    const max = this.playbook.config.maxMembers
     return max === undefined ? undefined : { max, used: this.members.size - 1 }
   }
   private quota(roles: string[]) {
-    const disabled = roles.filter((id) => this.team.roles.get(id)?.config.maxMembers === 0)
-    return TeamError.memberQuota(roles.join(', '), {
+    const disabled = roles.filter((id) => this.playbook.roles.get(id)?.config.maxMembers === 0)
+    return PlaybookError.memberQuota(roles.join(', '), {
       role: disabled.length ? { id: disabled.join(', '), max: 0 } : undefined,
-      team: roles.length > disabled.length ? this.teamLimit() : undefined,
+      playbook: roles.length > disabled.length ? this.playbookLimit() : undefined,
     }).message
   }
   /**
@@ -263,11 +263,11 @@ export class TeamRun {
     const { maxMembers } = role.config
     const roleFull = maxMembers !== undefined && assigned.length >= maxMembers
     if (roleFull || !this.freeSlots())
-      throw TeamError.memberQuota(
+      throw PlaybookError.memberQuota(
         id,
         {
           role: roleFull ? { id: role.id, max: maxMembers } : undefined,
-          team: !this.freeSlots() ? this.teamLimit() : undefined,
+          playbook: !this.freeSlots() ? this.playbookLimit() : undefined,
         },
         assigned,
       )
@@ -372,7 +372,7 @@ export class TeamRun {
     this.record({ type: 'member.faulted', role, faultId, reason, batchId: m.batchId })
     this.host.log('member fault', role + ' ' + reason)
     // A rejected turn delivers the failure notice at settlement.
-    if (!m.running) this.notice(role + ' ' + reason + '. Inspect team_status before recovery.')
+    if (!m.running) this.notice(role + ' ' + reason + '. Inspect playbook_status before recovery.')
   }
   recover(role: string, faultId: string) {
     const m = this.member(role)
@@ -396,7 +396,7 @@ export class TeamRun {
   private member(id: string) {
     this.open()
     const member = this.members.get(id)
-    if (!member) throw TeamError.unknownMember(id)
+    if (!member) throw PlaybookError.unknownMember(id)
     return member
   }
   role(id: string) {
@@ -410,8 +410,8 @@ export class TeamRun {
    */
   cover(roleId: string) {
     this.open()
-    const role = roleId === 'leader' ? this.team.leader : this.team.roles.get(roleId)
-    if (!role) throw TeamError.unknownRole(roleId)
+    const role = roleId === 'leader' ? this.playbook.leader : this.playbook.roles.get(roleId)
+    if (!role) throw PlaybookError.unknownRole(roleId)
     this.main.role = role
     this.record({ type: 'main.cover', role: roleId })
     this.host.log('leader role', roleId)
@@ -420,8 +420,8 @@ export class TeamRun {
 
   delegate(roleId: string, task: string, name: string) {
     this.open()
-    const role = this.team.roles.get(roleId)
-    if (!role) throw TeamError.unknownRole(roleId)
+    const role = this.playbook.roles.get(roleId)
+    if (!role) throw PlaybookError.unknownRole(roleId)
     required(task, 'task')
     if (
       name !== role.id &&
@@ -445,7 +445,7 @@ export class TeamRun {
       m.heartbeat.lastActiveAt,
     )
     this.notice(
-      `${id} asks [${key}]: ${question}\nResolve it or ask the user, then call team_answer with this ID.`,
+      `${id} asks [${key}]: ${question}\nResolve it or ask the user, then call playbook_answer with this ID.`,
     )
     return key
   }
@@ -464,11 +464,11 @@ export class TeamRun {
 
   status() {
     return {
-      team: this.team.name,
+      playbook: this.playbook.name,
       activation: this.id,
       goal: this.goal,
       maxGoals: this.board.maxGoals,
-      maxMembers: this.team.config.maxMembers,
+      maxMembers: this.playbook.config.maxMembers,
       covering: this.covering?.id,
 
       loops: this.loops.pending(),
@@ -521,8 +521,8 @@ export class TeamRun {
         if (!this.questions.size && !this.pendingNotices.length)
           this.pendingNotices.push(
             [...this.members.values()].some((m) => m.fault)
-              ? 'No runnable work remains. Inspect faulted members in team_status before recovery.'
-              : 'All members are idle. Check team_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
+              ? 'No runnable work remains. Inspect faulted members in playbook_status before recovery.'
+              : 'All members are idle. Check playbook_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
           )
       }
       if (this.pendingNotices.length) {
@@ -570,7 +570,7 @@ export class TeamRun {
         m.heartbeat.lastActiveAt,
       )
       this.host.log('failed', id + ' ' + m.failure)
-      this.notice(`${id} failed: ${m.failure}. Inspect team_status before continuing.`)
+      this.notice(`${id} failed: ${m.failure}. Inspect playbook_status before continuing.`)
     } finally {
       m.trace = undefined
       m.heartbeat.pending = false
@@ -586,7 +586,7 @@ export class TeamRun {
   }
   close(reason = 'exit') {
     if (this.closed) return
-    this.record({ type: 'team.closed', reason })
+    this.record({ type: 'playbook.closed', reason })
     this.controller.abort()
   }
 }

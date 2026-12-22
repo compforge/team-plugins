@@ -7,4 +7,4 @@ dist/
 *.tgz
 .DS_Store
 .env*
-.agents/teams/patch-review/
+.agents/playbooks/patch-review/

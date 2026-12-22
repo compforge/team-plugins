@@ -1,9 +1,9 @@
-import type { TeamEvent, summarize } from '@compforge/teamwork'
+import type { PlaybookEvent, summarize } from '@compforge/teamwork'
 
 type Run = ReturnType<typeof summarize>[number]
-type Post = Extract<TeamEvent, { type: 'board.published' }>
+type Post = Extract<PlaybookEvent, { type: 'board.published' }>
 type Entry = Post & {
-  team?: string
+  playbook?: string
   session: string
   readers: string[]
   batches: { role: string; batchId: string }[]
@@ -14,7 +14,7 @@ type Entry = Post & {
  * @case id=board-scope,desc=Two activations reuse a post ID,expect=Readers stay separate
  * @link docs/observation.md
  */
-export function boardPosts(session: string, events: TeamEvent[], runs: Run[]) {
+export function boardPosts(session: string, events: PlaybookEvent[], runs: Run[]) {
   const index = new Map(runs.map((run) => [run.activationId, { run, posts: new Map<string, Entry>() }]))
   const entries: Entry[] = []
   for (const e of events) {
@@ -24,7 +24,7 @@ export function boardPosts(session: string, events: TeamEvent[], runs: Run[]) {
       const entry: Entry = {
         ...e,
         kind: e.kind ?? 'collaboration',
-        team: group.run.team,
+        playbook: group.run.playbook,
         session,
         readers: [],
         batches: [],
@@ -63,7 +63,7 @@ export function markdown(entries: Entry[]) {
       '## ' + e.time + ' · ' + e.role + (e.asRole ? ' as ' + e.asRole : '') + ' · ' + e.topic,
       '',
       [
-        e.team ?? 'Unknown',
+        e.playbook ?? 'Unknown',
         'Session ' + e.session,
         'Activation ' + e.activationId,
         'Post ' + e.postId,

@@ -130,7 +130,7 @@ export function stage(directory, plugin, source, history, refs = 'refs/heads') {
         author: 'Compforge',
         homepage: repository,
         repository: { url: repository, directory: 'plugins/dsh' },
-        metadata: { keywords: ['teams', 'agents', 'board', 'codex'] },
+        metadata: { keywords: ['playbooks', 'agents', 'board', 'codex'] },
         versions: [entry, ...previous],
       },
     ],

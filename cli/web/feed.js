@@ -104,7 +104,11 @@ export function feed({ posts, controls, openTime }) {
     : $('#content')
   for (const e of selected) {
     const provenance =
-      (e.team ?? 'Unknown') + ' · Session ' + short(e.session) + ' · Activation ' + short(e.activationId)
+      (e.playbook ?? 'Unknown') +
+      ' · Session ' +
+      short(e.session) +
+      ' · Activation ' +
+      short(e.activationId)
     const author = e.asRole ? e.role + ' as ' + e.asRole : e.role
     const badges = [
       role(author),

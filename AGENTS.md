@@ -1,7 +1,7 @@
 # Working on Teamwork
 
-Teamwork lets a user delegate a goal to a Team in the conversation they already
-have open. The current agent becomes the Leader and handles follow-ups. Each
+Teamwork lets a user delegate a goal in the current conversation.
+A Playbook guides the work through completion. The current agent becomes the Leader and handles follow-ups. Each
 member has an address within the activation. Reuse its session when possible.
 Members share selected work through a Board and can wake each other without
 a Leader turn.
@@ -15,7 +15,7 @@ share messages or wakeups. Codex uses native subagents by default.
 ```text
 core/src/
   loader/                 Discovery, roles, authority and writer schemas
-  runtime/                TeamRun, member queues, Leader notices and guidance
+  runtime/                PlaybookRun, member queues, Leader notices and guidance
   board/                  Members, goals, messages, scoped writes and subscriptions
   observation/            Event contract, session journals and batch summaries
 plugins/
@@ -27,22 +27,22 @@ plugins/
   acp/src/                Shared host profiles, external sessions and MCP tools
 cli/src/                  Discovery, validation, session queries and HTTP server
 cli/web/                  Read-only Inspector views
-examples/patch-review/    Team policy, roles and a runnable example
+examples/patch-review/    Playbook policy, roles and a runnable example
 scripts/distribution.mjs   Git packages and marketplace indexes
 ```
 
 ## Execution boundaries
 
-- The [Team Spec](https://github.com/compforge/teams/blob/main/spec/agent-teams-spec.md)
+- The [Playbook Spec](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.md)
   defines portable declarations. Put workflow decisions, such as who reviews
-  a patch and what counts as evidence, in the Team. Keep the core independent
+  a patch and what counts as evidence, in the Playbook. Keep the core independent
   of role names, delivery stages and harness SDKs.
-- Activation binds one validated Team and shared goal to a live conversation.
-  `TeamRun` queues assignments, Board notifications and answers by member.
+- Activation binds one validated Playbook and shared goal to a live conversation.
+  `PlaybookRun` queues assignments, Board notifications and answers by member.
   Hosts bind sessions to member addresses and select tools and profiles by role.
   Keep ordering, permissions and routing in core so both hosts behave consistently.
 - Plugins and the CLI consume the public Core entry point. Keep the CLI
-  independent of host SDKs. Listing and validating Teams leave sessions untouched.
+  independent of host SDKs. Listing and validating Playbooks leave sessions untouched.
 - [Observation](docs/observation.md) follows the Leader thread across activations.
   Preserve queue and batch IDs. Optional human input stays in the active Leader
   journal, outside the Board. Keep trace writes independent of scheduling and
@@ -65,7 +65,7 @@ separately when changing the protocol.
 
 ## References
 
-- [Team execution](docs/architecture.md) explains how work moves, who wakes
+- [Playbook execution](docs/architecture.md) explains how work moves, who wakes
   and how the Leader decides what remains.
 - [Session bindings](docs/sessions.md) explains how to integrate a host or
   member backend and preserve identity across turns.

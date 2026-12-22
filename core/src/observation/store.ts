@@ -1,7 +1,7 @@
 import { appendFile, mkdir, open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { TeamEvent } from './events.js'
+import type { PlaybookEvent } from './events.js'
 
 const segment = /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,159}$/
 const root = () => join(homedir(), '.teamwork', 'sessions')
@@ -24,6 +24,19 @@ function redact(key: string, value: unknown) {
     : value
 }
 
+/** @why Mask the whole assignment value, including any Bearer prefix and escaped quotes.
+ * An empty assignment must not consume the next credential's key.
+ */
+const promptKey =
+  /\b(?:\w+_)?(?:api[-_]?key|secret[-_]?access[-_]?key|(?:access|refresh)[-_]?token|token|password|secret)["']?\s*[:=]/
+const quotedValue = /"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?/
+// An ampersand may be part of a password or introduce another credential.
+const bareValue = String.raw`(?:\\.|[^\s,;\\&]|&(?!${promptKey.source}))+`
+const promptCredential = new RegExp(
+  `(${promptKey.source}(?!\\s+${promptKey.source})\\s*)(?:bearer\\s+)?(?:${quotedValue.source}|${bareValue})`,
+  'gis',
+)
+
 /** @spec Observation never gates scheduling. Serialize appends in emission order and drain at exit.
  * @link docs/observation.md
  */
@@ -36,18 +49,14 @@ export function journal(harness: string, session: string, mode = process.env.TEA
     stopped = true
   }
   return {
-    record(event: TeamEvent) {
+    record(event: PlaybookEvent) {
       if (stopped) return
       try {
         const line =
           JSON.stringify(event, (key, value) => {
             if (mode === 'metadata' && (key === 'input' || key === 'detail')) return undefined
-            // Prompt text may contain pasted key/value pairs rather than structured fields.
             if (event.type === 'user.input' && key === 'input' && typeof value === 'string')
-              value = value.replace(
-                /\b((?:api[-_]?key|(?:access|refresh)[-_]?token|token|password|secret)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
-                '$1[redacted]',
-              )
+              value = value.replace(promptCredential, '$1[redacted]')
             return redact(key, value)
           }) + '\n'
         tail = tail
@@ -98,7 +107,7 @@ export async function readEvents(harness: string, session: string, offset = 0) {
     await handle.close()
   }
   const end = data.lastIndexOf(10) + 1
-  const events: TeamEvent[] = []
+  const events: PlaybookEvent[] = []
   let skipped = 0
   // A live append may end mid-record. Retry its suffix on the next refresh.
   for (const line of data.toString('utf8', 0, end).split('\n').slice(0, -1)) {

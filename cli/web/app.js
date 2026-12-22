@@ -3,7 +3,7 @@ import { boardPosts } from './board.js'
 import { feed } from './feed.js'
 import { overview, graph, timeline, boardHeader } from './views.js'
 
-const team = $('#team'),
+const playbook = $('#playbook'),
   session = $('#session'),
   search = $('input'),
   participant = $('#participant'),
@@ -37,7 +37,7 @@ function scope() {
   return rows()
     .filter(
       (r) =>
-        (!team.value || r.team === team.value) &&
+        (!playbook.value || r.playbook === playbook.value) &&
         (!session.value || r.session === session.value) &&
         (!$('#status').value || r.status === $('#status').value) &&
         ($('#range').value === '0' || Date.parse(r.updated) >= cutoff),
@@ -64,14 +64,14 @@ function openTime(r, id, person) {
 }
 function listing() {
   metrics(
-    ['Teams', unique(runs.map((r) => r.team)).length, 'Within selection'],
+    ['Playbooks', unique(runs.map((r) => r.playbook)).length, 'Within selection'],
     ['Activations', runs.length, unique(runs.map((r) => r.session)).length + ' Codex sessions'],
     ['Dispatches', total('dispatches'), 'Member batches'],
     ['Board posts', total('posts'), 'Across selected activations'],
   )
   if (page === 3) return
   const list = runs.map((r) => [
-    button(r.team ?? 'Unknown', () => go(0, r), 'link team'),
+    button(r.playbook ?? 'Unknown', () => go(0, r), 'link playbook'),
     el('code', '', short(r.activationId)),
     el('code', '', short(r.session)),
     el('span', r.status === 'Closed' ? 'badge quiet' : 'badge', r.status),
@@ -86,7 +86,7 @@ function listing() {
     list.length
       ? table(
           [
-            'Team',
+            'Playbook',
             'Activation',
             'Session',
             'Status',
@@ -103,7 +103,7 @@ function listing() {
           'muted',
           catalog.length
             ? 'No matching activations. Try changing the filters.'
-            : 'Activate a Team in Codex to start recording.',
+            : 'Activate a Playbook in Codex to start recording.',
         ),
   )
   box.querySelectorAll('tbody tr').forEach((tr, i) => {
@@ -166,7 +166,7 @@ function render() {
   if (selected) {
     title.append(
       button('← Activations', () => go(0, null), 'back'),
-      el('h1', '', selected.team ?? 'Unknown'),
+      el('h1', '', selected.playbook ?? 'Unknown'),
       el('span', 'badge', selected.status),
       small(
         'Session ' +
@@ -186,11 +186,11 @@ function render() {
         detail.events.filter((e) => e.type === 'question.raised').length,
         r.openQuestions + ' unanswered',
       ],
-      ['Paused chains', r.loops.length, r.queued + ' queued inputs across the Team'],
+      ['Paused chains', r.loops.length, r.queued + ' queued inputs across all members'],
     )
   } else {
     title.append(
-      el('h1', '', team.value || 'All teams'),
+      el('h1', '', playbook.value || 'All Playbooks'),
       small('Last event · ' + (runs.length ? date(runs[0].updated) : '—')),
     )
     listing()
@@ -241,14 +241,16 @@ async function refresh(navigate = false) {
     const version = JSON.stringify(data.sessions.map((s) => [s.session, s.updated, s.unavailable]))
     if (!navigate && stamp === version && scope().length === runs.length) return
     catalog = data.sessions
-    const allTeams = unique(
+    const allPlaybooks = unique(
       rows()
-        .map((r) => r.team)
+        .map((r) => r.playbook)
         .filter(Boolean),
     ).sort()
-    if (team.value && !allTeams.includes(team.value)) allTeams.push(team.value)
-    options(team, [['', 'All teams'], ...allTeams.map((t) => [t, t])], team.value)
-    const sessions = catalog.filter((s) => !team.value || s.runs.some((r) => r.team === team.value))
+    if (playbook.value && !allPlaybooks.includes(playbook.value)) allPlaybooks.push(playbook.value)
+    options(playbook, [['', 'All Playbooks'], ...allPlaybooks.map((t) => [t, t])], playbook.value)
+    const sessions = catalog.filter(
+      (s) => !playbook.value || s.runs.some((r) => r.playbook === playbook.value),
+    )
     // Never broaden an explicit filter when a recording disappears on refresh.
     const selectedSession = initialized ? session.value : data.selected
     const sessionIds = sessions.map((s) => s.session)
@@ -312,7 +314,7 @@ async function refresh(navigate = false) {
 tabs.forEach((b, i) => (b.onclick = () => go(i)))
 for (const picker of document.querySelectorAll('.pick select'))
   picker.onchange = () => {
-    if (picker === team) session.value = ''
+    if (picker === playbook) session.value = ''
     go(page === 3 ? 3 : 0, null)
   }
 search.oninput =

@@ -8,7 +8,7 @@ async function describe(session: string) {
   const { events, skipped } = await readEvents('codex', session)
   const runs = summarize(events).map((run) => ({
     session,
-    team: run.team,
+    playbook: run.playbook,
     activationId: run.activationId,
     started: run.started,
     updated: run.updated,

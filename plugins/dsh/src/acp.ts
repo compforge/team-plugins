@@ -4,14 +4,14 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { delegationDepthOf, type SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { memberSessions, diagnostic } from '@compforge/teamwork-acp'
-import type { TeamRun } from '@compforge/teamwork'
+import type { PlaybookRun } from '@compforge/teamwork'
 
 type Job = { parent: Agent; execute: (cwd: string, signal: AbortSignal) => Promise<string> }
 
 /**
- * @spec The profile selects external roles. Team content cannot supply executable paths.
+ * @spec The profile selects external roles. Playbook content cannot supply executable paths.
  * Each DSH activation accounts for one ACP turn. The ACP session survives DSH's
- * per-activation disposal and belongs to the Team until exit.
+ * per-activation disposal and belongs to the Playbook until exit.
  */
 export function acpProvider(ctx: Context) {
   const jobs = new Map<string, Job>()
@@ -53,7 +53,7 @@ export function acpProvider(ctx: Context) {
     },
   })
 
-  function close(run: TeamRun) {
+  function close(run: PlaybookRun) {
     const task = sessions.release(run)
     closing.add(task)
     void task.finally(() => closing.delete(task))
@@ -67,7 +67,7 @@ export function acpProvider(ctx: Context) {
     close,
     async dispatch(
       parent: Agent,
-      run: TeamRun,
+      run: PlaybookRun,
       memberId: string,
       command: string[],
       input: string,

@@ -5,12 +5,12 @@ import {
   isAcpRuntimeError,
   type AcpSessionRecord,
 } from 'acpx/runtime'
-import type { TeamRun, Seat } from '@compforge/teamwork'
+import type { PlaybookRun, Seat } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
 export { resolveProfiles } from './profiles.js'
 export function batchPrompt(batchId: string, input: string) {
-  return 'Current batch for team_progress: ' + batchId + '\n' + input
+  return 'Current batch for playbook_progress: ' + batchId + '\n' + input
 }
 
 export { boardTools, output, memberOutput, listenMcp } from './mcp.js'
@@ -120,9 +120,9 @@ export function diagnostic(error: unknown) {
 
 /** Each activation owns one persistent ACP session per member address. */
 export function memberSessions(onError: (error: unknown) => void) {
-  const clients = new Map<TeamRun, Map<string, { cwd: string; client: Promise<Client> }>>()
+  const clients = new Map<PlaybookRun, Map<string, { cwd: string; client: Promise<Client> }>>()
 
-  async function release(run: TeamRun) {
+  async function release(run: PlaybookRun) {
     const group = clients.get(run)
     if (!group) return
     clients.delete(run)
@@ -141,7 +141,7 @@ export function memberSessions(onError: (error: unknown) => void) {
     release,
     runs: () => clients.keys(),
     async dispatch(
-      run: TeamRun,
+      run: PlaybookRun,
       memberId: string,
       command: string[],
       cwd: string,

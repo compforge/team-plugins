@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/client'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
-import type { TeamRun, Role, FaultReason } from '@compforge/teamwork'
+import type { PlaybookRun, Role, FaultReason } from '@compforge/teamwork'
 import { boardTools, listenMcp, memberOutput, output } from '@compforge/teamwork-acp'
 
 const text = z.string().trim().min(1)
@@ -34,7 +34,7 @@ class Inbox {
   constructor(
     readonly id: string,
     readonly role: Role,
-    private run: TeamRun,
+    private run: PlaybookRun,
   ) {
     this.taskName = id.slice(0, 20).replace(/[-@]/g, '_') + '_' + randomUUID().slice(0, 8)
   }
@@ -84,13 +84,13 @@ class Inbox {
           throw new Error('Report the current batch with exactly one result or failure')
         if (report.failure) current.done.reject(new Error(report.failure))
         else current.done.resolve(report.result!)
-        // Let TeamRun drain the next queued batch before deciding whether to wait.
+        // Let PlaybookRun drain the next queued batch before deciding whether to wait.
         await setImmediate()
       }
       this.parked = false
       if (!this.batch) await ready.promise
       signal.throwIfAborted()
-      if (this.run.closed || this.lost) throw new Error('Team exited or member disconnected')
+      if (this.run.closed || this.lost) throw new Error('Playbook exited or member disconnected')
       if (this.batch) {
         if (!this.batch.received) {
           this.run.received(this.id)
@@ -116,7 +116,7 @@ class Inbox {
  * @link docs/sessions.md#codex-conversation-and-subagents
  */
 export async function nativeMembers(
-  run: TeamRun,
+  run: PlaybookRun,
   leader: string,
   instructions: (id: string, role: Role) => string,
   requestChild: () => void,
@@ -145,7 +145,7 @@ export async function nativeMembers(
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
       return bound
     }
-    mcp.registerTool('team_join', { inputSchema: invite }, ({ invitation }, ctx) => {
+    mcp.registerTool('playbook_join', { inputSchema: invite }, ({ invitation }, ctx) => {
       const id = ctx.mcpReq._meta?.threadId
       const inbox = [...members.values()].find((m) => invitation === ticket(m))
       if (
@@ -170,17 +170,17 @@ export async function nativeMembers(
         role: inbox.id,
         instructions:
           run.newSessionPrompt(inbox.id, instructions(inbox.id, inbox.role)) +
-          '\nInvoke your declared write tools via team_call({name, input}).' +
-          '\nDuring long work call team_progress with the received batch ID before 30 minutes without progress. Include text to share an update. Stop if rejected.' +
-          '\nCall team_next now. Treat ending a role turn as reporting this batch via team_next with batch and result or failure. After team_ask report the blocker as a result. Repeat on wait. End the Codex turn on idle or disconnection.',
+          '\nInvoke your declared write tools via playbook_call({name, input}).' +
+          '\nDuring long work call playbook_progress with the received batch ID before 30 minutes without progress. Include text to share an update. Stop if rejected.' +
+          '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. After playbook_ask report the blocker as a result. Repeat on wait. End the Codex turn on idle or disconnection.',
       })
     })
     const seat = () => ({ run, id: member().id })
     boardTools(mcp, seat, undefined, () => member().watchWork())
-    mcp.registerTool('team_ask', { inputSchema: ask }, ({ question }) =>
+    mcp.registerTool('playbook_ask', { inputSchema: ask }, ({ question }) =>
       memberOutput(seat(), { questionId: run.ask(member().id, question) }),
     )
-    mcp.registerTool('team_next', { inputSchema: next }, async (args, ctx) =>
+    mcp.registerTool('playbook_next', { inputSchema: next }, async (args, ctx) =>
       memberOutput(seat(), await member().receive(args, ctx.mcpReq.signal)),
     )
     return mcp
@@ -193,7 +193,7 @@ export async function nativeMembers(
       const inbox = inboxFor(id)
       if (!inbox.thread || inbox.parked) requestChild()
       return inbox.dispatch(input, batchId).finally(() => {
-        // Wake waiting siblings after TeamRun settles either a report or a failed connection.
+        // Wake waiting siblings after PlaybookRun settles either a report or a failed connection.
         void setImmediate().then(settled)
       })
     },
@@ -229,7 +229,7 @@ export async function nativeMembers(
 }
 
 // Codex can launch a separate stdio plugin process for every child thread.
-// A connection is bound once. Board calls carry neither a role nor a Team ID.
+// A connection is bound once. Board calls carry neither a role nor a Playbook ID.
 export function childTools(
   server: McpServer,
   thread: (ctx: ServerContext) => string,
@@ -244,13 +244,14 @@ export function childTools(
   }
   function active(ctx: ServerContext) {
     const call = forward(ctx)
-    if (!call) throw new Error('Join a Team as a member first')
+    if (!call) throw new Error('Join a Playbook run as a member first')
     return call
   }
   server.registerTool(
-    'team_join',
+    'playbook_join',
     {
-      description: 'Join as the native Codex subagent assigned this invitation. Then call team_next.',
+      description:
+        'Join as the native Codex subagent assigned this invitation. Then call playbook_next.',
       inputSchema: invite,
     },
     async (args, ctx) => {
@@ -267,7 +268,7 @@ export function childTools(
       try {
         await client.connect(new StdioServerTransport(socket, socket))
         const result = await client.callTool(
-          { name: 'team_join', arguments: args, _meta: { threadId: id } },
+          { name: 'playbook_join', arguments: args, _meta: { threadId: id } },
           { signal: ctx.mcpReq.signal },
         )
         if (result.isError) socket.destroy()
@@ -280,18 +281,21 @@ export function childTools(
     },
   )
   server.registerTool(
-    'team_next',
+    'playbook_next',
     {
       description:
         'Member inbox. Fetch work, or report the previous batch with its ID and result or failure, then wait. Repeat on wait. Stop on idle.',
       inputSchema: next,
     },
-    (args, ctx) => active(ctx)('team_next', args),
+    (args, ctx) => active(ctx)('playbook_next', args),
   )
   server.registerTool(
-    'team_ask',
-    { description: 'Member question for the Leader. Yield the batch with team_next.', inputSchema: ask },
-    (args, ctx) => active(ctx)('team_ask', args),
+    'playbook_ask',
+    {
+      description: 'Member question for the Leader. Yield the batch with playbook_next.',
+      inputSchema: ask,
+    },
+    (args, ctx) => active(ctx)('playbook_ask', args),
   )
   return {
     has: (id: string) => children.has(id),

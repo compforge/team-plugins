@@ -37,8 +37,8 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   log.record({
     ...base,
     id: 'one',
-    type: 'team.activated',
-    team: 'example',
+    type: 'playbook.activated',
+    playbook: 'example',
     roles: [{ id: 'main', subscribe: [] }],
   })
   await log.flush()
@@ -93,8 +93,8 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const launch = {
     ...second,
     id: 'launch',
-    type: 'team.activated',
-    team: 'gallery',
+    type: 'playbook.activated',
+    playbook: 'gallery',
     roles: [
       { id: 'main', subscribe: [] },
       { id: 'editor', subscribe: [] },
@@ -156,7 +156,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     await writer.flush()
   }
   const summaries = (await catalog()).flatMap((s) => s.runs)
-  assert.deepEqual(summaries.map((r) => r.team).sort(), ['example', 'gallery', 'gallery'])
+  assert.deepEqual(summaries.map((r) => r.playbook).sort(), ['example', 'gallery', 'gallery'])
   assert.ok(summaries.every((r) => r.members === 1)) // Dispatch alone does not establish membership.
   assert.ok(!JSON.stringify(summaries).includes('Check lighting'))
   const [legacy, omitted] = (await current()).runs
@@ -206,7 +206,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   )
   assert.equal(posts[1].input, undefined)
   assert.equal(posts[1].session, 'thread')
-  assert.equal(posts[1].team, 'gallery')
+  assert.equal(posts[1].playbook, 'gallery')
   assert.deepEqual(JSON.parse(run('board', 'thread', '--format', 'json').stdout), posts)
   assert.match(run('board', 'thread', '--activation', 'second').stdout, /Content omitted/)
   assert.doesNotMatch(run('board', 'thread', '--activation', 'second').stdout, /abc|exhibit\*\*/)

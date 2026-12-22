@@ -3,7 +3,7 @@
  * @case id=member-quota,desc=`a new name exceeds maxMembers`,expect=`identify the limit and reuse options`
  * @link docs/architecture.md#runtime-errors
  */
-export class TeamError extends Error {
+export class PlaybookError extends Error {
   private constructor(
     readonly code:
       | 'GOAL_QUOTA_EXCEEDED'
@@ -16,18 +16,18 @@ export class TeamError extends Error {
     message: string,
   ) {
     super(`[${code}] ${message}`)
-    this.name = 'TeamError'
+    this.name = 'PlaybookError'
   }
 
   static goalQuota(max: number) {
-    return new TeamError(
+    return new PlaybookError(
       'GOAL_QUOTA_EXCEEDED',
-      `Team maxGoals=${max}. Finish an existing goal before adding another. Use board_goals and board_complete_goal only for finished work.`,
+      `Playbook maxGoals=${max}. Finish an existing goal before adding another. Use board_goals and board_complete_goal only for finished work.`,
     )
   }
 
   static unknownGoal() {
-    return new TeamError(
+    return new PlaybookError(
       'UNKNOWN_GOAL',
       'Check board_goals for the exact text and createdAt of an open goal.',
     )
@@ -35,36 +35,42 @@ export class TeamError extends Error {
 
   static memberQuota(
     target: string,
-    limits: { team?: { max: number; used: number }; role?: { id: string; max: number } },
+    limits: { playbook?: { max: number; used: number }; role?: { id: string; max: number } },
     existing: string[] = [],
   ) {
-    const { team, role } = limits
+    const { playbook, role } = limits
     const reasons = []
     if (role) reasons.push(`role ${role.id} reached maxMembers=${role.max}`)
-    if (team) reasons.push(`Team maxMembers=${team.max}, ${team.used} used`)
+    if (playbook) reasons.push(`Playbook maxMembers=${playbook.max}, ${playbook.used} used`)
     const reuse = existing.length ? ` Reuse ${existing.join(', ')} when available.` : ''
-    return new TeamError(
+    return new PlaybookError(
       'MEMBER_QUOTA_EXCEEDED',
-      `Cannot assign ${target}. ${reasons.join('. ')}.${reuse} Check team_status or use team_cover.`,
+      `Cannot assign ${target}. ${reasons.join('. ')}.${reuse} Check playbook_status or use playbook_cover.`,
     )
   }
 
   static suspectedLoop(path: string) {
-    return new TeamError('SUSPECTED_LOOP', path)
+    return new PlaybookError('SUSPECTED_LOOP', path)
   }
 
   static unknownLoop(id: string) {
-    return new TeamError(
+    return new PlaybookError(
       'UNKNOWN_LOOP',
-      `No pending loop ${id}. Check team_status for held notifications.`,
+      `No pending loop ${id}. Check playbook_status for held notifications.`,
     )
   }
 
   static unknownRole(id: string) {
-    return new TeamError('UNKNOWN_ROLE', `Unknown role ${id}. Use a role declared by the active Team.`)
+    return new PlaybookError(
+      'UNKNOWN_ROLE',
+      `Unknown role ${id}. Use a role declared by the active Playbook.`,
+    )
   }
 
   static unknownMember(id: string) {
-    return new TeamError('UNKNOWN_MEMBER', `Unknown member ${id}. Check team_status for assigned names.`)
+    return new PlaybookError(
+      'UNKNOWN_MEMBER',
+      `Unknown member ${id}. Check playbook_status for assigned names.`,
+    )
   }
 }

@@ -2,17 +2,17 @@ import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { dirname } from 'node:path'
-import type { TeamRun } from '@compforge/teamwork'
+import type { PlaybookRun } from '@compforge/teamwork'
 import { hookPath, maxHookLength } from './hook-path.js'
 
 /**
- * @spec Only a live Leader can attribute a native action to a bound Team member.
+ * @spec Only a live Leader can attribute a native action to a bound Playbook member.
  * @case id=foreign-child,desc=Unrelated child in the Leader thread,expect=No observation
  * @link docs/observation.md
  */
 export async function observeLeader(
   thread: string,
-  run: TeamRun,
+  run: PlaybookRun,
   resolve: (target: string) => string | undefined,
 ) {
   if (process.env.TEAMWORK_OBSERVATION === 'off') return
