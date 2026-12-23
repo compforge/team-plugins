@@ -19,6 +19,9 @@ const next = z.object({
 })
 type Report = z.infer<typeof next>
 
+const reportGuidance =
+  'Share findings with the responsible members on the Board. Use result for completed work, even when checks fail or you request changes. Also use result when waiting for an answer. Use failure only when an execution error prevents completion.'
+
 /** One dispatch is finished by its own batch ID, even if a member repeats a tool call. */
 class Inbox {
   readonly key = randomUUID()
@@ -197,7 +200,9 @@ export function nativeMembers(
         instructions:
           (resumed ? prompt : run.newSessionPrompt(inbox.id, prompt)) +
           '\nDuring long work use post_message with kind progress before 30 minutes without progress.' +
-          '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. If blocked waiting for an answer, report the blocker as a result. Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
+          '\nCall playbook_next now. Before ending your turn, report each batch via playbook_next with its ID and exactly one of result or failure. ' +
+          reportGuidance +
+          ' Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
       })
     })
     const seat = () => ({ run, id: member().id })
@@ -318,7 +323,9 @@ export function childTools(
     'playbook_next',
     {
       description:
-        'Member inbox. Fetch work, or report the previous batch with its ID and result or failure, then process any queued batch. Stop on idle even if peers are working.',
+        'Fetch work or report the previous batch with its ID and exactly one of result or failure. ' +
+        reportGuidance +
+        ' Process the next batch or stop on idle even if peers are working.',
       inputSchema: next,
     },
     (args, ctx) => active(ctx)('playbook_next', args),

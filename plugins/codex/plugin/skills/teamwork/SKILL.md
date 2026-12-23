@@ -25,9 +25,14 @@ Call playbook_next for the assignment or Board reference. Check current
 context, do the work and share evidence. Ask the member who can resolve a
 blocker. Ask main if ownership is unclear or a decision is needed.
 Yield when waiting. Never poll for updates.
-Report each batch with playbook_next using its batch ID and either
-result or failure, including when waiting for an answer. Process any batch
-returned by that call. On idle, end the Codex turn immediately even if peers
+
+Post findings and requests for changes to the responsible members on the Board.
+Report each batch with playbook_next using its ID and exactly one of result
+or failure. Use result for completed work, even when checks fail or changes
+are needed. Also use result when waiting for an answer. Use failure only
+when an execution error prevents completion.
+
+Process any returned batch. On idle, end the Codex turn immediately even if peers
 are working. Give a concise result identifying the assignment and revision.
 On a new invitation, rejoin with playbook_join before calling playbook_next.
 When resuming a live binding, call playbook_next without repeating a report.

@@ -58,6 +58,7 @@ async function connect(t, id = 'first', acp = false, mode = 'full', existingHome
   }
   return {
     call,
+    listTools: () => client.listTools(),
     close: () => client.close(),
     activate: { name: 'patch-review', goal: 'Export data', cwd },
   }
@@ -416,6 +417,34 @@ test(
     assert.equal(events.filter((e) => e.type === 'member.completed').length, 5)
   },
 )
+
+test('A failed check completes a native batch and an execution failure alerts the Leader', async (t) => {
+  const { call, activate, listTools } = await connect(t)
+  await call('playbook_activate', activate)
+  const assign = () => call('post_message', { receivers: ['reviewer'], content: 'Check export' })
+  const { native } = await assign()
+  const { instructions } = await call('playbook_join', { invitation: native[0].invitation }, 'child')
+  const { tools } = await listTools()
+  const next = tools.find((tool) => tool.name === 'playbook_next')
+  for (const hint of [instructions, next.description]) {
+    assert.match(hint, /result.*checks fail.*waiting for an answer/)
+    assert.match(hint, /failure only.*execution error/)
+  }
+
+  const { batch } = await call('playbook_next', {}, 'child')
+  const result = 'Export check failed. Requested changes.'
+  await call('playbook_next', { batch, result }, 'child')
+  const reviewer = async () => (await call('read_members')).members.find((m) => m.id === 'reviewer')
+  assert.equal((await reviewer()).lastResult, result)
+  assert.doesNotMatch((await call('playbook_wait')).notices.join(' '), /reviewer failed/)
+
+  await assign()
+  const retry = await call('playbook_next', {}, 'child')
+  await call('playbook_next', { batch: retry.batch, failure: 'Cannot open patch' }, 'child')
+  assert.match((await call('playbook_wait')).notices.join(' '), /reviewer failed.*Cannot open patch/)
+  assert.match((await reviewer()).failure, /Cannot open patch/)
+  await call('playbook_exit')
+})
 
 test(
   'Pickup requires receipt and only explicit progress extends a received batch',

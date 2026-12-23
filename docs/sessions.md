@@ -99,9 +99,16 @@ work and members whose connections have failed. When a post reaches a new or idl
 Only Codex can start or resume the child. The Leader keeps its handle and
 acts once per invitation. The queued work stays in the member's inbox.
 
-A child calls `playbook_next` for a batch, then reports its ID and result or
-failure in the next call. One Codex turn can handle multiple batches.
-New references received during work stay queued for the next batch.
+A child calls `playbook_next` for a batch, then reports its ID and exactly
+one of `result` or `failure` in the next call. The report describes execution.
+A reviewer who finds a defect posts the findings to the responsible member
+on the Board and reports `result` for the completed review. The Playbook
+can still block delivery until the defect is fixed. A child waiting for an answer also uses
+`result`. Use `failure` only when an execution error prevents completion,
+such as when the reviewer cannot open the patch. This alerts the Leader.
+
+One Codex turn can handle multiple batches. New references received during
+work stay queued for the next batch.
 A repeated report cannot settle another batch. Reporting returns the next
 queued batch, or `idle` as soon as this member's queue drains. On idle the
 child ends its Codex turn even if other members are working.
@@ -139,8 +146,8 @@ When Codex closes an idle child, Teamwork releases its binding silently.
 The next assignment, answer or subscription can resume the saved session.
 A missed pickup, stall or disconnect with a dispatched batch revokes the binding
 and alerts the Leader. An active batch fails once. Later inputs remain
-queued for that member while others continue. A reported task failure
-alone leaves the connection usable.
+queued for that member while others continue. Reporting `failure` through
+`playbook_next` leaves the connection usable.
 
 1. Inspect `members[].fault` and the affected address in `read_members`.
    Stop the old Codex child if one started. Check files, Board posts and
