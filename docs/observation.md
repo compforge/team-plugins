@@ -98,7 +98,7 @@ pending work scoped to their originating activation. Reading a recording or Boar
 DSH supports Boards without enabling the recorder.
 
 - **Overview** shows batch counts, queued inputs and delivery counts. Member models are requested
-  settings. The native Codex child controls its effective model. A missing close event leaves
+  settings. A missing close event leaves
   liveness unknown, including after a crash. Expand a Playbook activation
   under **Observation coverage** to check which layer supplied each file.
   Older recordings may lack this information.
@@ -109,7 +109,7 @@ DSH supports Boards without enabling the recorder.
   Select a node or expand a route for its events and posts.
 - **Timeline** shows parallel activity and ordered events. Click a batch to
   filter the events. Queue time starts at the oldest included input. Pickup
-  measures dispatch to the first native `codex_inbox` delivery or ACP invocation.
+  measures dispatch to App Server turn start or ACP invocation.
   Work measures pickup to settlement. A reported result ends the batch and
   makes no claim about correctness or task completion.
 
@@ -184,15 +184,10 @@ Leader deliveries share the Controller event stream. `member.delivered`
 records admission by the host, without claiming that a user turn finished.
 Delegation counts and batch summaries exclude Main's inbox.
 
-To enable the optional Codex hooks, review the two Teamwork commands in
-`/hooks` and trust them if appropriate. The Playbook can run without them.
-Overview and `stats` show coordination counts when at least one signal was
-recorded. Timeline shows the individual events.
+To record human input, review the optional Teamwork command in `/hooks`.
+The Playbook also runs without it. Older journals can include native
+Leader actions. Current member work appears in the Controller events.
 
-- `leader.action` counts native message, follow-up and interrupt calls to a
-  joined member. The Leader must use the child thread ID or the invitation's
-  suggested task name. The event identifies the target role and its current
-  batch, if any. It does not establish delivery or completion.
 - `user.input` captures a text submission in the Leader thread, including
   messages sent when everyone is idle. This makes it possible to distinguish
   a nudge such as “go on” from a decision or a new request by reading the
@@ -205,12 +200,11 @@ matches recorded text. Older recordings and metadata-only events show
 text in the optional `input` field. Board access and exports exclude
 these events. Sharing an instruction with members requires a separate action.
 
-The hook forwards the submitted text or an action and temporary target over
+The hook forwards the submitted text over
 a local Unix socket. Only a live Leader writes events to its journal.
 One listener serves the Main Session from the first Board write until shutdown.
 User input is recorded once under the first binding in that process. It can
-concern any team or unrelated work in the same thread. Child actions use
-the matching member's Board. The initial prompt usually precedes the
+concern any team or unrelated work in the same thread. The initial prompt usually precedes the
 listener and is never backfilled. The plugin does not read the Codex transcript, record subagent
 prompts, or copy the hook envelope, tool arguments, results or paths.
 Missing hook trust, unsupported tools, oversized hook payloads and unavailable

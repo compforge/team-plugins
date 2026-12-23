@@ -33,7 +33,7 @@ export async function resolveHarnesses(
   }
   const { harnesses, roles } = parsed
   if (Object.hasOwn(harnesses, 'native'))
-    throw new Error(file + ': native is reserved for host subagents')
+    throw new Error(file + ': native is reserved for the host backend')
   const commands = new Map<string, string[]>()
   for (const role of playbook.roles.values()) {
     const key = playbook.name + '/' + role.id

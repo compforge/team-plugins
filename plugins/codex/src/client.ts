@@ -32,6 +32,36 @@ const event = z.object({ threadId: id, turn })
 const toolCall = z.object({ threadId: id, turnId: id, tool: id, arguments: z.unknown() })
 const text = (value: string) => [{ type: 'text', text: value, text_elements: [] }]
 const backend = 'codex-app-server'
+const inventory = z.object({
+  data: z.array(
+    z.object({ name: id, pluginId: z.string().nullish(), tools: z.record(z.string(), z.unknown()) }),
+  ),
+  nextCursor: z.string().nullish(),
+})
+
+/** @spec Verify the effective inventory before submitting input, including on resume.
+ * @case id=leader-tools,desc=Leader MCP tools still present after plugin override,expect=no turn starts
+ * @link docs/sessions.md#codex-app-server
+ */
+async function checkMemberTools(server: AppServer, threadId: string) {
+  let cursor: string | null | undefined
+  do {
+    const page = inventory.parse(
+      await server.request('mcpServerStatus/list', { threadId, cursor, detail: 'toolsAndAuthOnly' }),
+    )
+    for (const { name, pluginId, tools } of page.data) {
+      if (
+        name === 'teamwork_leader' ||
+        pluginId?.startsWith('teamwork@') ||
+        ('playbook_list' in tools && 'write_goal' in tools)
+      )
+        throw new Error(
+          'Teamwork Leader tools are enabled on the member thread. Check the Codex plugin configuration.',
+        )
+    }
+    cursor = page.nextCursor
+  } while (cursor)
+}
 
 interface Active {
   id?: string
@@ -183,6 +213,8 @@ export class CodexClient implements Client {
     let timer: NodeJS.Timeout | undefined
     try {
       if (!this.server && (await this.connect(signal))) input = run.newSessionPrompt(id, input)
+      signal.throwIfAborted()
+      await checkMemberTools(this.server!, this.threadId!)
       signal.throwIfAborted()
       const active: Active = { batchId, done: Promise.withResolvers() }
       this.active = active

@@ -19,7 +19,7 @@ Playbook 记录一类工作怎么做、什么时候需要人参与。直接与�
 
 一个 Main Session 里的主 Agent 可以同时担任多个团队的 Leader。用 `playbook_list` 发现 Playbook，用 `read_members` 查看岗位。首次写目标或发消息时，Teamwork 自动打开对应团队的 Board。
 成员通过 `read_goals`、`write_goal`（仅 Leader）、`read_members`、`read_messages` 和 `post_message` 协作。
-Codex 另有两个宿主专用的桥接工具，子 Agent 使用 `codex_inbox`，Leader 使用 `codex_wait`。
+Codex 中的 Leader 使用 `codex_wait` 等待必要工作并收取通知。
 
 [Playbook Spec](https://github.com/compforge/playbooks) 定义了可跨宿主复用的工作规范。
 Teamwork 要求声明 `spec: "0.4"`，并实现了该草案的 [Board 协作契约](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.zh-CN.md#board)。
@@ -60,19 +60,17 @@ Playbook 配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个�
 
 可在 `roles/steward/config.json` 写入 `{"model":"fast-model"}`，将示例名称替换成实际模型 ID。
 可以用 `harness` 指定由哪个 Harness 运行该角色。
-同一角色的成员共享配置，各自保留独立会话。默认沿用 Main 的 Harness 和模型。
+同一角色的成员共享配置，各自保留独立会话。默认使用宿主提供的后端。Codex 成员未指定模型时沿用本地 CLI 的默认模型。
 如果只切换 Harness，模型使用所选 Harness 的默认值。
 
 宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色覆盖模型或 Harness。
 [配置示例](docs/sessions.md#role-harnesses) 展示了如何指定不同版本。启动命令只写在宿主配置中。
 成员通过 `post_message` 和 `read_messages` [共享消息](docs/sessions.md#board-messages)。
 用 `read_members` 查看各角色的职责、订阅主题和名额使用情况（`roles`），以及成员地址和执行状态（`members`）。
-原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
 ## Codex 插件
 
-使用支持插件和原生子 Agent 的 Codex CLI（已验证 0.179.0），确保插件能从 PATH
-找到 Node.js 24。运行以下命令安装已发布的插件。
+使用已登录且支持插件和 [App Server 动态工具](docs/sessions.md#codex-app-server)的 Codex CLI（已验证 0.180.0）。确保插件能从 PATH 找到 Node.js 24 和 `codex`。派发前请检查本地 CLI 沙箱配置。成员会拒绝需要交互审批的请求。
 
 ```sh
 codex plugin marketplace add compforge/teamwork
@@ -80,11 +78,11 @@ codex plugin add teamwork@teamwork
 ```
 
 普通任务照常交给 Codex。试试「列出可用的 Playbook」，再说「用 shipyard 修复 CSV 过滤并验证」。
-使用 Playbook 时，当前 Agent 担任 Leader，按需启动原生子 Agent，与成员共享这次对话的 Board。
+使用 Playbook 时，当前 Agent 担任 Leader。Teamwork 按需启动或恢复各成员的 Codex 会话。
 同一项目中的另一段对话有自己独立的 Board。请只使用可信的 Playbook。
 
 Leader [等待必要任务](docs/architecture.md#codex-leader)时，单次最多等待 45 秒。
-成员处理完自己的队列就结束当前轮。Codex 可以自动回收空闲子 Agent。可选任务能在后台继续。
+成员处理完自己的队列就结束当前轮。可选任务能在后台继续。
 当前轮结束后，Leader 收到新输入才能读取积压通知。
 
 本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
@@ -130,8 +128,7 @@ teamwork board <thread-id> --playbook shipyard --history
 [Board](docs/architecture.md#board-contract)。只共享允许该 Board 所有成员查看的信息。
 旧版观测记录不会自动导入 Board。
 
-要查看 Leader 通过 Codex 原生工具进行的协调，可在 `/hooks` 中审阅并信任
-Teamwork 的两条可选 Hook。启用后，默认会在本机记录 Playbook 激活期间你发给 Leader 的原话，
+可在 `/hooks` 中审阅并信任 Teamwork 的可选 Hook。启用后，默认会在本机记录 Playbook 激活期间你发给 Leader 的原话，
 包括成员空闲时的追问。在 Overview 点击 **Human inputs** 可以查看发言时间线。
 发言不会自动发布到 Board。只需统计次数时，可设置 `TEAMWORK_OBSERVATION=metadata`。
 
@@ -218,7 +215,7 @@ dsh teamwork
 }
 ```
 
-下次打开 Shipyard 时，DSH 通过适配器启动这两个角色，Codex 使用原生子 Agent。其他角色沿用各自的默认配置。
+下次打开 Shipyard 时，DSH 通过适配器启动这两个角色，Codex 使用 App Server。其他角色沿用各自的默认配置。
 外部 Agent 会收到团队目标、分工和它主动读取的 Board 内容。
 适配器沿用本机 HOME 和 CODEX_HOME 等环境，Teamwork 不读取登录文件。
 外部进程使用自己的沙箱和凭据。当前版本拒绝 ACP 额外权限申请，遇到需要授权的操作

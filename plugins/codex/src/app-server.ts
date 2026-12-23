@@ -34,7 +34,7 @@ export class AppServer {
     private readonly onRequest: (method: string, params: unknown) => unknown,
     private readonly disconnected: (error: Error) => void,
   ) {
-    this.child = spawn('codex', ['app-server', '-c', 'plugins."teamwork@teamwork".enabled=false'], {
+    this.child = spawn('codex', ['app-server', '-c', 'plugins.teamwork@teamwork.enabled=false'], {
       cwd,
       stdio: ['pipe', 'pipe', 'ignore'],
     })
