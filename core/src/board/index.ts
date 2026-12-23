@@ -59,7 +59,7 @@ export class Board {
     private store: BoardStore,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
-    private subscriber: (role: Role) => string | undefined,
+    private subscriber: (role: Role, post?: Post) => string | undefined,
     private reserveSubscribers: (missing: Role[]) => void,
     private deliver: (id: string, post: Post, roles: string[]) => void,
     private record: (
@@ -143,7 +143,7 @@ export class Board {
     // A Leader can receive the same post on behalf of several roles, excluding only the authoring role.
     const recipients = new Map<string, string[]>()
     for (const target of roles) {
-      const recipient = this.subscriber(target) ?? 'main'
+      const recipient = this.subscriber(target, post) ?? 'main'
       if (recipient === id && target === role) continue
       const matches = recipients.get(recipient) ?? []
       matches.push(target.id)

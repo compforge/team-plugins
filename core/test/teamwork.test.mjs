@@ -803,11 +803,106 @@ async function taskExample(t) {
     const file = join(directory, 'roles', path)
     await writeFile(
       file,
-      (await readFile(file, 'utf8')).replace('  properties:', '  properties:\n    task: {type: string}'),
+      (await readFile(file, 'utf8')).replace(
+        '  properties:',
+        '  properties:\n    task: {type: string}\n    revision: {type: string}',
+      ),
     )
   }
   return loadPlaybook({ ...example, directory })
 }
+
+test('a new revision remains queued while the previous batch reads updates and reports', async (t) => {
+  const gate = Promise.withResolvers()
+  const { run, calls, events } = await setup(
+    t,
+    (role) => (role.id === 'reviewer' ? gate.promise : 'ready'),
+    await taskExample(t),
+  )
+  const author = run.delegate('developer', 'write', 'api')
+  const submit = (revision) =>
+    run.board.publish(author, 'submit-change', { text: 'patch', task: 'export', revision })
+  const first = submit('v1')
+  await tick()
+  run.received('reviewer')
+  const second = submit('v2')
+  const id = run.ask('reviewer', 'Which format?')
+  run.answer(id, 'CSV')
+  assert.deepEqual(run.takeUpdates('reviewer').messages, ['Leader answer to "Which format?": CSV'])
+  assert.equal(run.takeUpdates('reviewer'), undefined)
+  gate.resolve('v1 rejected')
+  await tick()
+  const turns = calls.filter((c) => c.id === 'reviewer')
+  assert.equal(turns.length, 2)
+  assert.ok(turns[0].input.includes(first.id))
+  assert.ok(!turns[0].input.includes(second.id))
+  assert.ok(turns[1].input.includes(second.id))
+  assert.equal(events.filter((e) => e.type === 'member.steered').length, 1)
+})
+
+test('a reply finds the matching publisher after reentry without replaying work', async (t) => {
+  const home = process.env.HOME
+  let run
+  t.after(() => {
+    process.env.HOME = home
+    run?.close()
+  })
+  process.env.HOME = await folder(t)
+  const playbook = await taskExample(t)
+  const scope = { harness: 'codex', session: 'routing' }
+  const calls = []
+  const host = {
+    log() {},
+    notify() {},
+    async run(_role, input, _signal, _batch, id) {
+      run.received(id)
+      calls.push({ id, input })
+      return 'done'
+    },
+  }
+  run = new PlaybookRun(playbook, 'Goal', host, scope)
+  const api = run.delegate('developer', 'API', 'api')
+  const ui = run.delegate('developer', 'UI', 'ui')
+  await tick()
+  const submit = (member, task, revision) =>
+    run.board.publish(member, 'submit-change', { text: 'patch', task, revision })
+  submit(ui, 'export', 'v1')
+  submit(api, 'export', 'v2')
+  submit(ui, 'import', 'v1')
+  await tick()
+  run.close()
+  calls.length = 0
+  run = new PlaybookRun(playbook, 'Goal', host, scope)
+  await tick()
+  assert.deepEqual(calls, [])
+  const reply = async (ref, target) => {
+    const post = run.board.publish('reviewer', 'request-changes', { text: 'fix', ...ref })
+    await tick()
+    assert.deepEqual(
+      calls.filter((c) => c.input.includes(post.id)).map((c) => c.id),
+      [target],
+    )
+  }
+  await reply({ task: 'export', revision: 'v1' }, ui)
+  await reply({ task: 'export', revision: 'v2' }, api)
+  await reply({ task: 'import' }, ui)
+  await reply({ task: 'export' }, api)
+  await reply({ task: 'unknown' }, api)
+  run.fault(ui, 'disconnected')
+  const failure = run.board.publish('reviewer', 'request-changes', {
+    text: 'late finding',
+    task: 'import',
+    revision: 'v1',
+  })
+  await tick()
+  const blocked = run.status().members.find((m) => m.id === ui)
+  assert.equal(blocked.queued, 1)
+  assert.ok(!calls.some((c) => c.input.includes(failure.id)))
+  run.recover(ui, blocked.fault.id)
+  await tick()
+  assert.equal(calls.at(-1).id, ui)
+  assert.ok(calls.at(-1).input.includes(failure.id))
+})
 
 test('a matching subscription steers by Board reference, independent and unkeyed posts follow up', async (t) => {
   const gate = Promise.withResolvers()

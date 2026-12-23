@@ -972,7 +972,7 @@ test(
   },
 )
 
-test('An idle disconnect alerts the Leader and recovery is lazy', { timeout: 10000 }, async (t) => {
+test('Idle disconnects preserve the session for later work', { timeout: 10000 }, async (t) => {
   const { call, activate } = await connect(t)
   const child = await connect(t, 'idle')
   await call('playbook_activate', activate)
@@ -986,21 +986,13 @@ test('An idle disconnect alerts the Leader and recovery is lazy', { timeout: 100
   assert.ok((await child.call('playbook_next', { batch, result: 'Done' })).idle)
   await call('playbook_wait')
   await child.close()
-  const lost = await call('playbook_wait')
-  assert.match(lost.notices.join(' '), /developer disconnected/)
-  assert.equal(lost.members[1].lastResult, 'Done')
-  assert.equal(lost.native[0].state, 'faulted')
-  assert.equal(lost.native[0].invitation, undefined)
-  const repeated = await call('playbook_wait')
-  assert.ok(repeated.unchanged)
-  assert.deepEqual(repeated.native, lost.native)
-  const fixed = await call('playbook_recover', {
-    member: 'developer',
-    faultId: lost.members[1].fault.id,
-    childStopped: true,
-    effectsChecked: true,
-  })
-  assert.deepEqual(fixed.native, [])
+  const idle = await call('playbook_status')
+  assert.equal(idle.members[1].lastResult, 'Done')
+  assert.equal(idle.members[1].state, 'idle')
+  assert.equal(idle.members[1].fault, undefined)
+  assert.deepEqual(idle.releasable, [])
+  assert.deepEqual(idle.native, [])
+  assert.deepEqual((await call('playbook_wait', { seconds: 0 })).notices, [])
   const follow = await call('playbook_delegate', {
     role: 'developer',
     name: 'developer',
@@ -1012,6 +1004,23 @@ test('An idle disconnect alerts the Leader and recovery is lazy', { timeout: 100
   assert.doesNotMatch(restored.instructions, /Fresh session/)
   const next = await call('playbook_next', {}, resumeThread)
   assert.equal(next.input, 'Leader assignment: Continue')
+  await call('playbook_exit')
+})
+
+test('A disconnect after redispatch still faults a parked child before pickup', async (t) => {
+  const { call, activate } = await connect(t)
+  const child = await connect(t, 'parked')
+  await call('playbook_activate', activate)
+  const delegate = (task) => call('playbook_delegate', { role: 'developer', name: 'api', task })
+  const { native } = await delegate('Inspect')
+  await child.call('playbook_join', { invitation: native[0].invitation })
+  const { batch } = await child.call('playbook_next')
+  assert.ok((await child.call('playbook_next', { batch, result: 'Done' })).idle)
+  await delegate('Continue')
+  await child.close()
+  const { members } = await call('playbook_status')
+  assert.equal(members[1].fault.reason, 'disconnected')
+  assert.ok(members[1].fault.batchId && members[1].fault.batchId !== batch)
   await call('playbook_exit')
 })
 
