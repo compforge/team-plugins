@@ -249,13 +249,8 @@ test(
     const first = await call('playbook_activate', activate)
     await call('post_message', { receivers: ['developer'], content: 'wait for interruption' })
     const pending = await call('playbook_wait', { seconds: 1 })
-    assert.equal(pending.members[1].phase, 'running', JSON.stringify(pending))
-    assert.deepEqual(pending.notices, [])
-    const timeout = await call('playbook_wait', { seconds: 1 })
-    assert.equal(timeout.unchanged, true)
-    assert.equal(timeout.busy, true)
-    assert.equal(timeout.members, undefined)
-    assert.deepEqual(timeout.notices, [])
+    assert.deepEqual(pending, { busy: true, notices: [], native: [], loops: [] })
+    assert.deepEqual(await call('playbook_wait', { seconds: 1 }), pending)
     assert.equal((await call('read_members')).members[1].phase, 'running')
     const interrupted = assert.rejects(call('playbook_wait'), /Playbook exited/)
     const exiting = await call('playbook_exit')
@@ -333,6 +328,11 @@ test(
     const waiting = call('playbook_wait')
     await dev('post_message', { topic: 'changes.ready', content: 'patch A' })
     const request = await waiting
+    assert.deepEqual(
+      request.native.map((m) => m.role),
+      ['reviewer'],
+    )
+    assert.equal(request.members, undefined)
     const reviewer = { invitation: request.native.find((m) => m.role === 'reviewer').invitation }
     assert.equal((await review('playbook_join', reviewer)).role, 'reviewer')
     const first = await review('playbook_next')
@@ -346,9 +346,8 @@ test(
       wake.native.find((m) => m.role === 'developer'),
       resume,
     )
-    const unchanged = await call('playbook_wait', { seconds: 0 })
-    assert.equal(unchanged.unchanged, true)
-    assert.deepEqual(unchanged.native, [resume])
+    const repeated = await call('playbook_wait', { seconds: 0 })
+    assert.deepEqual(repeated.native, [resume])
     const fix = await dev('playbook_next')
     assert.match(fix.input, /reviews.changes_requested/)
     assert.ok((await review('playbook_next', { batch: first.batch, result: 'changes requested' })).idle)
@@ -563,14 +562,54 @@ test('Progress is scoped to the bound author and cannot dispatch a native child'
   assert.deepEqual((await call('read_messages', { ids: [messages[0].id] })).messages[0], report.message)
   assert.equal((await call('read_messages', { kind: 'message' })).messages.length, 1)
   const status = await call('playbook_wait', { seconds: 0 })
-  assert.deepEqual(status.notices, [])
+  assert.deepEqual(status, { busy: true, notices: [], native: [], loops: [] })
+  const details = await call('read_members')
   assert.deepEqual(
-    status.native.map((m) => m.role),
+    details.native.map((m) => m.role),
     ['developer@api'],
   )
-  assert.ok(status.members[1].lastProgressAt)
+  assert.ok(details.members[1].lastProgressAt)
   await call('playbook_exit')
 })
+
+test(
+  'wait keeps held handoffs visible after the Leader collects the notice',
+  { timeout: 15000 },
+  async (t) => {
+    const { call, activate } = await connect(t)
+    await call('playbook_activate', activate)
+    const { native } = await call('post_message', { receivers: ['developer'], content: 'start' })
+    const dev = await connect(t, 'dev')
+    const review = await connect(t, 'review')
+    await dev.call('playbook_join', { invitation: native[0].invitation })
+    for (let i = 0; i < 5; i++) {
+      const { batch } = await dev.call('playbook_next')
+      const { message } = await dev.call('post_message', { topic: 'changes.ready', content: 'patch' })
+      await dev.call('playbook_next', { batch, result: 'ready' })
+      const wait = await call('playbook_wait', { seconds: 0 })
+      if (i === 4) {
+        assert.equal(wait.loops.length, 1)
+        const [loop] = wait.loops
+        assert.equal(loop.postId, message.id)
+        assert.match(wait.notices.join(' '), /SUSPECTED_LOOP/)
+        assert.deepEqual(await call('playbook_wait', { seconds: 0 }), {
+          busy: false,
+          notices: [],
+          native: [],
+          loops: [loop],
+        })
+        await call('playbook_resolve_loop', { id: loop.id, action: 'stop' })
+        assert.deepEqual((await call('playbook_wait', { seconds: 0 })).loops, [])
+        break
+      }
+      if (i === 0) await review.call('playbook_join', { invitation: wait.native[0].invitation })
+      const work = await review.call('playbook_next')
+      await review.call('post_message', { topic: 'reviews.changes_requested', content: 'revise' })
+      await review.call('playbook_next', { batch: work.batch, result: 'checked' })
+    }
+    await call('playbook_exit')
+  },
+)
 
 test('Board tools page through matching progress and read full evidence beyond the preview', async (t) => {
   const { call, activate } = await connect(t)
@@ -647,18 +686,15 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
   assert.equal(post.sender, 'main')
   assert.equal(post.role, 'developer')
   const status = await call('playbook_wait', { seconds: 0 })
-  assert.equal(status.maxMembers, 0)
-  assert.equal(status.covering, 'developer')
-  assert.ok(!('remaining' in status) && !('paused' in status))
   assert.deepEqual(status.loops, [])
   assert.match(status.notices.join(' '), /reviewer/)
+  const details = await call('read_members')
+  assert.equal(details.maxMembers, 0)
+  assert.equal(details.covering, 'developer')
+  assert.ok(!('remaining' in details) && !('paused' in details))
   assert.deepEqual(
-    status.members.map((m) => [m.id, m.role]),
+    details.members.map((m) => [m.id, m.role]),
     [['main', 'developer']],
-  )
-  assert.deepEqual(
-    (await call('read_members')).members.map((m) => m.id),
-    ['main'],
   )
   await call('playbook_cover', { role: 'leader' })
   const restored = await call('read_members', { includeInstructions: true })
@@ -679,7 +715,7 @@ test('a full Playbook forwards an unmatched subscription without changing roles'
   await assert.rejects(child.call('playbook_cover', { role: 'reviewer' }), /No active Playbook/)
   await child.call('post_message', { topic: 'changes.ready', content: 'patch' })
   const status = await call('playbook_wait')
-  assert.equal(status.covering, undefined)
+  assert.equal((await call('read_members')).covering, undefined)
   assert.match(status.notices.join(' '), /MEMBER_QUOTA_EXCEEDED.*Playbook maxMembers=1/)
   await assert.rejects(
     call('post_message', { receivers: ['developer@ui'], content: 'Fix UI' }),
@@ -995,7 +1031,11 @@ test(
     await child.call('playbook_join', { invitation })
     await child.call('playbook_next')
     await child.close()
-    assert.match((await call('playbook_wait')).members[1].failure, /disconnected/)
+    const failed = await call('playbook_wait')
+    assert.equal(failed.native[0].state, 'faulted')
+    assert.equal(failed.native[0].role, 'developer')
+    assert.match(failed.notices.join(' '), /disconnected/)
+    assert.match((await call('read_members')).members[1].failure, /disconnected/)
     await assert.rejects(call('playbook_join', { invitation }, 'replacement'), /already claimed/)
     await call('playbook_exit')
   },
@@ -1079,7 +1119,7 @@ test(
       assert.ok((await child.call('playbook_next', { batch: work.batch, result: 'done' })).idle)
       const status = await call('playbook_wait')
       assert.deepEqual(status.native, [])
-      assert.equal(status.members.length, member === 'developer' ? 2 : 3)
+      assert.equal((await call('read_members')).members.length, member === 'developer' ? 2 : 3)
     }
     const review = await connect(t, 'reviewer')
     const start = await call('post_message', {
@@ -1110,7 +1150,8 @@ test(
     const report = (await call('read_messages', { ids: [posted.id] })).messages[0]
     assert.match(report.content, /MR 1, revision A/)
     assert.deepEqual((await call('playbook_wait', { seconds: 0 })).notices, [])
-    const current = update.members.find((m) => m.id === 'developer')
+    assert.equal(update.members, undefined)
+    const current = (await call('read_members')).members.find((m) => m.id === 'developer')
     assert.equal(current.phase, 'running')
     assert.equal(current.pending, 0)
     const finished = await Promise.all([
@@ -1214,7 +1255,8 @@ test('an unavailable ACP model fails the assignment before a prompt', { timeout:
   await call('playbook_activate', activate)
   await call('post_message', { receivers: ['developer'], content: 'Do not run with another model' })
   const result = await call('playbook_wait')
-  assert.match(result.members[1].failure, /could not select ACP model unavailable/)
+  assert.match(result.notices.join(' '), /could not select ACP model unavailable/)
+  assert.match((await call('read_members')).members[1].failure, /could not select ACP model unavailable/)
   assert.deepEqual((await call('read_messages', { receiver: 'main' })).messages, [])
   await call('playbook_exit')
 })

@@ -342,11 +342,12 @@ It returns on a notice, child request, idle state or timeout
 The server buffers notices until a live wait collects them. After an interrupted
 wait, inspect `read_members`.
 
-The first wait, status changes and new notices return full status. When status
-is unchanged and no notices arrived, `unchanged: true` omits the roster and
-joined children. The reply still includes `busy`, held loops and
-native requests to spawn, resume or inspect a fault. Use `read_members`
-for all details, including [releasable children](sessions.md#releasing-an-idle-child).
+Every wait returns `busy`, `notices`, `native` and `loops`. Notices are
+consumed once. Pending invitations, requests to resume idle children,
+faulted bindings and held loops stay visible until handled. A busy reply
+with empty lists needs no intervention. Use `read_messages` for the original
+posts and `read_members` for results, fault details and
+[releasable children](sessions.md#releasing-an-idle-child).
 
 For advisory work, start the assigned child and continue the conversation.
 Only on a new turn or member update, use `playbook_wait` with `seconds: 0` to
