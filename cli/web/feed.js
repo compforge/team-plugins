@@ -1,6 +1,6 @@
 import { lexer } from './marked.js'
-import { fields, messagesMarkdown } from './board.js'
-import { $, button, el, small, short, role, json, date, table, options } from './ui.js'
+import { messagesMarkdown } from './board.js'
+import { $, button, el, small, short, json, date, table, options } from './ui.js'
 
 // Treat post text as untrusted. Render only local formatting. No raw HTML,
 // images, links, attributes or external requests come from the payload.
@@ -114,32 +114,90 @@ export function current({ board, path, read, controls, openTime, conversation })
   return conversation
 }
 
-// Reflow after a width change can turn a short message into a collapsed one.
-const overflow = new ResizeObserver((entries) => {
-  for (const { target } of entries) {
-    const toggle = target.nextElementSibling.querySelector('[aria-expanded]')
-    toggle.hidden = !target.classList.contains('expanded') && target.scrollHeight <= target.clientHeight
+// Measure new posts before the feed restores its scroll position, then track width changes.
+function updateExpansion(bodies) {
+  const visible = bodies.map(
+    (body) => body.classList.contains('expanded') || body.scrollHeight > body.clientHeight,
+  )
+  bodies.forEach((body, i) => {
+    body.nextElementSibling.hidden = !visible[i]
+  })
+}
+const overflow = new ResizeObserver((entries) => updateExpansion(entries.map((entry) => entry.target)))
+
+function senderColor(sender) {
+  let hash = 0
+  for (const char of sender) hash = (31 * hash + char.codePointAt(0)) | 0
+  return 'hsl(' + (hash % 360) + ' 52% 30%)'
+}
+
+// @spec Only explicit receivers belong in the address line. Topic subscriptions can change over time.
+function messageHeader(post, toggle) {
+  const sender = el('strong', '', post.sender)
+  if (post.sender === 'main' && post.role !== 'leader') sender.append(small(' as ' + post.role))
+  const header = el('div', 'row post-head', sender)
+  if (post.receivers.length) header.append(el('span', 'muted', '→ ' + post.receivers.join(', ')))
+  if (post.topic) {
+    const topic = button(
+      '#' + post.topic,
+      () => {
+        const filter = $('#category')
+        filter.value = post.topic
+        filter.dispatchEvent(new Event('change'))
+      },
+      'link topic',
+    )
+    topic.title = 'Filter by topic'
+    header.append(topic)
   }
-})
+  header.append(el('span', 'row post-tools', boardTime(post.createdAt), toggle))
+  return header
+}
 
 function message(board, post, openTime) {
-  const id = small(short(post.id))
-  id.title = post.id
-  const header = el(
+  const timeline = button('Timeline →', () => openTime(board, post.id))
+  const details = el(
     'div',
-    'row post-head',
-    role(post.sender),
-    small('as ' + post.role),
-    ...(post.topic ? [el('code', 'topic', post.topic)] : []),
-    el('span', 'badge', post.kind),
-    boardTime(post.createdAt),
+    'row post-details',
+    copy(board, post),
+    timeline,
+    small(
+      [
+        'Kind ' + post.kind,
+        'Role ' + post.role,
+        post.task && 'Task ' + post.task,
+        'ID ' + post.id,
+        post.replyTo && 'Reply to ' + post.replyTo,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    ),
   )
-  const body = el('div', 'post-body')
-  const values = fields(post)
-  for (const [name, value] of values) {
-    if (values.length === 1 && name === 'content') body.append(valueNode(value))
-    else body.append(el('div', 'field', el('strong', '', name), valueNode(value)))
+  details.hidden = true
+  const toggle = button('•••', () => {
+    details.hidden = !details.hidden
+    toggle.setAttribute('aria-expanded', String(!details.hidden))
+  })
+  toggle.title = 'Message details and actions'
+  toggle.setAttribute('aria-label', toggle.title)
+  toggle.setAttribute('aria-expanded', 'false')
+  const content = el('div', '', messageHeader(post, toggle), details)
+  if (post.replyTo) {
+    const reply = button(
+      '↳ Reply to ' + short(post.replyTo),
+      () => {
+        const original = document.getElementById('post-' + post.replyTo)
+        original.focus({ preventScroll: true })
+        original.scrollIntoView({ block: 'center' })
+      },
+      'link reply',
+    )
+    reply.dataset.reply = post.replyTo
+    reply.title = 'Original outside the loaded messages'
+    reply.disabled = true
+    content.append(reply)
   }
+  const body = el('div', 'post-body', valueNode(post.content))
   const expand = button('Show more', () => {
     const full = body.classList.toggle('expanded')
     expand.textContent = full ? 'Show less' : 'Show more'
@@ -147,10 +205,13 @@ function message(board, post, openTime) {
     if (!full) expand.scrollIntoView({ block: 'nearest' })
   })
   expand.setAttribute('aria-expanded', 'false')
-  const timeline = button('Timeline →', () => openTime(board, post.id))
-  const actions = el('div', 'row origin', expand, id, copy(board, post), timeline)
-  const article = el('article', '', header, body, actions)
-  article.dataset.id = post.id
+  content.append(body, expand)
+  const avatar = el('span', 'avatar', post.sender[0].toUpperCase())
+  avatar.setAttribute('aria-hidden', 'true')
+  const article = el('article', '', avatar, content)
+  article.style.setProperty('--sender', senderColor(post.sender))
+  article.id = 'post-' + post.id
+  article.tabIndex = -1
   overflow.observe(body)
   return article
 }
@@ -176,6 +237,12 @@ function feed(path, read, openTime) {
     const articles = entries.map((post) => message(board, post, openTime))
     if (prepend) older.after(...articles)
     else list.append(...articles)
+    updateExpansion(articles.map((article) => article.querySelector('.post-body')))
+    for (const reply of list.querySelectorAll('.reply:disabled')) {
+      if (!document.getElementById('post-' + reply.dataset.reply)) continue
+      reply.disabled = false
+      reply.title = 'Go to original message'
+    }
   }
 
   async function loadOlder() {
