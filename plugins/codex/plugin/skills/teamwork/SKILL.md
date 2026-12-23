@@ -75,6 +75,8 @@ needed. A reminder alone calls for no new assignments.
    assigned addresses (members). Queued members count toward capacity even
    before joinedAt appears. Reuse a suitable member, queuing work if busy. Start another for
    independent work within maxMembers, such as api and ui for two developers.
+   Let members consult each other and handle watched handoffs directly.
+   Intervene for unresolved blockers, decisions or missing evidence.
    Check native subagent availability when needed.
    Cover a role only when delegation is unavailable, for example a zero limit,
    no usable member and no free slot, or an unavailable backend. Convenience
@@ -117,8 +119,10 @@ needed. A reminder alone calls for no new assignments.
    context and receives only pending work. Never replay a failed batch.
 5. For required work, call playbook_wait without arguments (45 seconds).
    Repeat on timeout while busy. Avoid short polls and parallel waits.
-   Handle notices, questions, native bindings and failures. An unchanged
-   reply omits member details. Use read_members when you need them.
+   Handle notices, native invitations, idle bindings and faults. A busy
+   team with no action for you can keep working while you wait again.
+   Use read_messages for the referenced posts and read_members when you
+   need results, fault details or the full roster.
    For each held subscription in loops, read its postId, check
    the repeated handoff and call playbook_resolve_loop with its id and action
    resume or stop. Check native bindings after resuming. Other work continues.

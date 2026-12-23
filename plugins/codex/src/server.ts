@@ -2,7 +2,6 @@
 import { z } from 'zod'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
@@ -66,7 +65,6 @@ class Activation {
   private notices: string[] = []
   private heartbeat?: string
   private childRequested = false
-  private lastWait?: ReturnType<Activation['status']>
   private wake?: () => void
 
   private readonly history: ReturnType<typeof journal>
@@ -108,9 +106,9 @@ class Activation {
       { run: this.run, id: 'main' },
       skills(this.run.role('main')),
       (this.native
-        ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after messages and playbook_wait. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from read_members before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
+        ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from read_members before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
         : '') +
-        'Inspect native bindings after post_message. ' +
+        'Check native actions after post_message and playbook_wait. Use read_members for results or fault details. ' +
         'For required work call playbook_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
     )
     return readInstructions + '\n\n' + instructions
@@ -131,18 +129,19 @@ class Activation {
   }
 
   /**
-   * @spec Only a live wait consumes notices. Unchanged replies retain pending actions.
+   * @spec Only a live wait consumes notices. Pending actions stay visible until handled.
    * @case id=parked-resume,desc=`a subscriber wakes before the next wait`,expect=`return its binding immediately`
    * @link docs/architecture.md#codex-leader
    */
   async wait(signal: AbortSignal, seconds: number) {
     if (this.wake) throw new Error('A playbook_wait call is already pending for this Playbook')
-    let current = this.status()
+    const needsChild =
+      this.childRequested && this.native?.bindings().some((m) => 'invitation' in m || m.state === 'idle')
     if (
       seconds > 0 &&
       !this.notices.length &&
       !(this.heartbeat && this.run.mainReminderDue) &&
-      !(this.childRequested && current.native?.some((m) => 'invitation' in m || m.state === 'idle')) &&
+      !needsChild &&
       this.run.busy
     ) {
       const ready = Promise.withResolvers<void>()
@@ -153,7 +152,6 @@ class Activation {
       try {
         signal.throwIfAborted()
         await ready.promise
-        current = this.status()
       } finally {
         clearTimeout(timer)
         signal.removeEventListener('abort', wake)
@@ -162,24 +160,13 @@ class Activation {
     }
     signal.throwIfAborted()
     if (this.run.closed) throw new Error('Playbook exited')
-    const busy = this.run.busy
+    const current = this.run.status()
+    const native = this.native?.bindings(current).filter((m) => m.state !== 'joined') ?? []
     this.childRequested = false
     const notices = this.notices.splice(0)
     if (this.heartbeat && this.run.mainReminderDue) notices.push(this.heartbeat)
     this.heartbeat = undefined
-    if (!notices.length && isDeepStrictEqual(this.lastWait, current)) {
-      const { activation, native, loops } = current
-      return {
-        activation,
-        busy,
-        unchanged: true,
-        notices,
-        loops,
-        native: native?.filter((m) => m.state !== 'joined'),
-      }
-    }
-    this.lastWait = current
-    return { ...current, busy, notices }
+    return { busy: this.run.busy, notices, native, loops: current.loops }
   }
 
   async close(reason: string) {
@@ -341,7 +328,7 @@ server.registerTool(
   'playbook_wait',
   {
     description:
-      'Wait for required work with no arguments (45 seconds). Handle notices, invitations, idle bindings and loops. Repeat on timeout while busy. Unchanged replies omit member details. Use seconds 0 only on a new turn or member update.',
+      'Wait for required work with no arguments (45 seconds). Returns busy, notices, native actions (start, resume, fault) and held loops. Repeat on timeout while busy. Use read_members for results and diagnostics. Use seconds 0 only on a new turn or member update.',
     annotations: { readOnlyHint: true },
     inputSchema: z.object({ seconds: z.number().int().min(0).max(45).optional() }),
   },
