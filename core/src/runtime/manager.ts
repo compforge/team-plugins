@@ -195,12 +195,15 @@ export class MemberManager implements MessageRouter {
   diagnostics() {
     return Array.from(this.controllers.values(), (m) => m.diagnostics())
   }
+  /** @spec Members can discover roles before assignment. Role instructions and execution settings stay out of the directory.
+   * @link docs/architecture.md#board-contract
+   */
   roles() {
     return [this.playbook.leader, ...this.playbook.roles.values()].map((role) => {
       const leader = role === this.playbook.leader
       const assigned = leader ? 1 : (this.assigned.get(role)?.length ?? 0)
       const maxMembers = leader ? 1 : role.config.maxMembers
-      return { id: role.id, assigned, maxMembers }
+      return { id: role.id, description: role.description, watch: [...role.watch], assigned, maxMembers }
     })
   }
   find(id: string) {

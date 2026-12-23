@@ -6,9 +6,11 @@ description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal thr
 ## Shared Board
 
 Follow the active definition. Use post_message to share content on the Board.
-Address members in receivers or publish a watched topic. Use kind question
-to ask and kind answer with replyTo to respond. A reply defaults to the
-original sender and task. Everyone can read messages.
+Use read_members to find the responsible role by description. For direct
+delivery, put an ID from members in receivers. You can also post an exact
+topic from the role's watch list, even before a member is assigned.
+Use kind question to ask and kind answer with replyTo to respond. A reply
+defaults to the original sender and task. Everyone can read messages.
 Read each original with read_messages({ids:[...]}). Search by topic, task,
 receiver, sender or query. Use read_goals and read_members for context.
 Check prior effects on heartbeat or reentry. Share quiet progress using
@@ -20,8 +22,9 @@ report before 30 minutes without progress. Stop if rejected.
 If you received a Teamwork invitation, call playbook_join with it once and follow
 the returned role instructions. Check referenced skills in your own catalog.
 Call playbook_next for the assignment or Board reference. Check current
-context, do the work and share evidence. Address blockers to main and
-yield when waiting. Never poll for updates.
+context, do the work and share evidence. Ask the member who can resolve a
+blocker. Ask main if ownership is unclear or a decision is needed.
+Yield when waiting. Never poll for updates.
 Report each batch with playbook_next using its batch ID and either
 result or failure, including when waiting for an answer. Process any batch
 returned by that call. On idle, end the Codex turn immediately even if peers

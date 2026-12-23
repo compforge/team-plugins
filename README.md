@@ -75,8 +75,8 @@ Override the model or harness for a role such as `shipyard/steward` in
 `~/.teamwork/config.json`. See [role harnesses](docs/sessions.md#role-harnesses)
 for example commands. Only the host supplies commands. Members use `post_message`
 and `read_messages` to [share messages on the Board](docs/sessions.md#board-messages).
-Use `read_members` to check role capacity (`roles`) and see who is assigned
-and what they are doing (`members`).
+Use `read_members` to find responsibilities, watched topics and capacity in
+`roles`. Look up addresses and current activity in `members`.
 Native Codex relies on the Leader to pass the invitation's model to spawn.
 MCP cannot independently confirm the model used.
 

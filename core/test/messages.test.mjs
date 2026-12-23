@@ -320,11 +320,23 @@ test('read_members separates role capacity from assigned identities and private 
   )
   assert.deepEqual(
     before.roles.find((r) => r.id === 'developer'),
-    { id: 'developer', assigned: 0, maxMembers: 3 },
+    {
+      id: 'developer',
+      description: 'Implement a change and address review findings.',
+      watch: ['reviews.changes_requested'],
+      assigned: 0,
+      maxMembers: 3,
+    },
   )
   assert.deepEqual(
     before.roles.find((r) => r.id === 'reviewer'),
-    { id: 'reviewer', assigned: 0, maxMembers: 0 },
+    {
+      id: 'reviewer',
+      description: 'Check the proposed change against its goal.',
+      watch: ['changes.ready'],
+      assigned: 0,
+      maxMembers: 0,
+    },
   )
   const api = 'developer@api'
   run.sendMessage('main', { receivers: [api], content: 'begin' })
@@ -345,6 +357,35 @@ test('read_members separates role capacity from assigned identities and private 
   assert.ok(!('lastResult' in view.members[1]))
   assert.ok(!('config' in view.members[1]))
   assert.ok(!('loops' in view))
+})
+
+test('a member can discover a watched topic before assignment and then address the assigned peer', async (t) => {
+  const { run, calls, playbook } = await team(t)
+  const id = 'developer@api'
+  run.sendMessage('main', { receivers: [id], content: 'implement' })
+  await tick()
+  const { roles } = run.readMembers(id)
+  const leader = roles.find((r) => r.id === 'leader')
+  assert.equal(leader.description, playbook.description)
+  assert.deepEqual(leader.watch, ['reviews.approved'])
+  const reviewer = roles.find((r) => r.id === 'reviewer')
+  assert.equal(reviewer.assigned, 0)
+  assert.throws(
+    () => run.sendMessage(id, { receivers: [reviewer.id], content: 'review' }),
+    /UNKNOWN_MEMBER/,
+  )
+  const topic = reviewer.watch.pop()
+  run.sendMessage(id, { topic, content: 'candidate' })
+  await tick()
+  const updated = run.readMembers(id)
+  assert.deepEqual(updated.roles.find((r) => r.id === reviewer.id).watch, ['changes.ready'])
+  const peer = updated.members.find((m) => m.role === reviewer.id)
+  run.sendMessage(id, { receivers: [peer.id], content: 'extra evidence' })
+  await tick()
+  assert.deepEqual(
+    calls.map((call) => call.id),
+    [id, 'reviewer', 'reviewer'],
+  )
 })
 
 test('late receipts cannot move the next execution to working', async (t) => {
