@@ -8,67 +8,76 @@ export function isMessageKind(value: string): value is MessageKind {
 }
 
 interface MessageFields {
-  id: string
-  sender: string
-  role: string
-  createdAt: string
-  receivers: string[]
-  content: string
-  topic?: string
-  task?: string
-  replyTo?: string
+  readonly id: string
+  readonly createdAt: string
+  readonly sender: string
+  readonly receivers: readonly string[]
+  readonly topic?: string
+  readonly task?: string
+  readonly replyTo?: string
+  readonly content: string
 }
 
 export interface Progress extends MessageFields {
-  kind: 'progress'
+  readonly kind: 'progress'
 }
 export interface Question extends MessageFields {
-  kind: 'question'
+  readonly kind: 'question'
 }
 export interface Answer extends MessageFields {
-  kind: 'answer'
-  replyTo: string
+  readonly kind: 'answer'
+  readonly replyTo: string
 }
-export type Message = (MessageFields & { kind: 'message' }) | Progress | Question | Answer
+export type Message = (MessageFields & { readonly kind: 'message' }) | Progress | Question | Answer
 
-export type MessageInput = Pick<MessageFields, 'content' | 'topic' | 'task' | 'replyTo'> & {
-  kind?: MessageKind
-  receivers?: string[]
+type InputFields = Pick<MessageFields, 'content' | 'topic' | 'task' | 'replyTo'> & {
+  readonly kind?: MessageKind
+  readonly receivers?: readonly string[]
+}
+export type MessageInput = InputFields &
+  ({ readonly kind?: Exclude<MessageKind, 'answer'> } | Pick<Answer, 'kind' | 'replyTo'>)
+
+/** Tool schemas describe a flat object. Check the conditional field before routing. */
+export function validateMessageInput(input: InputFields): asserts input is MessageInput {
+  required(input.content, 'content')
+  if (input.kind !== undefined && !isMessageKind(input.kind)) throw new Error('Invalid message kind')
+  if (input.kind === 'answer' && !input.replyTo) throw new Error('An answer requires replyTo')
+  if (input.replyTo !== undefined) required(input.replyTo, 'replyTo')
+  if (input.topic !== undefined) required(input.topic, 'topic')
+  if (input.task !== undefined) required(input.task, 'task')
 }
 
-/** @spec Bind identity at publication. An answer references an original on this Board.
+/** @spec Resolve replies on this Board before reserving any member slots.
  * @case id=reply,desc=answer without explicit receivers,expect=inherit sender and task
  * @link docs/board.md#消息模型
  */
-export function createMessage(
+export function prepareMessage(
   sender: string,
-  role: string,
   input: MessageInput,
   read: (id: string) => Message,
   activeTask?: string,
-): Message {
-  const { content, topic, replyTo, kind = 'message' } = input
-  required(content, 'content')
-  if (!isMessageKind(kind)) throw new Error('Invalid message kind')
-  if (topic !== undefined) required(topic, 'topic')
-  const original = replyTo === undefined ? undefined : read(required(replyTo, 'replyTo'))
+) {
+  validateMessageInput(input)
+  const { content, topic, replyTo } = input
+  const original = replyTo === undefined ? undefined : read(replyTo)
   const task = input.task ?? original?.task ?? activeTask
-  if (task !== undefined) required(task, 'task')
-  const receivers = [...new Set(input.receivers ?? (original ? [original.sender] : []))]
   const fields = {
-    id: randomUUID(),
     sender,
-    role,
-    createdAt: new Date().toISOString(),
     content,
-    receivers,
+    receivers: input.receivers ?? (original ? [original.sender] : []),
     ...(topic !== undefined && { topic }),
     ...(task !== undefined && { task }),
     ...(replyTo !== undefined && { replyTo }),
   }
-  if (kind === 'answer') {
-    if (!original) throw new Error('An answer requires replyTo')
-    return { ...fields, kind, replyTo: original.id }
-  }
-  return { ...fields, kind }
+  if (input.kind === 'answer') return { ...fields, kind: input.kind, replyTo: input.replyTo }
+  return { ...fields, kind: input.kind ?? ('message' as const) }
+}
+
+export function createMessage(draft: ReturnType<typeof prepareMessage>, receivers: string[]): Message {
+  return Object.freeze({
+    ...draft,
+    id: randomUUID(),
+    createdAt: new Date().toISOString(),
+    receivers: Object.freeze(receivers),
+  })
 }

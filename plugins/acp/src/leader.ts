@@ -5,6 +5,7 @@ import {
   PlaybookError,
   readStoredMessages,
   resolvePost,
+  validateMessageInput,
   resolveAddress,
   roleInstructions,
   type Teamwork,
@@ -172,8 +173,7 @@ export class LeaderBoards {
     const existing = boards.get(pb)
     if (existing) return tool.call({ run: existing, id: 'main' }, args)
     if (envelope) {
-      if (envelope.input.kind === 'answer' && !envelope.input.replyTo)
-        throw new Error('An answer requires replyTo')
+      validateMessageInput(envelope.input)
       if (envelope.input.replyTo && !boards.snapshot(pb)) throw new Error('Unknown message')
       for (const address of envelope.input.receivers ?? []) {
         if (address !== 'main' && !definition.roles.has(address.split('@')[0]!))

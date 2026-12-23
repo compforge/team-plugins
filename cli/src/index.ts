@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { basename, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { historyMarkdown, messagesMarkdown } from './board.js'
+import { historyMarkdown, messagesMarkdown, roleOf } from './board.js'
 import { inspect } from './inspect.js'
 import {
   discover,
@@ -129,7 +129,7 @@ function board(args: string[]) {
     current.messages = current.messages.filter(
       (post) =>
         (!values.sender || values.sender === post.sender) &&
-        (!values.role || values.role === post.role) &&
+        (!values.role || values.role === roleOf(post.sender)) &&
         (!values.kind || values.kind === post.kind) &&
         matches(post),
     )

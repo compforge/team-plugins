@@ -20,6 +20,18 @@ import { Script, reviewScript } from './script.mjs'
 function prompt(agent, text) {
   agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
 }
+function timeZoneQuestion(messages, sender) {
+  for (const message of messages) {
+    if (message.source?.kind !== 'teamwork') continue
+    for (const line of message.content[0].text.replace(/^Teamwork \[patch-review\] /, '').split('\n')) {
+      if (!line.startsWith('{')) continue
+      const post = JSON.parse(line)
+      if (post.sender === sender && post.content === 'Which time zone?') return post.id
+    }
+  }
+  assert.fail('Missing time zone question from ' + sender)
+}
+
 async function fixture(t, reply, command, providerName = 'spawn', persist = true) {
   const ctx = new Context()
   const cwd = await mkdtemp(join(tmpdir(), 'teamwork-test-'))
@@ -283,7 +295,7 @@ for (const scope of ['Playbook', 'role']) {
         content: 'Reviewing candidate',
       })
       assert.equal(update.sender, 'main')
-      assert.equal(update.role, 'leader')
+      assert.ok(!('role' in update))
       const filters = { kind: 'progress', sender: 'main', role: 'leader' }
       const { messages } = await invoke('read_messages', filters)
       assert.equal(messages.length, 1)
@@ -300,7 +312,7 @@ for (const scope of ['Playbook', 'role']) {
         content: 'review',
       })
       assert.equal(post.topic, 'reviews.ready')
-      assert.equal(post.role, 'leader')
+      assert.equal(post.sender, 'main')
       const page = { sender: 'main', limit: 1 }
       const latest = await invoke('read_messages', page)
       assert.deepEqual(
@@ -359,7 +371,7 @@ test(
     )
     assert.equal(result.messages.length, 1)
     assert.equal(result.messages[0].sender, 'developer@api')
-    assert.equal(result.messages[0].role, 'developer')
+    assert.ok(!('role' in result.messages[0]))
     assert.match(result.messages[0].preview, /Checked input/)
   },
 )
@@ -461,7 +473,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
           if (turn === 3)
             return call('post_message', { receivers: ['developer@api'], content: 'Build API' })
           if (messages.at(-1).source?.kind === 'user' && text.includes('Use UTC')) {
-            const questionId = text.match(/([a-f0-9-]{36}).{1,10}sender.{1,10}developer@api/)?.[1]
+            const questionId = timeZoneQuestion(messages, 'developer@api')
             return call('post_message', { replyTo: questionId, content: 'Use UTC' })
           }
         } else if (text.includes('Use UTC') || text.includes('Fresh session for')) {
@@ -597,7 +609,7 @@ test(
           if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Implement' })
           const last = messages.at(-1)
           if (last.source?.kind === 'user' && text.includes('UTC')) {
-            const questionId = text.match(/([a-f0-9-]{36}).{1,10}sender.{1,10}developer/)?.[1]
+            const questionId = timeZoneQuestion(messages, 'developer')
             return call('post_message', { replyTo: questionId, content: 'Use UTC' })
           }
         } else if (turn === 1)

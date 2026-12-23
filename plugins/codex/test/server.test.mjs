@@ -313,6 +313,9 @@ test('Board tools page through matching progress and read full evidence beyond t
     recent.messages.map((m) => m.id),
     [last.id],
   )
+  assert.equal(recent.messages[0].sender, 'main')
+  assert.ok(!('senderRole' in recent.messages[0]))
+  assert.ok(!('role' in recent.messages[0]))
   assert.doesNotMatch(recent.messages[0].preview, /Checkpoint two/)
   assert.deepEqual((await call('read_messages', { ids: [last.id] })).messages[0], last)
   const older = await call('read_messages', { ...filters, before: recent.before })
@@ -361,7 +364,6 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
   )
   const { message: post } = await call('post_message', { topic: 'changes.ready', content: 'candidate' })
   assert.equal(post.sender, 'main')
-  assert.equal(post.role, 'leader')
   const status = await call('codex_wait', { seconds: 0 })
   assert.match(status.notices.join(' '), /reviewer/)
   const details = await call('read_members')
@@ -373,7 +375,7 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
   )
   const restored = await call('read_members', { includeInstructions: true })
   assert.equal(restored.instructions, playbook.instructions)
-  assert.equal((await call('read_messages', { ids: [post.id] })).messages[0].role, 'leader')
+  assert.deepEqual((await call('read_messages', { ids: [post.id] })).messages[0], post)
   await call.close()
 })
 
@@ -671,6 +673,10 @@ test('one Codex Leader directs two teams with identical roles and watches across
   await assert.rejects(
     call('post_message', { receivers: [other + '/missing'], content: 'unknown' }),
     /UNKNOWN_MEMBER/,
+  )
+  await assert.rejects(
+    call('post_message', { playbook, kind: 'answer', content: 'no reference' }),
+    /replyTo/,
   )
   assert.deepEqual((await call('playbook_list', { cwd })).boards, [])
   const first = await call('post_message', {

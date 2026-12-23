@@ -1,4 +1,4 @@
-import { messageKinds, resolveAddress, type Seat } from '@compforge/teamwork'
+import { messageKinds, resolveAddress, validateMessageInput, type Seat } from '@compforge/teamwork'
 import { z } from 'zod'
 
 const str = z.string().refine((value) => value.trim().length > 0, 'Expected non-empty text')
@@ -51,9 +51,10 @@ export const messageTools = [
       topic: opt,
       receivers: z.array(str).optional(),
       task: opt,
-      replyTo: opt,
+      replyTo: opt.describe('ID of a message on this Board. Required for kind answer.'),
     },
     ({ run, id }, args) => {
+      validateMessageInput(args)
       for (const address of args.receivers ?? []) {
         const target = resolveAddress(address).playbook
         if (target && target !== run.playbook.name)

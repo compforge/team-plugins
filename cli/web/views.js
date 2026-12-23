@@ -404,7 +404,13 @@ function eventSummary(e) {
   if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.topic].filter(Boolean).join(' · ')
   if (e.operation) {
     const { zone, action, detail } = e.operation
-    return [zone, action, detail?.text ?? e.topic ?? detail?.role].filter(Boolean).join(' · ')
+    return [
+      zone,
+      action,
+      detail?.text ?? e.topic ?? (action === 'publish' ? e.operation.role : detail?.role),
+    ]
+      .filter(Boolean)
+      .join(' · ')
   }
   if (e.type === 'user.input') return humanPreview(e)
   if (e.loopId)

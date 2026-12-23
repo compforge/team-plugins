@@ -112,7 +112,6 @@ async function handle(method, params) {
   } else assert.doesNotMatch(input, /Fresh session for/)
   const { message: post } = await call('post_message', { kind: 'progress', content: 'Inspecting input' })
   assert.equal(post.kind, 'progress')
-  assert.equal(post.role, role)
   assert.match(post.sender, new RegExp('^' + role))
   if (input.includes('fail this turn')) return { stopReason: 'cancelled' }
   if (input.includes('wait for interruption')) {

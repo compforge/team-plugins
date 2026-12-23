@@ -1,4 +1,4 @@
-import type { MessageRouter } from '../board/index.js'
+import type { MessageRoute, MessageRouter } from '../board/index.js'
 import type { Message } from '../board/message.js'
 import type { BoardStore } from '../board/store.js'
 import { PlaybookError } from '../errors.js'
@@ -149,18 +149,18 @@ export class Roster implements MessageRouter {
       if (roles.some((target) => this.subscriber(target) === id)) topics.push(topic)
     return topics
   }
-  plan(message: Message, implicitReply: boolean) {
-    const { sender, topic, task } = message
+  plan(route: MessageRoute, implicitReply: boolean) {
+    const { sender, topic, task } = route
     // Persist the same addresses that receive the post, including for task ownership queries.
+    let receivers: string[]
     try {
-      message.receivers = this.resolveReceivers(message, implicitReply)
+      receivers = this.resolveReceivers(route, implicitReply)
     } catch (error) {
       // A rejected fanout has no Board entry. Surface a blocked role handoff to Main.
       if (sender !== 'main' && error instanceof PlaybookError)
         this.notice('Post from ' + sender + ' was not published. ' + error.message)
       throw error
     }
-    const { receivers } = message
     const roles = topic ? (this.watches.get(topic) ?? []) : []
     const missing = roles.filter((role) => !this.subscriber(role))
     // Leave allocation to Main if only a subset of the missing roles would fit.
@@ -177,8 +177,9 @@ export class Roster implements MessageRouter {
       recipients.set(id, matches)
     }
     return {
+      receivers,
       subscribers: [...recipients.keys()],
-      deliver: () => {
+      deliver: (message: Message) => {
         for (const [id, matches] of recipients) this.deliver(id, message, matches)
       },
     }
@@ -305,7 +306,7 @@ export class Roster implements MessageRouter {
    * @case id=direct-role,desc=an unstaffed role receives direct work,expect=one slot even with a matching watch
    * @link docs/board.md#消息路由
    */
-  private resolveReceivers(message: Message, implicitReply: boolean) {
+  private resolveReceivers(message: MessageRoute, implicitReply: boolean) {
     const { sender, task } = message
     const resolved = message.receivers.map((receiver) => {
       const [short, name, ...rest] = receiver.split('@')

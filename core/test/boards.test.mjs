@@ -274,9 +274,11 @@ test('pages retain sender and role across activation and omit unrelated bodies f
   const all = snapshot()
   const [request, , patch] = all.messages
   assert.equal(patch.id, candidate.id)
+  assert.ok(Object.isFrozen(patch) && Object.isFrozen(patch.receivers))
+  assert.deepEqual(patch.receivers, [])
   assert.deepEqual(all.messages, [request, older, patch, local, leader])
   assert.deepEqual(
-    all.messages.map((p) => [p.sender, p.role]),
+    all.history.filter((op) => op.action === 'publish').map((op) => [op.member, op.role]),
     [
       ['main', 'leader'],
       [api, 'developer'],

@@ -15,7 +15,7 @@ export interface BoardQuery {
   after?: string
   limit?: number
 }
-export type MessagePreview = Pick<Message, 'id' | 'sender' | 'role' | 'createdAt' | 'kind' | 'topic'> & {
+export type MessagePreview = Pick<Message, 'id' | 'sender' | 'createdAt' | 'kind' | 'topic'> & {
   preview: string
 }
 
@@ -45,7 +45,13 @@ export function indexPosts(db: DatabaseSync) {
 }
 
 export function operation(payload: unknown): BoardOperation {
-  return JSON.parse(String(payload))
+  const op: BoardOperation = JSON.parse(String(payload))
+  if (op.action === 'publish') {
+    const post = op.detail as Pick<Message, 'receivers'>
+    Object.freeze(post.receivers)
+    Object.freeze(post)
+  }
+  return op
 }
 
 export function readPost(db: DatabaseSync, id: string) {
@@ -109,7 +115,7 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
     const where = anchor === undefined ? '' : ascending ? ' AND seq>?' : ' AND seq<?'
     const order = ascending ? ' ASC' : ' DESC'
     const cap = needle ? '' : ' LIMIT ' + (limit + 1)
-    const statement = db.prepare(`SELECT seq,id,sender,role,kind,topic,createdAt,preview${detail}
+    const statement = db.prepare(`SELECT seq,id,sender,kind,topic,createdAt,preview${detail}
       ${from}${where} ORDER BY seq${order}${cap}`)
     for (const { body, ...row } of statement.iterate(
       ...params,

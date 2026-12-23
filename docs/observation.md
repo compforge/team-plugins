@@ -98,7 +98,7 @@ Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下
 
 [事件](../core/src/observation/events.ts) 以唯一 ID、UTC 时间、`activationId` 和类型关联。`playbook.activated` 记录 Playbook、实际文件的相对路径、来源和从零开始的层级。指纹覆盖已加载的指引、授权、工具、订阅和配置。`playbook.closed` 标记绑定结束。
 
-- `board.published` 的 `role` 是发布成员 ID，完整模式下 `input.sender` 表示成员，`input.role` 表示发布时的岗位。`postId` 可关联消息和队列。
+- `board.published` 的 `role` 是发布成员 ID，完整模式下 `input.sender` 是发送者的本地地址。Board 操作记录保留发布时的岗位，供角色筛选使用。`postId` 可关联消息和队列。
 - `member.bound` 绑定成员会话。`member.released` 结束当前连接的关联，摘要清除匹配绑定。持久化引用仍可供下次[恢复会话](harness.md#会话恢复)使用。
 - `member.steered` 的 `accepted` 表示补充输入进入当前批次，`unknown` 表示需要核实是否送达。两者均不新增派发。`member.completed` 表示该成员本轮结束，目标是否达成由 Leader 验收。
 
