@@ -35,7 +35,7 @@ export function boardTools(
         {
           description:
             description +
-            ' Main can inspect native bindings and releasable children. Set includeInstructions to recover the current role instructions.',
+            ' Main can inspect native bindings. Set includeInstructions to recover the current role instructions.',
           inputSchema: z.strictObject({ includeInstructions: z.boolean().optional() }),
         },
         ({ includeInstructions }, ctx) => {
@@ -48,12 +48,14 @@ export function boardTools(
       )
       continue
     }
-    mcp.registerTool(tool.name, { description, inputSchema }, (args, ctx) => {
+    mcp.registerTool(tool.name, { description, inputSchema }, async (args, ctx) => {
       const seat = resolve(ctx)
       if (typeof seat === 'function') return seat(tool.name, args)
       const result = tool.call(seat, args)
       if (tool.name === 'post_message') {
         if ('kind' in args && args.kind === 'progress') onProgress?.()
+        // Let the queued Controller dispatch before reading the Leader's native actions.
+        if (bindings) await Promise.resolve()
         return memberOutput(seat, { ...result, native: bindings?.(ctx) })
       }
       return memberOutput(seat, result)

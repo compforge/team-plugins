@@ -1,10 +1,4 @@
-import {
-  activationEvent,
-  type FaultReason,
-  type Observation,
-  type PlaybookEvent,
-} from '../observation/events.js'
-import { redactFreeText } from '../observation/store.js'
+import { activationEvent, type Observation, type PlaybookEvent } from '../observation/events.js'
 import type { Controller } from './controller.js'
 import type { RunnerRegistry } from './runner.js'
 import { MemberManager } from './manager.js'
@@ -46,9 +40,6 @@ export class PlaybookRun {
   }
   subscriptions(id: string) {
     return this.manager.subscriptions(id)
-  }
-  resolveLoop(id: string, action: 'resume' | 'stop') {
-    this.manager.resolveLoop(id, action)
   }
   private readonly store: BoardStore
   constructor(
@@ -262,43 +253,11 @@ export class PlaybookRun {
       text === undefined ? undefined : { kind: 'progress', content: text },
     )
   }
-  fault(role: string, reason: FaultReason) {
-    this.manager.get(role).failBinding(reason)
-  }
-  recover(role: string, faultId: string) {
-    this.manager.get(role).recover(faultId)
-  }
   get closed() {
     return this.manager.closed
   }
   role(id: string) {
     return this.manager.get(id).role
-  }
-
-  /**
-   * @spec Main may explicitly cover a role when delegation is unavailable. Record the reason and preserve the Main identity.
-   * @link docs/architecture.md#from-an-inbox-to-a-turn
-   * @case id=restore-leader,desc=`switch back to leader`,expect=`guidance reflects the Leader role`
-   */
-  cover(roleId: string, reason?: string) {
-    const main = this.manager.get('main')
-    const role = roleId === 'leader' ? this.playbook.leader : this.playbook.roles.get(roleId)
-    if (!role) throw PlaybookError.unknownRole(roleId)
-    const detail =
-      role === this.playbook.leader
-        ? { role: roleId }
-        : {
-            role: roleId,
-            reason: redactFreeText(
-              required(reason, 'reason explaining why delegation is unavailable').trim(),
-            ),
-          }
-    const time = new Date().toISOString()
-    main.cover(role === this.playbook.leader ? undefined : role)
-    this.operation(this.main, 'members', 'cover', detail, time)
-    this.record({ type: 'main.cover', ...detail }, time)
-    this.host.log('leader role', roleId)
-    return role
   }
 
   /** @spec Resolve the complete address list before reserving any slots. A message is shared even with no receivers.
@@ -322,9 +281,6 @@ export class PlaybookRun {
       goal: this.goal,
       maxGoals: this.board.maxGoals,
       maxMembers: this.playbook.config.maxMembers,
-      covering: this.manager.covering?.id,
-
-      loops: this.manager.pendingLoops(),
       roles: this.manager.roles(),
       members: this.manager.diagnostics(),
     }

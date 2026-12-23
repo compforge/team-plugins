@@ -1,6 +1,6 @@
 ---
 name: teamwork
-description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal through to completion. Use for Playbook requests, Teamwork invitations or goals that match a Playbook such as shipyard. Delegate specialist work by default.
+description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal through to completion. Use for Playbook requests, Teamwork invitations or goals that match a Playbook such as shipyard. Delegate matching work when possible and handle other work as Leader.
 ---
 
 ## Shared Board
@@ -19,18 +19,23 @@ report before 30 minutes without progress. Stop if rejected.
 
 ## As a member
 
-If you received a Teamwork invitation, call playbook_join with it once and follow
+If you received a Teamwork invitation, call codex_inbox with the invitation alone once and follow
 the returned role instructions. Check referenced skills in your own catalog.
-Call playbook_next for the assignment or Board reference. Check current
+Call codex_inbox without arguments for the assignment or Board reference. Check current
 context, do the work and share evidence. Ask the member who can resolve a
 blocker. Ask main if ownership is unclear or a decision is needed.
 Yield when waiting. Never poll for updates.
-Report each batch with playbook_next using its batch ID and either
-result or failure, including when waiting for an answer. Process any batch
-returned by that call. On idle, end the Codex turn immediately even if peers
+
+Post findings and requests for changes to the responsible members on the Board.
+Report each batch with codex_inbox using its ID and exactly one of result
+or failure. Use result for completed work, even when checks fail or changes
+are needed. Also use result when waiting for an answer. Use failure only
+when an execution error prevents completion.
+
+Process any returned batch. On idle, end the Codex turn immediately even if peers
 are working. Give a concise result identifying the assignment and revision.
-On a new invitation, rejoin with playbook_join before calling playbook_next.
-When resuming a live binding, call playbook_next without repeating a report.
+On a new invitation, bind with the invitation alone before fetching work.
+When resuming a live binding, call codex_inbox without arguments.
 Stop if the Playbook closes or the connection fails. Never activate a nested Playbook.
 
 ## As the Leader
@@ -47,14 +52,14 @@ resume or compaction, use read_members({includeInstructions:true}) to recover
 the current role's instructions without reactivating. If inactive, playbook_list returns
 saved Board names in boards for this Main thread. Reopen the relevant
 Playbook with playbook_activate and reuse the open goal when continuing it.
-Use playbook_wait with seconds 0
+Use codex_wait with seconds 0
 only on a new turn or member update in an active Playbook to collect pending
 notices without delaying the current request. Match each
 result to its original assignment and revision.
 
 You are the main member. Continue the same work in each member's original
-thread whenever possible, even after a restart, release or recovery.
-Your member ID is main, including while covering another role. On a heartbeat, inspect
+thread whenever possible, even after a restart.
+You stay main in the Leader role. On a heartbeat, inspect
 goals, members and progress. Address blockers and missing updates where
 needed. A reminder alone calls for no new assignments.
 
@@ -69,8 +74,9 @@ needed. A reminder alone calls for no new assignments.
    If clipped, display the decoded instructions field alone in consecutive
    chunks from the saved result. Follow the instructions and check referenced
    skills against your catalog.
-3. Only main holds the implicit Leader role. Delegate specialist work by
-   default, including simple edits. Use post_message with receivers such as
+3. Only main holds the implicit Leader role. When a defined role matches and
+   delegation is available, delegate even simple edits and focus on
+   coordination. Use post_message with receivers such as
    ["developer@api"]. Check read_members once for role capacity (roles) and
    assigned addresses (members). Queued members count toward capacity even
    before joinedAt appears. Reuse a suitable member, queuing work if busy. Start another for
@@ -78,21 +84,18 @@ needed. A reminder alone calls for no new assignments.
    Let members consult each other and handle watched handoffs directly.
    Intervene for unresolved blockers, decisions or missing evidence.
    Check native subagent availability when needed.
-   Cover a role only when delegation is unavailable, for example a zero limit,
-   no usable member and no free slot, or an unavailable backend. Convenience
-   is insufficient. Pass playbook_cover a role and a brief non-sensitive
-   reason for Board history. Consult ROLE.md and share necessary evidence.
-   Restore with playbook_cover using role leader without a reason when done.
-   A notice never switches your role. Preserve approvals and independence
-   requirements. Report any check that cannot be performed independently.
+   If no role matches or delegation is unavailable due to limits or backend
+   constraints, do the work yourself as Leader within your permissions.
+   Explain the constraint and share evidence on the Board. Preserve human
+   approvals and report any independent check that remains unmet.
    Track handles by full address, such as
    developer@api. Use write_goal with action add for shared goals.
    To complete one copy text and createdAt from read_goals and use action complete.
-   Check native bindings after post_message, read_members and playbook_wait.
+   Check native bindings after post_message, read_members and codex_wait.
    Handle each invitation once. When it includes resumeThread, first use
    followup_task with that exact thread ID and the new invitation. On hosts
    with resume_agent, resume that ID then use send_input. Ask the child to
-   rejoin with playbook_join and call playbook_next. Never send an old batch.
+   bind with codex_inbox, then fetch work without arguments. Never send an old batch.
    If that thread is unavailable before delivery, or no resumeThread was
    supplied, use spawn_agent. If delivery is uncertain, inspect status first.
    When spawn_agent accepts task_name, use the supplied taskName so native
@@ -101,31 +104,28 @@ needed. A reminder alone calls for no new assignments.
    the override to inherit the Leader model. Report unsupported models instead of silently substituting.
    Spawn new children with fresh context (fork_context false or fork_turns
    none). Pass only that child's invitation and tell it to call
-   playbook_join then playbook_next. Keep the returned agent handle.
-   If Codex needs a slot, check read_members.releasable for an idle child
-   whose private context can be dropped. Copy its member and thread to
-   playbook_release. Only after success, close that exact child using Codex.
-   If refused, recheck status and keep the child. Release preserves Board
-   membership and maxMembers usage. Future work gets a fresh invitation.
-   If spawning is unavailable or a child cannot join, report the blocker.
+   codex_inbox with the invitation, then again without arguments. Keep
+   the returned handle. Codex can reclaim idle children automatically.
+   If spawning or joining fails, check for prior effects and ensure the
+   child is no longer executing before taking over.
    With an explicit ACP backend the plugin starts members.
 4. A Board post can trigger a new invitation or wake an existing member.
    For joined children, resume only idle bindings using followup_task
-   or send_input. Tell them to call playbook_next. The assignment or Board hint
-   is already queued. Never repost it. For a faulted member inspect
-   read_members, stop any previous child and verify prior side effects
-   before playbook_recover. Use the full member address and current fault ID.
-   If uncertain leave that member blocked. A fresh child loses private
-   context and receives only pending work. Never replay a failed batch.
-5. For required work, call playbook_wait without arguments (45 seconds).
+   or send_input. Tell them to call codex_inbox without arguments.
+   Work is already queued. Never repost it or repeat a failed batch.
+   The backend handles session reuse or replacement for subsequent work.
+   On failure, inspect Board evidence and prior effects. If a member is
+   faulted, its execution may still be active. Keep it blocked. Confirm
+   the old execution has stopped and check effects before assigning any
+   overlapping work. Other members can continue.
+5. For required work, call codex_wait without arguments (45 seconds).
    Repeat on timeout while busy. Avoid short polls and parallel waits.
    Handle notices, native invitations, idle bindings and faults. A busy
    team with no action for you can keep working while you wait again.
    Use read_messages for the referenced posts and read_members when you
    need results, fault details or the full roster.
-   For each held subscription in loops, read its postId, check
-   the repeated handoff and call playbook_resolve_loop with its id and action
-   resume or stop. Check native bindings after resuming. Other work continues.
+   On a loop warning or stop, read the cited post. Check prior effects
+   and give a fresh assignment only if more work is needed.
    Use post_message with replyTo set to the original message ID, asking the user only when
    needed. After an interrupted wait, check read_members.
 6. Once required work is complete, check the evidence against the goal.

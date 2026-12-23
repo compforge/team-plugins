@@ -175,7 +175,7 @@ test('an explicit member request and a different watched role both run, with no 
   )
 })
 
-test('resuming a held direct reply preserves its trigger and task', async (t) => {
+test('stopped direct replies stay readable and only a new assignment runs', async (t) => {
   let relay = false
   let result
   const { run, events } = await team(t, async (id) => {
@@ -191,15 +191,15 @@ test('resuming a held direct reply preserves its trigger and task', async (t) =>
   relay = true
   run.sendMessage('main', { receivers: ['developer'], content: 'start', task: 'export' })
   await tick()
-  const [held] = run.status().loops
-  assert.ok(held)
+  const stopped = events.find((e) => e.type === 'loop.stopped')
+  assert.equal(run.readMessage('main', stopped.postId).task, 'export')
   relay = false
-  run.resolveLoop(held.id, 'resume')
+  const next = run.sendMessage('main', { receivers: [stopped.to], content: 'continue', task: 'next' })
   await tick()
-  assert.equal(result.task, 'export')
-  const queued = events.findLast((e) => e.type === 'member.queued')
-  assert.equal(queued.trigger.kind, 'direct')
-  assert.equal(queued.trigger.postId, held.postId)
+  assert.equal(result.task, 'next')
+  const queued = events.filter((e) => e.type === 'member.queued')
+  assert.equal(queued.at(-1).trigger.postId, next.id)
+  assert.ok(!queued.some((e) => e.trigger.postId === stopped.postId))
 })
 
 test('message kinds describe shared content and answers reference a stored message', async (t) => {
@@ -346,10 +346,9 @@ test('read_members separates role capacity from assigned identities and private 
   assert.equal(queued.members[1].joinedAt, undefined)
   assert.equal(queued.members[1].pending, 1)
   await tick()
-  run.cover('developer', 'No more available capacity')
   const view = run.readMembers(api)
   assert.deepEqual(view.roles, queued.roles)
-  assert.equal(view.members[0].role, 'developer')
+  assert.equal(view.members[0].role, 'leader')
   assert.equal(view.members[1].phase, 'idle')
   assert.ok(view.members[1].joinedAt)
   assert.equal(view.members[1].pending, 0)

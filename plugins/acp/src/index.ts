@@ -6,6 +6,7 @@ import {
   type AcpSessionRecord,
 } from 'acpx/runtime'
 import {
+  ExecutionUnconfirmed,
   guidance,
   type PlaybookRun,
   type Seat,
@@ -59,7 +60,16 @@ async function connect(
   const relay = await serveMember(seat)
   const records = new Map<string, AcpSessionRecord>()
   try {
+    const running = new Set<string>()
     const acp = createAcpRuntime({
+      processLifecycle: {
+        onSpawned({ scope, launchId }) {
+          if (scope.kind === 'runtime-session') running.add(launchId)
+        },
+        onExit({ launchId }) {
+          running.delete(launchId)
+        },
+      },
       cwd,
       agentRegistry: createAgentRegistry({ overrides: { teamwork: command } }),
       sessionStore: {
@@ -116,6 +126,8 @@ async function connect(
         session,
         resumed: !!resumeSessionId && session === resumeSessionId,
         close,
+        // shutdown may detach a slow adapter before its process exits.
+        stopped: () => running.size === 0,
         async invoke(text: string, signal: AbortSignal, batchId: string) {
           signal.throwIfAborted()
           seat.run.received(seat.id, batchId)
@@ -227,7 +239,13 @@ export function memberSessions(onError: (error: unknown) => void) {
         if (clients.has(run)) {
           if (client.session) run.released(memberId, client.session)
           group.delete(memberId)
-          await client.close().catch(onError)
+          try {
+            await client.close()
+          } catch (shutdownError) {
+            onError(shutdownError)
+            throw new ExecutionUnconfirmed('shutdown-failed')
+          }
+          if (!client.stopped()) throw new ExecutionUnconfirmed('shutdown-failed')
         }
         throw new MemberError(
           diagnostic(error) + ' Check side effects before continuing. Only new work will reconnect.',

@@ -104,7 +104,6 @@ export class Board {
         type: 'board.published',
         kind: message.kind,
         role: id,
-        asRole: id === 'main' && message.role !== 'leader' ? message.role : undefined,
         postId: message.id,
         topic: message.topic,
         input: message,

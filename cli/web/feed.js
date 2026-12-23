@@ -68,9 +68,7 @@ export function current({ board, path, read, controls, openTime, conversation })
             el(
               'div',
               '',
-              button(m.id === 'main' && m.role !== 'leader' ? 'main as ' + m.role : m.id, () =>
-                openTime(board, '', m.id),
-              ),
+              button(m.id, () => openTime(board, '', m.id)),
               el('br', ''),
               small(m.identity),
             ),
@@ -134,7 +132,6 @@ function senderColor(sender) {
 // @spec Only explicit receivers belong in the address line. Topic subscriptions can change over time.
 function messageHeader(post, toggle) {
   const sender = el('strong', '', post.sender)
-  if (post.sender === 'main' && post.role !== 'leader') sender.append(small(' as ' + post.role))
   const header = el('div', 'row post-head', sender)
   if (post.receivers.length) header.append(el('span', 'muted', '→ ' + post.receivers.join(', ')))
   if (post.topic) {

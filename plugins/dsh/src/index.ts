@@ -23,7 +23,6 @@ export const inject = ['agents', 'subagents', 'systemPrompt', 'workingDirectory'
 type Catalog = Awaited<ReturnType<typeof discover>>
 
 const str = { type: 'string', required: true } as const
-const optional = { type: 'string' } as const
 const output = {
   schema: { type: 'string' as const },
   render: (_: unknown, text: string) => [{ type: 'text' as const, text }],
@@ -77,10 +76,6 @@ export function apply(ctx: Context) {
         .join(', ')
     )
   }
-  /**
-   * @spec A role switch retires every previous tool binding, even for tools with identical names.
-   * @why DSH can retain a tool from a previous step while the Leader stays in the same activation.
-   */
   function expose(agent: Agent) {
     const s = seat(agent)
     if (!s) {
@@ -88,7 +83,6 @@ export function apply(ctx: Context) {
       registry.set(agent, delegationDepthOf(agent) === 0 ? ['playbook_list', 'playbook_activate'] : [])
       return
     }
-    const lifecycle = ['playbook_exit', 'playbook_resolve_loop', 'playbook_cover']
     const tools = messageTools
       .filter((tool) => s.id === 'main' || tool.name !== 'write_goal')
       .map((tool): ToolDefinition => ({
@@ -105,7 +99,7 @@ export function apply(ctx: Context) {
         },
       }))
     bindings.set(agent, tools)
-    registry.set(agent, s.id === 'main' ? lifecycle : [])
+    registry.set(agent, s.id === 'main' ? ['playbook_exit'] : [])
   }
   function tool<const S extends ParameterSchemaSpec>(
     name: string,
@@ -172,32 +166,6 @@ export function apply(ctx: Context) {
       roleSkills.delete(agent)
       expose(agent)
       return 'Playbook exited'
-    },
-  )
-  tool(
-    'playbook_resolve_loop',
-    'Resume or stop one held subscription chain by its ID from read_members.loops.',
-    { id: str, action: { type: 'string', enum: ['resume', 'stop'], required: true } },
-    (agent, { id, action }) => {
-      const run = leader(agent)
-      run.resolveLoop(id, action)
-      return run.status()
-    },
-  )
-  tool(
-    'playbook_cover',
-    'Main only. Cover a role temporarily only when delegation is unavailable. Give a brief non-sensitive reason for Board history. Restore leader without a reason.',
-    { role: str, reason: optional },
-    async (agent, args, signal) => {
-      const run = leader(agent)
-      const target = args.role === 'leader' ? run.playbook.leader : run.playbook.roles.get(args.role)
-      const info = target ? await skills(agent, target) : ''
-      signal.throwIfAborted()
-      if (leader(agent) !== run) throw new Error('Inactive Playbook binding')
-      const role = run.cover(args.role, args.reason)
-      roleSkills.set(agent, info)
-      expose(agent)
-      return { role: role.id, skills: info }
     },
   )
   ctx.tools.include(registry)

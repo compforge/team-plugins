@@ -41,10 +41,11 @@ the goal and its own incoming work. Its harness resolves referenced skills.
 A [session binding](sessions.md) lets the host preserve private working
 context when possible. The member's address survives a session replacement.
 
-A Playbook is a reusable definition. Use `playbook_list` to discover one and
-`playbook_activate` to start a run by name. Other `playbook_*`
-tools operate on that run. Status and observation identify the definition
-by `playbook` and the journal distinguishes runs by `activationId`.
+Use `playbook_list` to discover a definition, `playbook_activate` to start a run
+by name and `playbook_exit` to end it. Coordination uses the five Board tools
+below. Native Codex requires [two private bridges](sessions.md#codex-conversation-and-subagents)
+for child delivery and Leader waits. Status and observation identify the
+definition by `playbook` and the journal distinguishes runs by `activationId`.
 
 ## Playbook layers
 
@@ -100,14 +101,12 @@ SQLite retains an operation log for inspection. The Board stores shared
 content in full even when observation is disabled. Keep private information
 out of messages, including direct requests and questions.
 
-The current conversation joins first as `main`, the Main Member. Its default
-role is Leader. Only this member can act as Leader. Temporary cover changes
-its active role while preserving its identity, oversight and access to Leader
-operations. It consumes no member slots. A member's global identity combines the
-Playbook, role and member names. For example, `patch-review/developer/api`
-uses the address `developer@api`. Main keeps `patch-review/leader/main`
-through coverage. Each Board tracks membership, limits and operations
-independently. Every member can read three zones.
+The current conversation joins first as `main` and remains the only Leader.
+It consumes no member slots. A member's global identity combines the Playbook,
+role and member names. For example, `patch-review/developer/api` uses the
+address `developer@api`. Main keeps `patch-review/leader/main`. Each Board
+tracks membership, limits and operations independently.
+Every member can read three zones.
 
 - `read_members` returns `roles` and `members` in one snapshot. Each role
   lists its `id`, `description`, `watch` topics, `assigned` count and optional
@@ -119,7 +118,7 @@ independently. Every member can read three zones.
   leaves capacity subject to the Board's top-level `maxMembers`, which
   excludes the Leader. Each assigned member has one entry in `members`,
   including during first dispatch. Only Main gets results, failure details,
-  fault IDs and held loops.
+  fault details.
 - `read_goals` lists open goals in creation order. Only Main uses
   `write_goal({action:"add",text})` or `write_goal({action:"complete",text,createdAt})`.
   Goal changes do not wake members.
@@ -167,8 +166,8 @@ tools available to the bound member. Only Main can change goals.
 
 A role declares instructions, optional watches and execution settings.
 A member keeps its address across activations and has one serial inbox per activation.
-Main alone holds the implicit Leader role. Delegate specialist work by default,
-including simple edits. Reuse a suitable member by name and queue work when
+Main alone holds the implicit Leader role. When a role matches and delegation is
+available, the Leader coordinates and delegates even simple edits. Reuse a suitable member by name and queue work when
 busy. Start another member for independent work within capacity. For example, two reports can use separate
 researchers. A follow-up on the first report goes back to the first researcher.
 
@@ -203,29 +202,19 @@ failed check on a UI patch goes back to its author even if the API developer
 joined first. Missing or ambiguous matches use the default subscriber.
 If a post arrives before anyone is assigned, Teamwork normally creates a
 member named after the role.
-For an unstaffed role currently covered by the Leader or with a zero limit,
+For an unstaffed role with a zero limit,
 the notice goes to the Leader. When the remaining new subscribers cannot
 all fit, existing members still receive the post and the Leader gets one
 notice naming the unresolved roles. The Leader chooses how to use the
 remaining places. A quota error identifies the limit and any existing members
 of the requested role. Queue work for a suitable member even at capacity.
-Idle members still count. A notice never changes the active role.
+Idle members still count.
 
-Main can cover a role temporarily only when delegation is unavailable. Examples
-include a zero limit, no usable member and no free slot, or an unavailable
-backend. Task size and convenience alone never justify coverage. The Leader
-judges whether a constraint applies. Give a brief, non-sensitive reason.
-Core rejects missing or blank reasons before changing roles.
-`playbook_cover({role:"developer", reason:"Role maxMembers=0"})` records
-the reason in Board history. Use `playbook_cover({role:"leader"})` to return
-without a reason. Report a blocked independent check when nobody else can
-perform it. Switching roles cannot make Main an independent checker.
-
-The same conversation takes on
-one role’s instructions at a time. Switching leaves
-member assignments intact and has no effect on future routing after
-returning. Human approvals and independent checks still apply. Check
-`read_members` for assigned addresses. A member's `joinedAt` appears once
+When no role matches or delegation is unavailable, Main handles the work
+directly as Leader within its permissions.
+Explain the constraint and publish relevant evidence. Preserve human approvals
+and report any independent check that cannot be completed. Check `read_members`
+for assigned addresses. A member's `joinedAt` appears once
 it joins the Board. To direct a post to another member, include
 its ID when assigning work to that member.
 
@@ -239,24 +228,34 @@ same code in brackets so text-only hosts preserve it.
 | --- | --- |
 | `GOAL_QUOTA_EXCEEDED` | Finish an existing goal before adding another. |
 | `UNKNOWN_GOAL` | Read the exact open entry from `read_goals`. |
-| `MEMBER_QUOTA_EXCEEDED` | Check the limit and queue work for an existing member. Cover only if delegation is unavailable. |
-| `SUSPECTED_LOOP` | Read the cited post and check `read_members.loops` for held notifications. |
-| `UNKNOWN_LOOP` | Refresh the list before resolving a hold. |
-| `UNKNOWN_ROLE` | Choose a role declared by the active Playbook. |
+| `MEMBER_QUOTA_EXCEEDED` | Check the limit and queue work for an existing member. |
+| `SUSPECTED_LOOP` | Check the cited post and issue new work only if needed. |
 | `UNKNOWN_MEMBER` | Look up the assigned address with `read_members`. |
 
 ### Dispatch
 
 A [Member](../core/src/runtime/member.ts) has stable `metadata` (address,
 name and identity), a `spec` referencing its role and a live `status`.
-MemberManager keeps one [Controller](../core/src/runtime/controller.ts) per
-member. The Controller owns the inbox, heartbeat and execution state.
-The host drives Main's turns.
+[MemberManager](../core/src/runtime/manager.ts) owns the roster, quotas
+and routing. Each [Controller](../core/src/runtime/controller.ts) serializes
+one member's inbox and tracks its heartbeat and batch state. The host drives
+Main's turns. Each backend chooses how to execute a batch inside `Runner.run`.
+
+```mermaid
+flowchart LR
+  B[(Board)] -->|Direct or watch| M[MemberManager]
+  M -->|Route by address| C[Controller per member]
+  C -->|One batch| R[Runner.run]
+  R -->|Resume or start| H[Native Codex, DSH or ACP]
+  H -->|Member tools| B
+  R -->|Outcome| C
+  C -->|Failure notice| L[Leader]
+```
 
 `read_members` reports each member's `phase` (`idle`, `queued`, `running`
 or `faulted`) and `pending` count. During a turn, `current.phase` changes
 from `dispatched` to `working` on receipt. A running member can already
-have pending work. A binding fault blocks subsequent turns until recovery.
+have pending work. An unconfirmed execution blocks that member for this activation.
 
 At activation, Codex or DSH supplies the default native factory to a
 [RunnerRegistry](../core/src/runtime/runner.ts). ACP registers a factory for each
@@ -275,9 +274,11 @@ even when a member reads it before finishing. A blocked member can send
 a question to the member who can help and yield. A reply starts another
 turn when needed.
 
-A failed turn records a failure and alerts the Leader. Inspect `read_members`
-and any side effects before retrying. The failed batch is never replayed
-automatically.
+A failed turn records a failure and alerts the Leader. The Controller
+never retries that batch. If the backend confirms execution has stopped,
+later work can run immediately. If it cannot confirm this, it rejects with
+`ExecutionUnconfirmed`. The Controller blocks that member alone. Check the
+old execution and side effects before assigning overlapping work.
 
 ## Heartbeat
 
@@ -289,7 +290,7 @@ to Teamwork. Playbook authors do not configure a schedule.
   a progress report. Faulted members are skipped.
   The reminder is coalesced until delivery and cleared on a report or when the
   batch ends. A delayed delivery starts a fresh interval.
-- The Main Member reviews the team while work is running, queued or held, including during temporary cover.
+- The Main Member reviews the team while work is running or queued for execution.
   Open goals alone trigger no reminder.
   Reading Members, Goals or listing or searching Messages counts as review.
   After ten minutes without a review or reminder, the host gets a review
@@ -304,7 +305,7 @@ to Teamwork. Playbook authors do not configure a schedule.
 Timer checks run without model calls. DSH can steer the root and deliver
 a member prompt before a step. Native Codex and ACP members receive pending
 prompts on a subsequent Teamwork tool response. Codex buffers a Leader
-prompt for `playbook_wait` and drops it after review. A timer cannot restart a stopped Codex turn.
+prompt for `codex_wait` and drops it after review. A timer cannot restart a stopped Codex turn.
 
 ## Loop Guard
 
@@ -315,11 +316,9 @@ the maximum count per edge and maximum depth across parents, so parallel
 requests do not add up to a cycle.
 
 The third occurrence warns the Leader. The fifth occurrence or hop 20
-holds that notification before dispatch. This is a heuristic. The Leader
-judges progress from the original posts. Other recipients and independent
-assignments continue. Inspect `read_members.loops` and call `playbook_resolve_loop`
-with the hold ID and action `resume` to enqueue it once with a fresh trace,
-or `stop` to discard just the notification. The Board retains the post.
+stops that wakeup and alerts the Leader. The original post stays readable.
+Other recipients and independent assignments continue. The Leader reads the
+cited post, checks prior effects and can explicitly assign fresh work.
 
 ## When the Leader acts
 
@@ -336,21 +335,20 @@ end its turn while waiting. Subscribed members continue running independently.
 ### Codex Leader
 
 The [Leader Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) keeps
-the turn open for required work. Call `playbook_wait` without arguments.
+the turn open for required work. Call `codex_wait` without arguments.
 It returns on a notice, child request, idle state or timeout
 (default 45 seconds). Repeat after a timeout while required work remains.
 The server buffers notices until a live wait collects them. After an interrupted
 wait, inspect `read_members`.
 
-Every wait returns `busy`, `notices`, `native` and `loops`. Notices are
-consumed once. Pending invitations, requests to resume idle children,
-faulted bindings and held loops stay visible until handled. A busy reply
-with empty lists needs no intervention. Use `read_messages` for the original
-posts and `read_members` for results, fault details and
-[releasable children](sessions.md#releasing-an-idle-child).
+Every wait returns `busy`, `notices` and `native`. Notices are consumed
+once. Check pending invitations, idle children that need a turn and faulted
+bindings. A busy reply with empty lists needs no intervention. Use
+`read_messages` for the original posts and `read_members` for results and
+fault details.
 
 For advisory work, start the assigned child and continue the conversation.
-Only on a new turn or member update, use `playbook_wait` with `seconds: 0` to
+Only on a new turn or member update, use `codex_wait` with `seconds: 0` to
 collect buffered notices immediately. Use the referenced Board post to
 identify the original assignment. A finished Codex turn needs new input to
 run the Leader again. A post to a new or parked subscriber queues the hint

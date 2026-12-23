@@ -126,10 +126,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
     const post = ctx.tools.get('post_message', leader).parameters.properties
     assert.ok(post.topic && !post.key)
   }
-  await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer' }), /reason/)
-  await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer', reason: ' ' }), /reason/)
-  assert.equal((await invoke(leader, 'read_members')).covering, undefined)
-  await invoke(leader, 'playbook_cover', { role: 'developer', reason: '  Backend unavailable  ' })
+  const stale = ctx.tools.get('post_message', leader)
   const { message: post } = await invoke(leader, 'post_message', {
     kind: 'progress',
     content: 'Reviewed imports',
@@ -139,6 +136,10 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   assert.deepEqual((await invoke(other, 'read_messages')).messages, [])
   const reopened = await invoke(leader, 'playbook_activate', goal)
   assert.notEqual(reopened.activation, first.activation)
+  await assert.rejects(
+    stale.execute({ content: 'late' }, { agent: leader, signal: new AbortController().signal }),
+    /Inactive Playbook binding/,
+  )
   assert.deepEqual(
     (await invoke(leader, 'read_messages')).messages.map((m) => m.id),
     [post.id],
@@ -155,7 +156,6 @@ test('DSH reopens the Board only for the same root session', async (t) => {
     [leader.id, other.id],
   )
   const saved = readBoard('dsh', leader.id, goal.name)
-  assert.equal(saved.history.find((op) => op.action === 'cover').detail.reason, 'Backend unavailable')
   assert.deepEqual(
     saved.messages.map((m) => m.id),
     [post.id],
@@ -192,12 +192,11 @@ test(
     assert.equal(ids.length, 1)
     const member = model.requests.find((r) => r.sessionId === ids[0])
     assert.ok(member.tools.some((t) => t.name === 'post_message'))
-    assert.ok(!member.tools.some((tool) => tool.name === 'playbook_cover'))
     const response = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
     assert.match(JSON.stringify(response.messages.at(-1)), /patch-review\/leader\/main/)
     for (const name of ['read_members', 'read_goals', 'read_messages'])
       assert.ok(member.tools.some((tool) => tool.name === name))
-    assert.ok(!member.tools.some((tool) => ['write_goal', 'playbook_resolve_loop'].includes(tool.name)))
+    assert.ok(!member.tools.some((tool) => tool.name === 'write_goal'))
     assert.equal(member.model, 'small')
   },
 )
@@ -234,8 +233,7 @@ for (const scope of ['Playbook', 'role']) {
         t,
         ({ turn, call }) => {
           if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
-          if (turn === 2) return call('playbook_cover', { role: 'developer', reason: 'maxMembers=0' })
-          if (turn === 3) return call('post_message', { topic: 'changes.ready', content: 'patch A' })
+          if (turn === 2) return call('post_message', { topic: 'changes.ready', content: 'patch A' })
         },
         undefined,
         'unused',
@@ -256,8 +254,7 @@ for (const scope of ['Playbook', 'role']) {
       prompt(leader, 'Use patch-review')
       await settle()
       const history = JSON.stringify(model.requests.at(-1).messages)
-      assert.match(history, /Reproduce reported failures/)
-      assert.match(history, /patch-skill/)
+      assert.doesNotMatch(history, /Reproduce reported failures|patch-skill/)
       assert.match(history, /Matching roles: reviewer/)
       assert.deepEqual(ids, [])
       assert.ok(tools().includes('write_goal'))
@@ -271,14 +268,17 @@ for (const scope of ['Playbook', 'role']) {
         (await invoke('read_goals', {})).goals.map((g) => g.text),
         ['Export'],
       )
-      assert.ok(tools().includes('playbook_resolve_loop'))
+      assert.deepEqual(
+        tools().filter((name) => name.startsWith('playbook_')),
+        ['playbook_exit'],
+      )
       const { message: update } = await invoke('post_message', {
         kind: 'progress',
         content: 'Reviewing candidate',
       })
       assert.equal(update.sender, 'main')
-      assert.equal(update.role, 'developer')
-      const filters = { kind: 'progress', sender: 'main', role: 'developer' }
+      assert.equal(update.role, 'leader')
+      const filters = { kind: 'progress', sender: 'main', role: 'leader' }
       const { messages } = await invoke('read_messages', filters)
       assert.equal(messages.length, 1)
       assert.equal(messages[0].id, update.id)
@@ -288,17 +288,13 @@ for (const scope of ['Playbook', 'role']) {
         (await invoke('read_messages', { ...filters, query: 'candidate' })).messages,
         messages,
       )
-      assert.deepEqual((await invoke('read_messages', { role: 'leader' })).messages, [])
-      const previous = ctx.tools.get('post_message', leader)
-      assert.equal((await invoke('read_members', {})).covering, 'developer')
-      await invoke('playbook_cover', { role: 'reviewer', reason: 'maxMembers=0' })
-      await assert.rejects(previous.execute({ content: 'late' }, exec), /Inactive Playbook binding/)
+      assert.deepEqual((await invoke('read_messages', { role: 'developer' })).messages, [])
       const { message: post } = await invoke('post_message', {
         topic: 'reviews.ready',
         content: 'review',
       })
       assert.equal(post.topic, 'reviews.ready')
-      assert.equal(post.role, 'reviewer')
+      assert.equal(post.role, 'leader')
       const page = { sender: 'main', limit: 1 }
       const latest = await invoke('read_messages', page)
       assert.deepEqual(
@@ -311,8 +307,6 @@ for (const scope of ['Playbook', 'role']) {
       const newer = await invoke('read_messages', { ...page, after: older.after })
       assert.deepEqual(newer.messages, latest.messages)
       assert.deepEqual((await invoke('read_messages', { ids: [update.id] })).messages[0], update)
-      await invoke('playbook_cover', { role: 'leader' })
-      assert.equal((await invoke('read_members', {})).covering, undefined)
       assert.ok(tools().includes('post_message'))
       const { sections } = await ctx.systemPrompt.assemble({ agent: leader, scope: leader })
       const restored = sections.find((section) => section.name === 'teamwork').text
@@ -393,7 +387,7 @@ test('DSH queues a reply once when the member is busy', async (t) => {
   assert.ok(JSON.stringify(child.at(-1).messages).includes(reply.id))
 })
 
-test('The DSH Leader can resume one held handoff exactly once', { timeout: 15000 }, async (t) => {
+test('DSH skips one automatic wakeup and accepts a new assignment', { timeout: 15000 }, async (t) => {
   const { leader, ids, settle, ctx } = await fixture(t, (req) => {
     if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined
     if (req.turn % 2 === 0 || req.turn > 9) return
@@ -407,43 +401,13 @@ test('The DSH Leader can resume one held handoff exactly once', { timeout: 15000
   const exec = { agent: leader, signal: new AbortController().signal }
   const invoke = async (name, args = {}) =>
     JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
-  const [loop] = (await invoke('read_members')).loops
-  assert.equal(loop.topic, 'changes.ready')
   assert.equal(ids.length, 9)
-  const resume = () => invoke('playbook_resolve_loop', { id: loop.id, action: 'resume' })
-  assert.deepEqual((await resume()).loops, [])
+  const posts = (await invoke('read_messages', { topic: 'changes.ready' })).messages
+  assert.equal(posts.length, 5)
+  await invoke('post_message', { receivers: ['reviewer'], content: 'new review' })
   await settle()
   assert.equal(ids.length, 10)
   assert.equal(ids.at(-1), ids[1])
-  await assert.rejects(resume(), /UNKNOWN_LOOP/)
-})
-
-test('returning to Leader releases temporary subscription routing', { timeout: 15000 }, async (t) => {
-  const { leader, settle, ctx, ids } = await fixture(t, ({ turn, call, sessionId }) => {
-    if (sessionId !== 'leader') return
-    if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
-    if (turn === 2) return call('playbook_cover', { role: 'reviewer', reason: 'Backend unavailable' })
-  })
-  prompt(leader, 'Use patch-review')
-  await settle()
-  const guidance = async () => {
-    const { sections } = await ctx.systemPrompt.assemble({ agent: leader, scope: leader })
-    return sections.find((section) => section.name === 'teamwork').text
-  }
-  assert.match(await guidance(), /Board wakeups: .*changes.ready/)
-  await ctx.tools
-    .get('playbook_cover', leader)
-    .execute({ role: 'leader' }, { agent: leader, signal: new AbortController().signal })
-  assert.doesNotMatch(await guidance(), /Board wakeups: .*changes.ready/)
-  await ctx.tools
-    .get('post_message', leader)
-    .execute(
-      { receivers: ['reviewer'], content: 'Review' },
-      { agent: leader, signal: new AbortController().signal },
-    )
-  await settle()
-  assert.equal(ids.length, 1)
-  assert.doesNotMatch(await guidance(), /Board wakeups: .*changes.ready/)
 })
 
 for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejected']) {

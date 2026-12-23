@@ -5,9 +5,9 @@ thread. That agent is the Leader. The user can answer a question or clarify
 the scope there without opening a member session. The Leader owns the members it
 delegates to, even when one member wakes another through the Board.
 The original conversation joins immediately as member `main`.
-Only Main holds the implicit `leader` role. When delegation is unavailable,
-`playbook_cover` requires a brief, non-sensitive `reason` for a temporary role.
-Return to `leader` without a reason. See [delegation and coverage](architecture.md#from-an-inbox-to-a-turn).
+Only Main holds the implicit `leader` role. If no role matches or delegation is
+unavailable, Main handles the work within its permissions and explains the constraint. Preserve approval
+and [independent checks](architecture.md#from-an-inbox-to-a-turn).
 The host never dispatches `main` or counts it against `maxMembers`.
 
 Hosting that conversation and running a member are separate responsibilities.
@@ -46,8 +46,7 @@ Restoring posts never wakes subscribers. The Board persists even with
 Member identity has the form `Playbook/role/name`. For example, the
 same `patch-review/developer/api` can appear on two independent Boards.
 Use its local address `developer@api` when delegating. The original
-conversation keeps the identity `patch-review/leader/main` while covering
-a role. Each activation starts with the Leader's own permissions and
+conversation keeps the identity `patch-review/leader/main`. Each activation starts with the Leader's own permissions and
 fresh host bindings. Invitations, private context and child handles
 from an earlier activation grant no access.
 
@@ -61,7 +60,7 @@ Only new work triggers a resume attempt. The member harness, backend, model
 selection and workspace must match. A missing or incompatible reference
 allows a new session. A replacement keeps the member identity and supersedes
 the old ID. Verify prior effects before continuing interrupted work.
-Releasing a slot or losing a connection ends the live binding. The saved
+Host eviction or loss of a connection ends the live binding. The saved
 session ID remains a candidate until a new session takes its place.
 
 ## Codex conversation and subagents
@@ -86,7 +85,7 @@ with `followup_task` and the new invitation. It spawns a fresh child if no ID
 is available or Codex cannot resume it before delivery. In either case the
 child joins with a new single-use invitation. Invitations are bearer credentials
 for a member. Keep them out of Board posts and other children's prompts.
-`playbook_join` binds the child's thread and connection to that member and returns
+`codex_inbox({invitation})` binds the child's thread and connection to that member and returns
 its role instructions. Subsequent Board calls derive identity from the binding.
 This assumes trusted local processes sharing the same temporary directory.
 
@@ -95,64 +94,59 @@ This assumes trusted local processes sharing the same temporary directory.
 Activation registers subscriptions without starting children. Assignments,
 answers and Board notifications queue work by member. Native bindings list members with pending
 work and members whose connections have failed. When a post reaches a new or idle role,
-`playbook_wait` wakes the Leader even if the post arrived before the wait.
+`codex_wait` wakes the Leader even if the post arrived before the wait.
 Only Codex can start or resume the child. The Leader keeps its handle and
 acts once per invitation. The queued work stays in the member's inbox.
 
-A child calls `playbook_next` for a batch, then reports its ID and result or
-failure in the next call. One Codex turn can handle multiple batches.
-New references received during work stay queued for the next batch.
+A child calls `codex_inbox` without arguments for a batch, then reports its ID and exactly
+one of `result` or `failure` in the next call. The report describes execution.
+A reviewer who finds a defect posts the findings to the responsible member
+on the Board and reports `result` for the completed review. The Playbook
+can still block delivery until the defect is fixed. A child waiting for an answer also uses
+`result`. Use `failure` only when an execution error prevents completion,
+such as when the reviewer cannot open the patch. This alerts the Leader.
+
+One Codex turn can handle multiple batches. New references received during
+work stay queued for the next batch.
 A repeated report cannot settle another batch. Reporting returns the next
 queued batch, or `idle` as soon as this member's queue drains. On idle the
 child ends its Codex turn even if other members are working.
 
 Later work for that child appears in `native` with `state: "idle"`. The
-Leader resumes the existing child and tells it to call `playbook_next`.
+Leader resumes the existing child and tells it to call `codex_inbox`.
 For example, if a reviewer requests changes after the developer parks,
 the Board queues the hint and a Leader wait returns the developer's binding.
 Exiting a Playbook revokes access. The Leader closes its children in Codex.
 
-### Releasing an idle child
-
-Keep idle children for reuse when possible. If Codex needs a slot, choose a
-child from `read_members.releasable` whose private context can be dropped.
-The Leader calls `playbook_release({member, thread})` with that exact pair.
-Teamwork checks the binding again and rejects release if the child has a
-fault or active or queued work. On rejection leave
-the child open and check status again. Only after success close that handle
-in Codex. Teamwork revokes the old thread's authority before it disconnects.
-
-The member keeps its Board identity, history, subscriptions and `maxMembers`
-slot. Its next assignment or subscription creates a fresh invitation.
-Use the invitation's `resumeThread` if Codex can restore it. A replacement
-child receives links to prior evidence and only the new work.
+Codex can reclaim an idle child. When the socket closes, Teamwork retires
+the binding. The member keeps its Board identity, history, subscriptions and
+`maxMembers` slot. Later work gets a fresh invitation.
 
 ### Recovering one member
 
 A native Codex member has 90 seconds after dispatch to receive the batch
-through `playbook_next`. Joining alone leaves that deadline in place. After
+through `codex_inbox`. Joining alone leaves that deadline in place. After
 receipt, 30 minutes without explicit progress stalls the member. During long
 work, use `post_message` with `kind: "progress"` and a short update. Repeated polls, Board
 reads and heartbeat reminders leave the deadline unchanged.
 
-When Codex closes an idle child, Teamwork releases its binding silently.
-The next assignment, answer or subscription can resume the saved session.
-A missed pickup, stall or disconnect with a dispatched batch revokes the binding
-and alerts the Leader. An active batch fails once. Later inputs remain
-queued for that member while others continue. A reported task failure
-alone leaves the connection usable.
+Each backend chooses inside `Runner.run` whether it can resume the previous
+agent or session for a member. When resume is unavailable before delivery,
+start a fresh one with the same member identity. Only Codex can start a
+native child, so its backend supplies the Leader with a single-use invitation
+and an eligible `resumeThread` when available.
 
-1. Inspect `members[].fault` and the affected address in `read_members`.
-   Stop the old Codex child if one started. Check files, Board posts and
-   external side effects. The plugin cannot stop other tools or verify these
-   checks. If uncertain, keep the member blocked.
-2. The Leader calls `playbook_recover` with the full member address in `member`,
-   the current fault's `id` in `faultId`, and both `childStopped` and
-   `effectsChecked` set to true. Only this member's queue resumes. A fresh
-   invitation appears when work is pending.
-3. Follow the invitation's `resumeThread` if available. A fresh child loses
-   the old private context. The Board retains prior messages. Supply any missing context and
-   delegate only the remaining work. Failed batches are never replayed.
+- A missed pickup or a disconnect before receipt invalidates the invitation
+  and closes any bound socket. The batch fails once. Pending work can proceed
+  with a new invitation, including on the same thread.
+- An explicit `failure` report settles that batch and leaves the child
+  available. The backend can also continue after a confirmed stop.
+- A disconnect after pickup or a stall leaves the execution uncertain.
+  Teamwork blocks that member for this activation and alerts the Leader.
+  Inspect `members[].fault` in `read_members`, stop the old child and verify
+  files, messages and external effects before assigning overlapping work.
+  Other members can continue. If needed, reopen the Board after confirming
+  the old execution has stopped and explicitly delegate only remaining work.
 
 ## The host contract
 
@@ -173,7 +167,7 @@ let the member read original evidence without copying message bodies or
 private session history into the prompt. The new session must still check
 side effects and ask for any missing context. A failed assignment is never
 replayed. First assignments and turns that reuse a session get no extra
-instructions. Recovery of a fault is scoped to the live activation.
+instructions. Only a live activation has pending work.
 
 All participants can check role capacity and member activity in `read_members`
 and open goals in `read_goals`. The Leader
@@ -188,21 +182,14 @@ with `kind` and optionally `sender` or `role`. See [message cursors](architectur
 and [heartbeat](architecture.md#heartbeat) for the timing of active
 reminders and the one-time idle check for unopened references.
 
-The main member receives a review reminder through `Host.notify` while work or
-held notifications remain. Open goals alone stay quiet.
-In Codex, `playbook_wait` returns the latest pending reminder. A waiting call
-can wake on a reminder. DSH delivers the notice to the original Leader.
-Review open goals, the roster and progress on the Board, including while
-covering a role. Waiting alone leaves the review due.
+The main member receives a review reminder through `Host.notify` while work
+is running or queued for execution. Open goals alone stay quiet.
+In Codex, `codex_wait` returns the latest pending reminder. DSH delivers the
+notice to the original Leader. Review goals, the roster and progress on the
+Board. Waiting alone leaves the review due.
 
-### Resolving a held subscription
-
-When a subscription chain repeats or gets too deep, inspect `read_members.loops`
-and read the post identified by `postId`. Other chains continue independently.
-Only the Leader can call `playbook_resolve_loop` with the loop `id` and an `action` of
-`resume` or `stop`. Resuming releases that handoff once. In Codex, check
-the returned native bindings for any child that now needs a turn. Stopping
-discards the held delivery and preserves the Board post.
+[Loop Guard](architecture.md#loop-guard) can stop a repeating wakeup.
+Inspect the cited post and assign fresh work if still needed.
 
 ### Turn completion
 

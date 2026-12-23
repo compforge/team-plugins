@@ -43,8 +43,7 @@ const promptCredential = new RegExp(
   'gis',
 )
 
-// Board history and the journal both retain coverage reasons.
-export function redactFreeText(text: string) {
+function redactFreeText(text: string) {
   return redactText(text.replace(promptCredential, '$1[redacted]'))
 }
 
@@ -65,12 +64,8 @@ export function journal(harness: string, session: string, mode = process.env.TEA
       try {
         const line =
           JSON.stringify(event, (key, value) => {
-            const reason = event.type === 'main.cover' && key === 'reason'
-            if (mode === 'metadata' && (key === 'input' || key === 'detail' || reason)) return undefined
-            if (
-              (reason || (event.type === 'user.input' && key === 'input')) &&
-              typeof value === 'string'
-            )
+            if (mode === 'metadata' && (key === 'input' || key === 'detail')) return undefined
+            if (event.type === 'user.input' && key === 'input' && typeof value === 'string')
               return redactFreeText(value)
             return redact(key, value)
           }) + '\n'

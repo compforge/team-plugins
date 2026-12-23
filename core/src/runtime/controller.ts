@@ -6,6 +6,7 @@ import type { Observation, Trigger, FaultReason } from '../observation/events.js
 import { Heartbeat, progressReminder, reviewReminder } from './heartbeat.js'
 import { ancestry, type Trace } from './loop-guard.js'
 import { memberActivity, type Member, type MemberMetadata, type MemberStatus } from './member.js'
+import { ExecutionUnconfirmed } from './runner.js'
 import type { Host } from './index.js'
 
 interface Delivery {
@@ -48,7 +49,6 @@ export class Controller {
   private lastResult?: string
   private failure?: string
   private joinedAt?: string
-  private covered?: Role
   private chain?: Trace
 
   constructor(
@@ -73,10 +73,7 @@ export class Controller {
     return this.member.metadata.id
   }
   get role() {
-    return this.covered ?? this.member.spec.role
-  }
-  get covering() {
-    return this.covered
+    return this.member.spec.role
   }
   get trace() {
     return this.chain
@@ -123,9 +120,6 @@ export class Controller {
     }
   }
 
-  cover(role?: Role) {
-    this.covered = role
-  }
   restore(previous: BoardMember, now: string) {
     this.joinedAt = previous.joinedAt
     this.lastWakeAt = previous.lastWakeAt
@@ -207,30 +201,10 @@ export class Controller {
     return post
   }
 
-  failBinding(reason: FaultReason) {
-    if (this.id === 'main') throw new Error('Main member is host managed')
-    if (this.fault) return
-    this.clock.pending = false
+  private block(reason: FaultReason, batchId: string) {
     const faultId = randomUUID()
-    this.fault = { id: faultId, reason, batchId: this.batchId }
-    this.ctx.save()
-    this.ctx.record({ type: 'member.faulted', role: this.id, faultId, reason, batchId: this.batchId })
-    this.ctx.host.log('member fault', this.id + ' ' + reason)
-    if (!this.current)
-      this.ctx.notice(this.id + ' ' + reason + '. Inspect read_members before recovery.')
-  }
-
-  /** @spec Recovery only wakes unstarted work after the failed batch settles.
-   * @link docs/sessions.md#recovering-one-member
-   */
-  recover(faultId: string) {
-    if (!this.fault || this.fault.id !== faultId || this.current)
-      throw new Error('Recovery requires the current settled member fault')
-    this.fault = undefined
-    this.ctx.save()
-    this.ctx.record({ type: 'member.recovered', role: this.id, faultId })
-    this.ctx.host.log('member recovered', this.id)
-    if (this.pending.length) this.schedule()
+    this.fault = { id: faultId, reason, batchId }
+    this.ctx.record({ type: 'member.faulted', role: this.id, faultId, reason, batchId })
   }
 
   get reviewDue() {
@@ -286,7 +260,8 @@ export class Controller {
     this.ctx.changed()
   }
 
-  /** @spec A runner consumes one batch. Later messages stay in the member's inbox.
+  /** @spec Consume each batch once. Only a confirmed stop permits the next batch to run.
+   * @case id=unconfirmed,desc=disconnect after receipt,expect=block only this member without replay
    * @case id=busy,desc=more references arrive during a turn,expect=a new runner receives them after settlement
    * @link docs/architecture.md#dispatch
    */
@@ -297,7 +272,8 @@ export class Controller {
     const batchId = randomUUID()
     this.current = { batchId, tasks: new Set(batch.flatMap((item) => (item.task ? [item.task] : []))) }
     const { id } = member.metadata
-    this.chain = ancestry(this.unread?.size ? [{ trace: this.chain }, ...batch] : batch)
+    // Only the messages that triggered this turn contribute to its wakeup path.
+    this.chain = ancestry(batch)
     this.unread ??= new Set()
     for (const item of batch) if (item.message) this.unread.add(item.message)
     const input = batch.map((item) => item.text).join('\n')
@@ -325,6 +301,7 @@ export class Controller {
     } catch (error) {
       if (this.ctx.signal.aborted) return
       this.unread = undefined
+      if (error instanceof ExecutionUnconfirmed) this.block(error.reason, batchId)
       this.failure = String(error)
       this.clock.lastActiveAt = new Date().toISOString()
       this.ctx.record(
