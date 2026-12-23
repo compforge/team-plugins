@@ -94,7 +94,7 @@ export function current({ board, path, read, controls, openTime, conversation })
     )
   const count = board.matched === board.total ? board.total : board.matched + ' of ' + board.total
   $('#board').append(el('div', 'zones', members, goals), el('h2', '', 'Messages · ' + count))
-  controls([], board.senders, board.topics, 'All topics', 'All senders')
+  controls([], board.senders, board.keys, 'All keys', 'All senders')
   const roles = $('#role')
   options(roles, [['', 'All roles'], ...board.roles.map((name) => [name, name])], roles.value)
   $('#download').disabled = !board.matched
@@ -124,14 +124,14 @@ function message(board, post, openTime) {
     'row post-head',
     role(post.sender),
     small('as ' + post.role),
-    ...(post.topic === post.kind ? [] : [el('code', 'topic', post.topic)]),
+    ...(post.key ? [el('code', 'topic', post.key)] : []),
     el('span', 'badge', post.kind),
     boardTime(post.createdAt),
   )
   const body = el('div', 'post-body')
-  const values = fields(post.input)
+  const values = fields(post)
   for (const [name, value] of values) {
-    if (values.length === 1 && name === 'text') body.append(valueNode(value))
+    if (values.length === 1 && name === 'content') body.append(valueNode(value))
     else body.append(el('div', 'field', el('strong', '', name), valueNode(value)))
   }
   const expand = button('Show more', () => {

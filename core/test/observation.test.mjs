@@ -4,7 +4,15 @@ import { appendFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
-import { loadPlaybook, PlaybookRun, journal, summarize, sessions, readEvents } from '../dist/index.js'
+import {
+  loadPlaybook,
+  RunnerRegistry,
+  PlaybookRun,
+  journal,
+  summarize,
+  sessions,
+  readEvents,
+} from '../dist/index.js'
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'tw-events-'))
@@ -53,10 +61,12 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   const log = journal('codex', 'session', 'full')
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: log.record,
-    run: async (role) => {
-      run.received(role.id)
-      return 'done'
-    },
+    runners: new RunnerRegistry(({ member: { role } }) => ({
+      async run() {
+        run.received(role.id)
+        return 'done'
+      },
+    })),
     notify() {},
     log() {},
   })
@@ -109,7 +119,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
   let turn = Promise.withResolvers()
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: (e) => events.push(e),
-    run: () => turn.promise,
+    runners: new RunnerRegistry(() => ({ run: () => turn.promise })),
     notify() {},
     log() {},
   })
@@ -173,7 +183,7 @@ test('activity, published progress and reminders have independent clocks', async
   const turn = Promise.withResolvers()
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: (event) => events.push(event),
-    run: () => turn.promise,
+    runners: new RunnerRegistry(() => ({ run: () => turn.promise })),
     notify() {},
     log() {},
   })
@@ -206,7 +216,7 @@ test('delegation counts pending work and ends coverage at the next switch or las
       {
         type: 'member.queued',
         queueId: 'q',
-        trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
+        trigger: { kind: 'direct', postId: 'request', by: 'main', key: '' },
       },
       { type: 'main.cover', role: 'editor' },
       { type: 'main.cover', role: 'leader' },
@@ -242,7 +252,7 @@ test('delegation counts pending work and ends coverage at the next switch or las
 })
 
 test('only unresolved pauses appear in the summary, isolated by activation', () => {
-  const edge = { from: 'author', to: 'editor', postId: 'p', topic: 'draft', repetitions: 5, depth: 9 }
+  const edge = { from: 'author', to: 'editor', postId: 'p', key: 'draft', repetitions: 5, depth: 9 }
   const event = (type, loopId, activationId = 'one') => ({
     ...edge,
     type,
@@ -277,7 +287,7 @@ test('goal history replays creation times and completion without disclosing omit
       full.record(e)
       metadata.record(e)
     },
-    run: async () => 'done',
+    runners: new RunnerRegistry(() => ({ run: async () => 'done' })),
     notify() {},
     log() {},
   })
@@ -375,11 +385,11 @@ test('recording is private, tolerates an incomplete UTF-8 tail and isolates sess
     time: new Date().toISOString(),
     role: 'main',
     id: 'a',
-    kind: 'collaboration',
-    topic: 'requests.recorded',
+    kind: 'message',
+    key: 'requests.recorded',
     postId: 'p',
     subscribers: [],
-    input: { text: '消息', apiKey: 'private', extra: 'Bearer abc tw-abcABC.' + 'b'.repeat(36) },
+    input: { content: '消息', apiKey: 'private', extra: 'Bearer abc tw-abcABC.' + 'b'.repeat(36) },
   }
   for (const mode of ['off', 'metadata', 'full']) {
     const log = journal('codex', mode, mode)
@@ -398,7 +408,7 @@ test('recording is private, tolerates an incomplete UTF-8 tail and isolates sess
   await appendFile(path, saved.subarray(cut))
   await appendFile(path, 'corrupt\n')
   const rest = await readEvents('codex', 'full', partial.offset)
-  assert.equal(rest.events[0].input.text, '消息')
+  assert.equal(rest.events[0].input.content, '消息')
   assert.equal(rest.skipped, 1)
   await assert.rejects(readEvents('codex', '../other'), /Invalid session/)
 })
@@ -416,9 +426,11 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
       if (e.type === 'member.queued') throw new Error('write failed')
       events.push(e)
     },
-    run: async () => {
-      throw new Error('member failed')
-    },
+    runners: new RunnerRegistry(() => ({
+      async run() {
+        throw new Error('member failed')
+      },
+    })),
     notify() {},
     log() {},
   })

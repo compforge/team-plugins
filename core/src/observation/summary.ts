@@ -1,5 +1,5 @@
 import { memberState, type BoardMember } from '../board/index.js'
-import { identity } from '../board/store.js'
+import { identity } from '../runtime/member.js'
 import type { FaultReason, Observation, PlaybookEvent, Trigger } from './events.js'
 
 type Queued = Extract<PlaybookEvent, { type: 'member.queued' }>
@@ -199,14 +199,14 @@ export function summarize(events: PlaybookEvent[]) {
           posts++
           if (e.kind === 'progress' && member) {
             member.lastProgressAt = e.time
-            member.latestProgress = e.input?.text
+            member.latestProgress = e.input?.content
             const batch = e.batchId && byId.get(e.batchId)
             if (batch) batch.progressAt = e.time
           }
           break
         case 'loop.paused': {
-          const { loopId, from, to, topic, postId, repetitions, depth } = e
-          loops.set(loopId, { id: loopId, from, to, topic, postId, repetitions, depth })
+          const { loopId, from, to, key, postId, repetitions, depth } = e
+          loops.set(loopId, { id: loopId, from, to, key, postId, repetitions, depth })
           break
         }
         case 'loop.resumed':

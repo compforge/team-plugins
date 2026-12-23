@@ -1,9 +1,9 @@
-import type { Seat } from '@compforge/teamwork'
+import { messageKinds, type Seat } from '@compforge/teamwork'
 import { z } from 'zod'
 
 const str = z.string().min(1)
 const opt = str.optional()
-const kind = z.enum(['collaboration', 'progress']).optional()
+const kind = z.enum(messageKinds).optional()
 
 // One schema and handler per operation for MCP and DSH. Identity always comes from the binding.
 function tool<S extends z.ZodRawShape>(
@@ -26,7 +26,7 @@ function tool<S extends z.ZodRawShape>(
 export const messageTools = [
   tool(
     'send_msg',
-    'Share content on the Board. Address member IDs or supply a watched key to request work. Only main can start new members (role or role@name). Use replyTo with a message ID to reply to its sender. For quiet progress omit receivers, key and replyTo.',
+    'Share content on the Board. Address member IDs or supply a watched key to request work. Only main can start new members (role or role@name). kind defaults to message. Use question for a question, answer with replyTo for a response, or progress for an update. A reply defaults to the original sender. For quiet progress omit receivers, key and replyTo.',
     {
       content: str,
       kind,
@@ -53,17 +53,12 @@ export const messageTools = [
       after: opt,
       limit: z.number().int().min(1).max(50).optional(),
     },
-    ({ run, id }, { ids, key, ...filters }) => {
+    ({ run, id }, { ids, ...filters }) => {
       if (ids) {
-        if (key !== undefined || Object.keys(filters).length) throw new Error('Use ids alone')
+        if (Object.keys(filters).length) throw new Error('Use ids alone')
         return { messages: ids.map((message) => run.readMessage(id, message)) }
       }
-      const { messages, before, after } = run.board.list(id, { ...filters, topic: key })
-      return {
-        messages: messages.map(({ topic, ...post }) => ({ ...post, key: topic || undefined })),
-        before,
-        after,
-      }
+      return run.board.list(id, filters)
     },
   ),
   tool('read_members', 'List members who have joined this Board.', {}, ({ run, id }) => ({

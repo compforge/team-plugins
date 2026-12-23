@@ -11,7 +11,7 @@ interface Loop {
   id: string
   from: string
   to: string
-  topic: string
+  key?: string
   postId: string
   repetitions: number
   depth: number
@@ -50,15 +50,15 @@ export class LoopGuard {
     trigger: MessageTrigger,
     hint: string,
   ): Trace | undefined {
-    const { by: from, topic, postId } = trigger
-    const edge = JSON.stringify([from, topic, to])
+    const { by: from, key, postId } = trigger
+    const edge = JSON.stringify([from, key, to])
     const counts = new Map(parent?.counts)
     const repetitions = (counts.get(edge) ?? 0) + 1
     counts.set(edge, repetitions)
     const depth = (parent?.depth ?? 0) + 1
     const pause = repetitions >= 5 || depth >= 20
     if (pause || repetitions === 3) {
-      const loop = { id: randomUUID(), from, to, topic, postId, repetitions, depth }
+      const loop = { id: randomUUID(), from, to, key, postId, repetitions, depth }
       if (pause) this.held.set(loop.id, { loop, trigger, hint })
       this.emit(pause ? 'paused' : 'warning', loop)
       if (pause) return

@@ -62,7 +62,7 @@ function timelineEvents(events, board) {
         via: op.zone === 'messages' ? op.action : op.zone,
         postIds: op.detail?.postIds ?? [],
       }),
-      ...(post && { postId: post.id, topic: post.topic, kind: post.kind, input: post.input }),
+      ...(post && { postId: post.id, key: post.key, kind: post.kind, input: post }),
       operation: op,
     }
     const original = recorded.get(key(e))?.shift()

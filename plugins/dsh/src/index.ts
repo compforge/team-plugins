@@ -40,7 +40,7 @@ export function apply(ctx: Context) {
       return scope ? (bindings.get(scope) ?? []) : []
     },
   })
-  const { seat, activate, close } = nativeSessions(ctx, guidance)
+  const { seat, activate, close } = nativeSessions(ctx)
   const catalogs = new WeakMap<Agent, Catalog>()
   const roleSkills = new WeakMap<Agent, string>()
   function active(agent: Agent) {

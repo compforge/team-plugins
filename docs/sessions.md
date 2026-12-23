@@ -216,7 +216,10 @@ The handoff records delivery to the adapter. It cannot establish that the
 model read the message. After a disconnect, check the Board and any side
 effects before retrying.
 
-`Host.run` covers one batch through the end of the member turn. Returning
+Register runner factories on `Host.runners` for this activation. A factory
+binds one execution to the member, batch ID, input and abort signal.
+The Reconciler calls `Runner.run()` once per batch. Its promise
+settles when the backend finishes the member turn. Returning
 when a message is accepted would let the scheduler report idle or send the
 next batch while the first turn is still running. Tell the Leader when
 continuation fails or private context is unavailable. Never replay a batch

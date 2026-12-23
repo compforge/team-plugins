@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { required } from '../loader/index.js'
-import type { Post } from './index.js'
+import { isMessageKind, type Message } from './message.js'
 import type { BoardOperation } from './store.js'
 
 export interface BoardQuery {
@@ -8,32 +8,34 @@ export interface BoardQuery {
   task?: string
   sender?: string
   role?: string
-  topic?: string
-  kind?: Post['kind']
+  key?: string
+  kind?: Message['kind']
   query?: string
   before?: string
   after?: string
   limit?: number
 }
-export type PostPreview = Omit<Post, 'input'> & { preview: string }
+export type MessagePreview = Pick<Message, 'id' | 'sender' | 'role' | 'createdAt' | 'kind' | 'key'> & {
+  preview: string
+}
 
 // Operations remain the sole copy of the original input. Keep a small, indexed
 // projection for paging, restoring member references and reading activity.
 const projection = `SELECT seq, json_extract(payload,'$.detail.id') AS id,
   json_extract(payload,'$.member') AS sender, json_extract(payload,'$.role') AS role,
-  json_extract(payload,'$.detail.topic') AS topic, json_extract(payload,'$.detail.kind') AS kind,
+  json_extract(payload,'$.detail.key') AS key, json_extract(payload,'$.detail.kind') AS kind,
   json_extract(payload,'$.time') AS createdAt,
-  substr(json_extract(payload,'$.detail.input.text'),1,121) AS preview,
-  json_remove(payload,'$.detail.input') AS activity
+  substr(json_extract(payload,'$.detail.content'),1,121) AS preview,
+  json_remove(payload,'$.detail.content') AS activity
   FROM operations WHERE json_extract(payload,'$.action')='publish'`
 
 export function indexPosts(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS posts (
-    seq INTEGER PRIMARY KEY, id TEXT UNIQUE, sender TEXT, role TEXT, topic TEXT, kind TEXT,
+    seq INTEGER PRIMARY KEY, id TEXT UNIQUE, sender TEXT, role TEXT, key TEXT, kind TEXT,
     createdAt TEXT, preview TEXT, activity TEXT);
     CREATE INDEX IF NOT EXISTS by_sender ON posts(sender,seq);
     CREATE INDEX IF NOT EXISTS by_role ON posts(role,seq);
-    CREATE INDEX IF NOT EXISTS by_topic ON posts(topic,seq);
+    CREATE INDEX IF NOT EXISTS by_key ON posts(key,seq);
     CREATE INDEX IF NOT EXISTS by_kind ON posts(kind,seq);
     CREATE INDEX IF NOT EXISTS goals ON operations(seq) WHERE json_extract(payload,'$.action') IN ('add','complete');
     CREATE TRIGGER IF NOT EXISTS index_post AFTER INSERT ON operations
@@ -49,11 +51,11 @@ export function operation(payload: unknown): BoardOperation {
 export function readPost(db: DatabaseSync, id: string) {
   const row = db.prepare('SELECT payload FROM posts JOIN operations USING(seq) WHERE id=?').get(id)
   if (!row) throw new Error('Unknown Board message')
-  return operation(row.payload).detail as Post
+  return operation(row.payload).detail as Message
 }
 
-type PostRow = PostPreview & { seq: number }
-const filters = ['sender', 'role', 'topic', 'kind'] as const
+type MessageRow = MessagePreview & { seq: number }
+const filters = ['sender', 'role', 'key', 'kind'] as const
 export function selectPosts(db: DatabaseSync, options: BoardQuery) {
   if (
     !options ||
@@ -69,8 +71,7 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
     throw new Error('Expected Board limit from 1 to 50')
   if (before !== undefined && after !== undefined)
     throw new Error('Use only one Board cursor: before or after')
-  if (options.kind !== undefined && options.kind !== 'progress' && options.kind !== 'collaboration')
-    throw new Error('Unknown Board kind')
+  if (options.kind !== undefined && !isMessageKind(options.kind)) throw new Error('Unknown Board kind')
   let cursor: number | undefined
   if (before !== undefined || after !== undefined) {
     const id = required(before !== undefined ? before : after, 'Board cursor')
@@ -86,11 +87,11 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
     params.push(required(options[key], key))
   }
   if (options.task !== undefined) {
-    clauses.push("json_extract(payload,'$.detail.input.task')=?")
+    clauses.push("json_extract(payload,'$.detail.task')=?")
     params.push(required(options.task, 'task'))
   }
   if (options.receiver !== undefined) {
-    clauses.push("EXISTS (SELECT 1 FROM json_each(payload,'$.detail.input.receivers') WHERE value=?)")
+    clauses.push("EXISTS (SELECT 1 FROM json_each(payload,'$.detail.receivers') WHERE value=?)")
     params.push(required(options.receiver, 'receiver'))
   }
   const needle = query === undefined ? undefined : required(query, 'query').toLowerCase()
@@ -108,17 +109,17 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
     const where = anchor === undefined ? '' : ascending ? ' AND seq>?' : ' AND seq<?'
     const order = ascending ? ' ASC' : ' DESC'
     const cap = needle ? '' : ' LIMIT ' + (limit + 1)
-    const statement = db.prepare(`SELECT seq,id,sender,role,kind,topic,createdAt,preview${detail}
+    const statement = db.prepare(`SELECT seq,id,sender,role,kind,key,createdAt,preview${detail}
       ${from}${where} ORDER BY seq${order}${cap}`)
     for (const { body, ...row } of statement.iterate(
       ...params,
       ...(anchor === undefined ? [] : [anchor]),
     )) {
-      if (!needle || String(body).toLowerCase().includes(needle)) yield row as PostRow
+      if (!needle || String(body).toLowerCase().includes(needle)) yield row as MessageRow
     }
   }
 
-  const rows: PostRow[] = []
+  const rows: MessageRow[] = []
   for (const row of matches(forward, cursor)) {
     rows.push(row)
     if (rows.length > limit) break
@@ -153,13 +154,14 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
   }
 
   function previews() {
-    const messages: PostPreview[] = []
+    const messages: MessagePreview[] = []
     let remaining = 8192 - 2
-    for (const { seq, preview, ...meta } of rows) {
+    for (const { seq, preview, key, ...meta } of rows) {
       if (messages.length === limit) break
       const chars = Array.from(preview)
       const post = {
         ...meta,
+        ...(key != null && { key }),
         preview: chars.length > 120 ? chars.slice(0, 120).join('') + '…' : chars.join(''),
       }
       remaining -= Buffer.byteLength(JSON.stringify(post)) + (messages.length ? 1 : 0)
@@ -183,7 +185,7 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
               ') ORDER BY seq',
           )
           .all(...seq)
-          .map((row) => operation(row.payload).detail as Post)
+          .map((row) => operation(row.payload).detail as Message)
       : []
     return {
       messages,

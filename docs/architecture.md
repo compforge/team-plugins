@@ -131,20 +131,24 @@ Only `content` is required. The binding supplies sender and role. The Board
 records the ID and time. Optional `task` keeps related work together. A
 `replyTo` defaults to the original sender and task. A single active task
 can supply the task label. When batching separate tasks, set it explicitly.
-`kind` defaults to `collaboration`. A plain `progress` update without a key,
-receivers or reply stays quiet. Questions and answers use ordinary messages.
+The [message types](../core/src/board/message.ts) share one format.
+`kind` defaults to `message`. Use `question` for a request for information
+and `answer` with a required `replyTo` for a response. A `progress` update
+without a key, receivers or reply stays quiet. All kinds follow the same
+delivery rules.
 Message keys carry no authority. Verify sender, scope and evidence.
 
 ### Who wakes on a post
+
+The [Reconciler](../core/src/runtime/reconcile.ts) checks recipients before
+publication. Once the Board has stored the message, it delivers references.
 
 1. Direct addresses work without watches. Main can start a new member
    by addressing it. Other members address existing members or `main`.
 2. `watch` on a role or the Leader matches the exact message key.
    A receiver in that role satisfies its watch. Deduplicate by member and
    exclude the sender. A capacity problem goes to Main.
-3. Make each message readable before delivering its reference. The runtime
-   reconciles pending work per member, coalescing wakeups. A heartbeat
-   can prompt a check of missed references.
+3. A [heartbeat](#heartbeat) can prompt a check for missed references.
 
 Codex checks each call against the active seat. DSH and ACP expose the
 tools available to the bound member. Only Main can change goals.
@@ -180,7 +184,9 @@ New names over the limit are rejected before queueing. Follow-ups, answers and
 [session recovery](sessions.md#recovering-one-member) retain the same identity.
 
 The first member assigned to a role is its default subscriber. When several
-members share the role, Teamwork first checks for a unique address in Main’s latest directed collaboration for that role and task. Otherwise it checks earlier collaboration posts on this
+members share the role, Teamwork first checks for a unique address in Main’s
+latest directed `message` for that role and task. Otherwise it checks earlier
+posts of kind `message` on this
 Board, including posts from previous activations. If exactly one member of
 that role published under the same `task`, the notice goes to that member. For example, a
 failed check on a UI patch goes back to its author even if the API developer
@@ -231,6 +237,17 @@ same code in brackets so text-only hosts preserve it.
 
 ### Dispatch
 
+A [Member](../core/src/runtime/member.ts) holds the address, identity and
+role declaration. Its inbox, heartbeat and active batch live in `MemberState`.
+At activation, Codex or DSH supplies the default native factory to a
+[RunnerRegistry](../core/src/runtime/runner.ts). ACP registers a factory for each
+role with a resolved external command. Each activation has its own registry.
+The Reconciler asks the registry for a fresh `Runner` per batch and calls
+`run()` once. The backend applies the execution settings, attaches the tools and
+[reuses a session when possible](sessions.md#recovering-one-member).
+The Runner finishes with that turn. The next turn gets a new Runner even
+when it resumes the same session.
+
 Each member has one queue and runs one batch at a time. Different members can
 work in parallel. Each idle member takes pending references together.
 A message arriving during a turn remains queued for the next turn,
@@ -272,7 +289,7 @@ prompt for `playbook_wait` and drops it after review. A timer cannot restart a s
 
 Independent assignments have no lifetime dispatch limit. Teamwork follows
 direct messages and watch notifications from a batch to its recipients. It counts the
-same author, topic and recipient along that path. Combining inputs takes
+same author, key and recipient along that path. Combining inputs takes
 the maximum count per edge and maximum depth across parents, so parallel
 requests do not add up to a cycle.
 

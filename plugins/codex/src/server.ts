@@ -7,6 +7,7 @@ import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
   PlaybookRun,
+  RunnerRegistry,
   journal,
   listBoards,
   discover,
@@ -19,6 +20,7 @@ import {
 } from '@compforge/teamwork'
 import {
   resolveHarnesses,
+  registerAcpRunners,
   memberSessions,
   boardTools,
   listenMcp,
@@ -73,24 +75,13 @@ class Activation {
     playbook: Playbook,
     goal: string,
     cwd: string,
-    readonly commands: Map<string, string[]>,
+    commands: Map<string, string[]>,
   ) {
     this.history = journal('codex', threadId)
     const host: Host = {
       cwd,
       observe: this.history.record,
-      run: async (role, input, signal, batchId, memberId) => {
-        const command = commands.get(role.id)
-        if (!command) return this.native!.dispatch(memberId, input, batchId)
-        const instructions =
-          guidance({ run, id: memberId }, skills(role)) +
-          '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Playbook. Report denied permissions or missing tools.'
-        try {
-          return await sessions.dispatch(run, memberId, command, cwd, input, instructions, signal)
-        } catch (error) {
-          throw new Error(diagnostic(error), { cause: error })
-        }
-      },
+      runners: new RunnerRegistry((turn) => this.native!.createRunner(turn)),
       notify: (text, kind) => {
         if (kind === 'heartbeat') this.heartbeat = text
         else this.notices.push(text)
@@ -102,6 +93,18 @@ class Activation {
     }
     const run = new PlaybookRun(playbook, goal, host, { harness: 'codex', session: threadId })
     this.run = run
+    registerAcpRunners(
+      host.runners,
+      commands,
+      run,
+      async ({ member: { id }, input, signal }, command, instructions) => {
+        try {
+          return await sessions.dispatch(run, id, command, cwd, input, instructions, signal)
+        } catch (error) {
+          throw new Error(diagnostic(error), { cause: error })
+        }
+      },
+    )
   }
 
   /** @spec Recover guidance for the current role, including temporary coverage, without reactivating. */

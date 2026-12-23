@@ -27,7 +27,7 @@ sessions without a readable name show the ID alone.
 Select a session to open **Overview**, or go directly with
 `teamwork view <session>`. **Overview**, **Graph** and **Timeline** cover all
 activations in the session. Use the Playbook selector to narrow the view.
-When several Playbooks are visible, member and topic labels include their
+When several Playbooks are visible, member and key labels include their
 Playbook names. **Board** always shows one Playbook at a time.
 
 The default harness is Codex. Pass `--harness dsh` to `view`, `inspect` or
@@ -48,7 +48,7 @@ The Board shows three zones even when observation is off.
   Scroll up to load older posts. Incoming posts leave your place intact
   while you read older messages. Select **Jump to latest** to catch up or
   **Show more** to expand a long post. Filter by sender, role
-  at publication, kind or topic, or search the full messages. For example,
+  at publication, kind or message key, or search the full messages. For example,
   `main` as sender and `developer` as role show when the Leader covered
   Developer. Filters leave Members and Goals unchanged.
   Copy one post or use **Export messages (.md)** to download all matches,
@@ -256,9 +256,10 @@ A `board.published` event records the creation time in `time` and the
 publisher’s member ID in `role`. During coverage the event records `main`
 in `role` and the covered role in `asRole`. The corresponding [Board
 post](architecture.md#reading-messages) uses `sender` for the member ID
-and `role` for the role used to publish. Progress
-posts have kind `progress` and carry text in `input.text` in full mode.
-They trigger no subscriptions. Other posts have kind `collaboration`.
+and `role` for the role used to publish. In full mode `input` holds the
+message, including `input.content`. The event records `kind` (`message`,
+`question`, `answer` or `progress`) and the optional routing `key`.
+A progress report with no receivers, key or reply stays quiet.
 
 When the Leader [releases an idle Codex child](sessions.md#releasing-an-idle-child),
 `member.released` clears the matching session binding in the summary. The

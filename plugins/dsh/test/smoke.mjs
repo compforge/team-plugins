@@ -41,7 +41,7 @@ try {
   const boards = listBoards('dsh')
   assert.equal(boards.length, 1)
   const board = readBoard('dsh', boards[0].session, 'patch-review')
-  assert.ok(board.messages.some((post) => post.topic === 'reviews.approved'))
+  assert.ok(board.messages.some((post) => post.key === 'reviews.approved'))
   console.log('DSH headless loaded the bundle and saved the completed review on its Board.')
 } finally {
   rmSync(workspace, { recursive: true, force: true })

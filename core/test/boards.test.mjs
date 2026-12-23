@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
+  RunnerRegistry,
   PlaybookRun,
   loadPlaybook,
   readBoard,
@@ -35,9 +36,11 @@ afterEach(() => {
 const host = {
   log() {},
   notify() {},
-  async run() {
-    throw Error('Unexpected dispatch')
-  },
+  runners: new RunnerRegistry(() => ({
+    async run() {
+      throw Error('Unexpected dispatch')
+    },
+  })),
 }
 const snapshot = () => readBoard(scope.harness, scope.session, playbook.name)
 
@@ -45,11 +48,13 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   const deliveries = []
   const runtime = {
     ...host,
-    async run(_role, _input, _signal, _batch, id) {
-      deliveries.push(id)
-      run.received(id)
-      return 'private result'
-    },
+    runners: new RunnerRegistry(({ member: { id } }) => ({
+      async run() {
+        deliveries.push(id)
+        run.received(id)
+        return 'private result'
+      },
+    })),
   }
   let run = new PlaybookRun(playbook, 'Check dates', runtime, scope)
   const first = run.id
@@ -252,10 +257,12 @@ test('pages retain sender and acting role across activation and omit unrelated b
     'Check reports',
     {
       ...host,
-      async run(_role, _input, _signal, _batch, id) {
-        run.received(id)
-        return 'ok'
-      },
+      runners: new RunnerRegistry(({ member: { id } }) => ({
+        async run() {
+          run.received(id)
+          return 'ok'
+        },
+      })),
     },
     scope,
   )
@@ -297,7 +304,7 @@ test('pages retain sender and acting role across activation and omit unrelated b
     assert.ok(!('messages' in activity))
     assert.deepEqual(
       activity.history.filter((op) => op.action === 'publish').map((op) => op.detail),
-      all.messages.map(({ input, ...metadata }) => metadata),
+      all.messages.map(({ content, ...metadata }) => metadata),
     )
     const filter = { role: 'developer', query: 'checked', limit: 1 }
     const newest = page(filter)
@@ -308,7 +315,7 @@ test('pages retain sender and acting role across activation and omit unrelated b
     assert.equal(newest.matched, 2)
     assert.deepEqual(newest.senders, [api, 'main'])
     assert.deepEqual(newest.roles, ['developer', 'leader'])
-    assert.deepEqual(newest.topics, ['', 'changes.ready'])
+    assert.deepEqual(newest.keys, ['changes.ready'])
     const previous = page({ ...filter, before: newest.before })
     assert.deepEqual(previous.messages, [patch])
     assert.equal(previous.before, undefined)
@@ -360,10 +367,10 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
       '--input-type=module',
       '-e',
       `
-    import {loadPlaybook,PlaybookRun} from '${new URL('../dist/index.js', import.meta.url).href}'
+    import {loadPlaybook,PlaybookRun,RunnerRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
     const pb = await loadPlaybook(${JSON.stringify(definition)})
     pb.roles.get('developer').config={harness:'codex',model:'test'}
-    const run = new PlaybookRun(pb,'Original',{cwd:'/project',log(){},notify(){},async run(){}},${JSON.stringify(scope)})
+    const run = new PlaybookRun(pb,'Original',{cwd:'/project',log(){},notify(){},runners:new RunnerRegistry(()=>({run: async()=>{}}))},${JSON.stringify(scope)})
     for (const name of ['api','ui']) run.bound(run.sendMessage('main',{content:'old task',receivers:['developer@'+name]}).receivers[0],'acp','private-'+name)
     process.exit(0)
   `,

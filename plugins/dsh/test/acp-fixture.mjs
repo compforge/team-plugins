@@ -42,7 +42,8 @@ async function handle(method, params) {
     const [message] = (await call('read_msgs', { ids: [id] })).messages
     const input = raw + ' ' + message.content
     if (message.content === 'inspect') {
-      await call('send_msg', { replyTo: message.id, content: 'checked' })
+      assert.equal(message.kind, 'question')
+      await call('send_msg', { kind: 'answer', replyTo: message.id, content: 'checked' })
       return { stopReason: 'end_turn' }
     }
     if (!revision) assert.match(input, /You are developer/)

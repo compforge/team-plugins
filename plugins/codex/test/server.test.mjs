@@ -5,7 +5,7 @@ import { nativeMembers } from '../dist/native.js'
 import { connect as socketConnect } from 'node:net'
 import { setImmediate as tick } from 'node:timers/promises'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { PlaybookRun, loadPlaybook, summarize } from '@compforge/teamwork'
+import { RunnerRegistry, PlaybookRun, loadPlaybook, summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -303,12 +303,15 @@ test(
     assert.match(work.input, /read_msgs/)
     const {
       message: { id: questionId },
-    } = await dev('send_msg', { receivers: ['main'], content: 'Which delimiter?' })
+    } = await dev('send_msg', { receivers: ['main'], kind: 'question', content: 'Which delimiter?' })
     assert.ok((await call('playbook_wait')).notices.some((n) => n.includes(questionId)))
-    await call('send_msg', { replyTo: questionId, content: 'comma' })
+    await assert.rejects(call('send_msg', { kind: 'answer', content: 'invalid' }), /replyTo/)
+    await call('send_msg', { kind: 'answer', replyTo: questionId, content: 'comma' })
     const answer = await dev('playbook_next', { batch: work.batch, result: 'asked' })
     assert.ok(
-      answer.input.includes((await call('read_msgs', { receiver: 'developer' })).messages.at(-1).id),
+      answer.input.includes(
+        (await call('read_msgs', { receiver: 'developer', kind: 'answer' })).messages.at(-1).id,
+      ),
     )
     await assert.rejects(
       dev('playbook_next', { batch: work.batch, result: 'duplicate' }),
@@ -392,7 +395,7 @@ test(
       [work.batch, answer.batch, first.batch, fix.batch, second.batch],
     )
     assert.ok(original.batches.every((b) => b.received && b.outcome === 'completed'))
-    const patch = events.find((e) => e.type === 'board.published' && e.input.text === 'patch A')
+    const patch = events.find((e) => e.type === 'board.published' && e.input.content === 'patch A')
     assert.equal(patch.batchId, answer.batch)
     assert.equal(original.batches[2].triggers[0].postId, patch.postId)
     assert.equal(events.filter((e) => e.type === 'member.completed').length, 5)
@@ -425,7 +428,7 @@ test(
       }
     })
     const host = {
-      run: (role, input, signal, batch, id) => native.dispatch(id, input, batch),
+      runners: new RunnerRegistry((turn) => native.createRunner(turn)),
       notify() {},
       log() {},
       observe(e) {
@@ -533,13 +536,13 @@ test('Progress is scoped to the bound author and cannot dispatch a native child'
   assert.equal(messages.length, 1)
   assert.equal(messages[0].id, report.message.id)
   assert.match(messages[0].preview, /Checking implementation/)
-  assert.ok(!('input' in messages[0]))
+  assert.ok(!('content' in messages[0]))
   assert.deepEqual(
     (await child.call('read_msgs', { role: 'developer', query: 'Checking' })).messages,
     messages,
   )
   assert.deepEqual((await call('read_msgs', { ids: [messages[0].id] })).messages[0], report.message)
-  assert.equal((await call('read_msgs', { kind: 'collaboration' })).messages.length, 1)
+  assert.equal((await call('read_msgs', { kind: 'message' })).messages.length, 1)
   const status = await call('playbook_wait', { seconds: 0 })
   assert.deepEqual(status.notices, [])
   assert.deepEqual(
@@ -1485,9 +1488,9 @@ test('Codex 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t)
   host.harnesses.script[1] = fileURLToPath(new URL('../../dsh/test/acp-fixture.mjs', import.meta.url))
   writeFileSync(config, JSON.stringify(host))
   await call('playbook_activate', activate)
-  await call('send_msg', { receivers: ['developer'], content: 'inspect' })
+  await call('send_msg', { receivers: ['developer'], kind: 'question', content: 'inspect' })
   const result = await call('playbook_wait')
-  const { messages } = await call('read_msgs', { receiver: 'main' })
+  const { messages } = await call('read_msgs', { receiver: 'main', kind: 'answer' })
   assert.equal(messages[0]?.preview, 'checked', JSON.stringify(result))
   await call('playbook_exit')
 })

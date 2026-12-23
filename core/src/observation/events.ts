@@ -1,4 +1,4 @@
-import type { Post } from '../board/index.js'
+import type { Message } from '../board/message.js'
 import { createHash } from 'node:crypto'
 import type { RoleConfig, Playbook } from '../loader/index.js'
 
@@ -6,7 +6,7 @@ export interface MessageTrigger {
   kind: 'direct' | 'subscription'
   postId: string
   by: string
-  topic: string
+  key?: string
 }
 export type Trigger = MessageTrigger | { kind: 'heartbeat'; postIds: string[] }
 
@@ -41,11 +41,11 @@ export type Observation =
   | {
       type: 'board.published'
       role: string
-      kind: 'progress' | 'collaboration'
+      kind: Message['kind']
       postId: string
       asRole?: string
-      topic: string
-      input?: Post['input']
+      key?: string
+      input?: Message
       subscribers: string[]
       batchId?: string
     }
@@ -77,7 +77,7 @@ export type Observation =
       loopId: string
       from: string
       to: string
-      topic: string
+      key?: string
       postId: string
       repetitions: number
       depth: number

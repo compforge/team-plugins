@@ -1,5 +1,5 @@
 import { PlaybookError } from '../errors.js'
-import { randomUUID } from 'node:crypto'
+import { createMessage, type Message, type MessageInput } from './message.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
 import type { BoardStore } from './store.js'
 import type { BoardQuery } from './messages.js'
@@ -34,14 +34,9 @@ export interface Goal {
   createdAt: string
 }
 
-export interface Post {
-  kind: 'progress' | 'collaboration'
-  createdAt: string
-  id: string
-  topic: string
-  sender: string
-  role: string
-  input: { text: string; receivers?: string[]; task?: string; replyTo?: string }
+// A publication is visible to readers before any recipient can run.
+export interface MessageRouter {
+  plan(message: Message): { subscribers: string[]; deliver(): void }
 }
 
 /**
@@ -53,31 +48,22 @@ export class Board {
   readonly maxGoals: number
   private readonly openGoals: Goal[] = []
   private lastGoalTime = -1
-  private readonly topics = new Map<string, Set<Role>>()
   constructor(
-    private playbook: Playbook,
+    playbook: Playbook,
     private store: BoardStore,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
-    private subscriber: (role: Role, post?: Post) => string | undefined,
-    private reserveSubscribers: (missing: Role[]) => void,
-    private deliver: (id: string, post: Post, roles: string[]) => void,
+    private router: MessageRouter,
     private record: (
       event: Extract<
         Observation,
         { type: 'board.published' | 'board.read' | 'board.goal_added' | 'board.goal_completed' }
       >,
       time?: string,
-      detail?: Goal | Post,
+      detail?: Goal | Message,
     ) => void,
   ) {
     this.maxGoals = playbook.config.maxGoals ?? 5
-    const roles = [playbook.leader, ...playbook.roles.values()]
-    for (const role of roles)
-      for (const topic of role.watch) {
-        if (!this.topics.has(topic)) this.topics.set(topic, new Set())
-        this.topics.get(topic)!.add(role)
-      }
   }
 
   members(id: string) {
@@ -125,73 +111,29 @@ export class Board {
     return completed
   }
 
-  message(id: string, key: string | undefined, input: Post['input']) {
-    const post = this.post(id, this.role(id), 'collaboration', key ?? '', input)
-    return this.route(post)
-  }
-
-  private route(post: Post) {
-    const receivers = post.input.receivers ?? []
-    const { sender: id } = post
-    const roles = [...(this.topics.get(post.topic) ?? [])]
-    this.reserveSubscribers(roles.filter((role) => !this.subscriber(role)))
-    // A Leader can receive the same post on behalf of several roles, excluding only the authoring role.
-    const recipients = new Map<string, string[]>()
-    for (const receiver of receivers) if (receiver !== id) recipients.set(receiver, [])
-    for (const target of roles) {
-      // A direct address already satisfies a watch for the same role.
-      if (receivers.some((receiver) => this.role(receiver) === target)) continue
-      const recipient = this.subscriber(target, post) ?? 'main'
-      if (recipient === id) {
-        if (target === this.role(id)) continue
-        // A missing specialist still needs a capacity notice, even on a Main-authored post.
-        if (id !== 'main' || target === this.playbook.leader) continue
-      }
-      const matches = recipients.get(recipient) ?? []
-      matches.push(target.id)
-      recipients.set(recipient, matches)
-    }
-    this.append(post, [...recipients.keys()])
-    for (const [recipient, roles] of recipients) this.deliver(recipient, post, roles)
-    return structuredClone(post)
-  }
-
-  /** @spec Unaddressed progress is quiet. In 0.4 the envelope alone controls delivery. */
-  report(id: string, text: string, metadata: Omit<Post['input'], 'text'> = {}, key?: string) {
-    const post = this.post(id, this.role(id), 'progress', key ?? '', {
-      ...metadata,
-      text: required(text, 'text'),
-    })
-    return this.route(post)
-  }
-
-  private post(id: string, role: Role, kind: Post['kind'], topic: string, input: Post['input']): Post {
-    return {
-      id: randomUUID(),
-      sender: id,
-      role: role.id,
-      kind,
-      createdAt: new Date().toISOString(),
-      topic,
-      input: structuredClone(input),
-    }
-  }
-
-  private append(post: Post, subscribers: string[]) {
+  publish(id: string, input: MessageInput, activeTask?: string) {
+    const message = createMessage(id, this.role(id).id, input, (ref) => this.store.read(ref), activeTask)
+    const { subscribers, deliver } = this.router.plan(message)
     this.record(
       {
         type: 'board.published',
-        kind: post.kind,
-        role: post.sender,
-        asRole: post.sender === 'main' && post.role !== 'leader' ? post.role : undefined,
-        postId: post.id,
-        topic: post.topic,
-        input: post.input,
+        kind: message.kind,
+        role: id,
+        asRole: id === 'main' && message.role !== 'leader' ? message.role : undefined,
+        postId: message.id,
+        key: message.key,
+        input: message,
         subscribers,
       },
-      post.createdAt,
-      post,
+      message.createdAt,
+      message,
     )
+    deliver()
+    return message
+  }
+
+  report(id: string, text: string) {
+    return this.publish(id, { kind: 'progress', content: text })
   }
 
   read(id: string, message: string) {
@@ -201,15 +143,6 @@ export class Board {
     return post
   }
 
-  subscriptions(id: string) {
-    const role = this.role(id)
-    if (id !== 'main') return this.subscriber(role) === id ? [...role.watch] : []
-    const subscriptions = []
-    for (const [topic, roles] of this.topics)
-      if ([...roles].some((target) => this.subscriber(target) === id)) subscriptions.push(topic)
-    return subscriptions
-  }
-
   /**
    * @spec Board queries return chronological previews. Before and after are exclusive
    * post IDs in publication order, independent of timestamps and current role changes.
@@ -217,7 +150,7 @@ export class Board {
    * @link docs/architecture.md#board-contract
    */
   list(id: string, options: BoardQuery = {}) {
-    const subscriptions = this.subscriptions(id)
+    this.role(id)
     const { query } = options
     const page = this.store.list(options)
     this.record({
@@ -226,6 +159,6 @@ export class Board {
       via: query === undefined ? 'list' : 'search',
       postIds: page.messages.map((m) => m.id),
     })
-    return { topics: [...this.topics.keys()], subscriptions, ...page }
+    return page
   }
 }

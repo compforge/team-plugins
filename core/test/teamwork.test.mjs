@@ -11,6 +11,7 @@ import {
   delegationDisabled,
   guidance,
   PlaybookError,
+  RunnerRegistry,
   PlaybookRun,
   executionConfig,
   roleConfig,
@@ -34,10 +35,12 @@ async function setup(t, execute = async () => 'done', definition) {
     notices = []
   const playbook = definition ?? (await loadPlaybook(example))
   const run = new PlaybookRun(playbook, 'Goal', {
-    run: (role, input, signal, batch, id) => {
-      calls.push({ id, input, signal })
-      return execute(role, input, signal)
-    },
+    runners: new RunnerRegistry(({ member: { role, id }, input, signal }) => ({
+      run() {
+        calls.push({ id, input, signal })
+        return execute(role, input, signal)
+      },
+    })),
     observe: (event) => events.push(event),
     notify: (text) => notices.push(text),
     log() {},
@@ -59,12 +62,14 @@ test('named members reuse their declaration, serialize independently and retain 
     turns = []
   const playbook = await loadPlaybook(example)
   const run = new PlaybookRun(playbook, 'Goal', {
-    run(role, input, signal, batchId, id) {
-      const turn = Promise.withResolvers()
-      calls.push({ id, role, input, batchId })
-      turns.push(turn)
-      return turn.promise
-    },
+    runners: new RunnerRegistry(({ member: { role, id }, input, signal, batchId }) => ({
+      run() {
+        const turn = Promise.withResolvers()
+        calls.push({ id, role, input, batchId })
+        turns.push(turn)
+        return turn.promise
+      },
+    })),
     notify(text) {
       notices.push(text)
     },
@@ -89,7 +94,7 @@ test('named members reuse their declaration, serialize independently and retain 
     calls.map((c) => c.id),
     [api, ui],
   )
-  assert.deepEqual(run.board.list(ui).subscriptions, [])
+  assert.deepEqual(run.subscriptions(ui), [])
   run.sendMessage('main', { content: 'C', receivers: ['developer@api'] })
   run.fault(api, 'stalled')
   turns[0].reject(new Error('stalled'))
@@ -282,8 +287,8 @@ test('the first named member owns subscriptions with and without a cap', async (
       )
     const author = run.sendMessage('main', { content: 'write', receivers: ['developer@api'] })
       .receivers[0]
-    assert.deepEqual(run.board.list(first).subscriptions, ['changes.ready'])
-    assert.deepEqual(run.board.list(second).subscriptions, [])
+    assert.deepEqual(run.subscriptions(first), ['changes.ready'])
+    assert.deepEqual(run.subscriptions(second), [])
     assert.match(guidance({ run, id: first }, ''), /Board wakeups: changes.ready/)
     assert.doesNotMatch(guidance({ run, id: second }, ''), /Board wakeups/)
     const post = run.sendMessage(author, { key: 'changes.ready', content: 'patch' })
@@ -321,7 +326,7 @@ test('a post reaches existing subscribers and leaves scarce slots for the Leader
     calls.map((call) => call.id),
     ['existing'],
   )
-  assert.equal(run.board.read('main', post.id).input.text, 'patch')
+  assert.equal(run.board.read('main', post.id).content, 'patch')
   const matching = notices.filter((notice) => notice.includes(post.id))
   assert.equal(matching.length, 1)
   assert.match(matching[0], /Matching roles: leader, reviewer, verifier/)
@@ -422,14 +427,14 @@ test('temporary coverage ends on return and never steals an assigned subscriptio
   await assign('developer')
   assert.throws(() => run.cover('missing'), { code: 'UNKNOWN_ROLE' })
   run.cover('reviewer', 'Reviewer unavailable')
-  assert.deepEqual(run.board.list('main').subscriptions, ['reviews.approved', 'changes.ready'])
+  assert.deepEqual(run.subscriptions('main'), ['reviews.approved', 'changes.ready'])
   const publish = () => run.sendMessage('developer', { key: 'changes.ready', content: 'patch' })
   publish()
   await tick()
   assert.match(notices.shift(), /Matching roles: reviewer/)
   assert.deepEqual(calls, [])
   run.cover('leader')
-  assert.deepEqual(run.board.list('main').subscriptions, ['reviews.approved'])
+  assert.deepEqual(run.subscriptions('main'), ['reviews.approved'])
   const post = publish()
   await tick()
   assert.equal(calls[0].id, 'reviewer')
@@ -438,7 +443,7 @@ test('temporary coverage ends on return and never steals an assigned subscriptio
   publish()
   await tick()
   assert.equal(calls[1].id, 'reviewer')
-  assert.deepEqual(run.board.list('main').subscriptions, ['reviews.approved'])
+  assert.deepEqual(run.subscriptions('main'), ['reviews.approved'])
   run.close()
   assert.throws(() => run.cover('leader'), /abort/i)
 })
@@ -693,7 +698,7 @@ test('read shared messages without side effects and reject empty content', async
   post.content = 'changed'
   const result = b.list('main', { query: 'original' })
   assert.equal(result.messages[0].preview, 'Original wording')
-  assert.equal(b.read('developer', post.id).input.text, 'Original wording')
+  assert.equal(b.read('developer', post.id).content, 'Original wording')
   assert.equal('input' in result.messages[0], false)
   for (let i = 0; i < 30; i++) run.sendMessage('reviewer', { content: 'item ' + i })
   const first = b.list('main')
@@ -717,7 +722,7 @@ test('only exact subscribers wake and busy members keep every message reference'
   await tick()
   assert.equal(calls.length, 1)
   assert.ok(calls[0].input.includes(first.id))
-  assert.equal(run.board.read('reviewer', first.id).input.text, 'A')
+  assert.equal(run.board.read('reviewer', first.id).content, 'A')
   const second = publish('B'),
     third = publish('C')
   await tick()
@@ -788,11 +793,13 @@ test('a reply finds the matching publisher after reentry without replaying work'
   const host = {
     log() {},
     notify() {},
-    async run(_role, input, _signal, _batch, id) {
-      run.received(id)
-      calls.push({ id, input })
-      return 'done'
-    },
+    runners: new RunnerRegistry(({ input, member: { id } }) => ({
+      async run() {
+        run.received(id)
+        calls.push({ id, input })
+        return 'done'
+      },
+    })),
   }
   run = new PlaybookRun(playbook, 'Goal', host, scope)
   const api = run.sendMessage('main', { content: 'API', receivers: ['developer@api'] }).receivers[0]
@@ -906,9 +913,9 @@ test('a self-subscribed role excludes only the author and reads never wake membe
   const idle = states()
   const own = run.sendMessage(first, { key: 'reviews.approved', content: 'first' })
   run.board.read('main', own.id)
-  assert.deepEqual(run.board.list(first).subscriptions, reviewer.watch)
-  assert.deepEqual(run.board.list(second).subscriptions, [])
-  assert.deepEqual(run.board.list('main').subscriptions, ['reviews.approved'])
+  assert.deepEqual(run.subscriptions(first), reviewer.watch)
+  assert.deepEqual(run.subscriptions(second), [])
+  assert.deepEqual(run.subscriptions('main'), ['reviews.approved'])
   assert.throws(() => run.board.list('reviewer'), { code: 'UNKNOWN_MEMBER' })
   await tick()
   assert.deepEqual(states(), idle)
@@ -921,7 +928,7 @@ test('a self-subscribed role excludes only the author and reads never wake membe
   )
   assert.deepEqual(
     events
-      .filter((e) => e.type === 'board.published' && e.topic === 'reviews.approved')
+      .filter((e) => e.type === 'board.published' && e.key === 'reviews.approved')
       .map((e) => e.subscribers),
     [['main'], ['main', first]],
   )
@@ -1008,13 +1015,13 @@ test('progress is shared without wakeups, liveness and Board reads never replace
   const post = run.progress(id, batch, 'Checking tests')
   assert.equal(post.kind, 'progress')
   assert.equal(post.createdAt, run.board.members('main')[1].lastProgressAt)
-  assert.equal(post.input.text, 'Checking tests')
+  assert.equal(post.content, 'Checking tests')
   run.progress('main', undefined, 'Reviewing tests')
   assert.deepEqual(
     run.board.list('main', { query: 'tests', kind: 'progress', sender: id }).messages.map((m) => m.id),
     [post.id],
   )
-  assert.equal(run.board.list(id, { kind: 'collaboration' }).messages.length, 1)
+  assert.equal(run.board.list(id, { kind: 'message' }).messages.length, 1)
   assert.ok(
     events
       .filter((e) => e.type === 'board.published' && e.kind === 'progress')
@@ -1051,7 +1058,7 @@ test('a held notification preserves evidence and isolates other tasks, resume an
   const [held] = run.status().loops
   assert.equal(held.repetitions, 5)
   assert.equal(held.to, 'reviewer')
-  assert.equal(run.board.read('main', held.postId).kind, 'collaboration')
+  assert.equal(run.board.read('main', held.postId).kind, 'message')
   assert.equal(run.busy, false)
   t.mock.timers.tick(600_000)
   assert.equal(run.mainReminderDue, true)
@@ -1088,7 +1095,7 @@ test('fan-in never sums sibling edges, and a path of 20 distinct hops pauses', a
       guard.follow(
         trace,
         'worker' + i,
-        { kind: 'subscription', postId: 'p' + i, by: 'worker' + (i - 1), topic: 'next' },
+        { kind: 'subscription', postId: 'p' + i, by: 'worker' + (i - 1), key: 'next' },
         'notice',
       )
     const peers = Array.from({ length: 6 }, () => ({ trace: next() }))

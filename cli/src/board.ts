@@ -1,9 +1,11 @@
-import type { BoardSnapshot, Post } from '@compforge/teamwork'
+import type { BoardSnapshot, Message } from '@compforge/teamwork'
 
-export function fields(input: unknown): [string, unknown][] {
-  if (input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).length)
-    return Object.entries(input)
-  return [['Content', input]]
+export function fields(message: Message): [string, unknown][] {
+  const data: [string, unknown][] = [['content', message.content]]
+  if (message.receivers.length) data.push(['receivers', message.receivers])
+  if (message.task) data.push(['task', message.task])
+  if (message.replyTo) data.push(['replyTo', message.replyTo])
+  return data
 }
 
 // Literal fences preserve multiline values, including embedded Markdown and HTML.
@@ -23,7 +25,7 @@ const heading = (board: BoardSnapshot) => [
   '',
 ]
 
-export function messagesMarkdown(board: BoardSnapshot, messages: Post[], includeCurrent = false) {
+export function messagesMarkdown(board: BoardSnapshot, messages: Message[], includeCurrent = false) {
   const lines = heading(board)
   if (includeCurrent) {
     lines.push('## Members', '')
@@ -45,12 +47,12 @@ export function messagesMarkdown(board: BoardSnapshot, messages: Post[], include
   lines.push('## Messages', '')
   for (const e of messages) {
     lines.push(
-      '### ' + e.createdAt + ' · ' + e.sender + ' as ' + e.role + ' · ' + e.topic,
+      '### ' + e.createdAt + ' · ' + e.sender + ' as ' + e.role + (e.key ? ' · ' + e.key : ''),
       '',
       'Post ' + e.id + ' · ' + e.kind,
       '',
     )
-    for (const [name, value] of fields(e.input)) {
+    for (const [name, value] of fields(e)) {
       lines.push(
         '#### ' + name.replace(/[^a-zA-Z0-9 _-]/gu, (c) => '&#' + c.codePointAt(0) + ';'),
         '',

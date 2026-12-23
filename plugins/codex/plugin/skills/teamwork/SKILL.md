@@ -6,8 +6,9 @@ description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal thr
 ## Shared Board
 
 Follow the active definition. Use send_msg with content.
-Address members in receivers, publish a watched key, or use replyTo for
-a question or answer. Preserve task labels. Everyone can read messages.
+Address members in receivers or publish a watched key. Use kind question
+to ask and kind answer with replyTo to respond. A reply defaults to the
+original sender and task. Everyone can read messages.
 Read each original with read_msgs({ids:[...]}). Search by key, task,
 receiver, sender or query. Use read_goals and read_members for context.
 Check prior effects on heartbeat or reentry. Share quiet progress using

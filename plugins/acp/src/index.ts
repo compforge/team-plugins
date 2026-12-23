@@ -5,7 +5,13 @@ import {
   isAcpRuntimeError,
   type AcpSessionRecord,
 } from 'acpx/runtime'
-import type { PlaybookRun, Seat } from '@compforge/teamwork'
+import {
+  guidance,
+  type PlaybookRun,
+  type Seat,
+  type MemberTurn,
+  type RunnerRegistry,
+} from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
 export { resolveHarnesses } from './harnesses.js'
@@ -13,6 +19,31 @@ export { messageTools } from './messages.js'
 export { boardTools, output, memberOutput, listenMcp } from './mcp.js'
 
 class MemberError extends Error {}
+
+/** Resolve external roles at activation. The host retains its own execution and cancellation boundary. */
+export function registerAcpRunners(
+  runners: RunnerRegistry,
+  commands: ReadonlyMap<string, string[]>,
+  playbookRun: PlaybookRun,
+  dispatch: (turn: MemberTurn, command: string[], instructions: string) => Promise<string>,
+) {
+  for (const [roleId, command] of commands) {
+    runners.register(roleId, (turn) => ({
+      run() {
+        const { id, role } = turn.member
+        const skills = role.skills.length
+          ? 'Check your own skill catalog for ' +
+            role.skills.join(', ') +
+            '. Report unavailable skills to the Leader.'
+          : ''
+        const instructions =
+          guidance({ run: playbookRun, id }, skills) +
+          '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Playbook. Report denied permissions or missing tools.'
+        return dispatch(turn, command, instructions)
+      },
+    }))
+  }
+}
 
 async function connect(
   seat: Seat,

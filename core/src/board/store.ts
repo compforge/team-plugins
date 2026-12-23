@@ -2,7 +2,8 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import type { BoardMember, Goal, Post } from './index.js'
+import type { Message } from './message.js'
+import type { BoardMember, Goal } from './index.js'
 import { indexPosts, operation, readPost, selectPosts, type BoardQuery } from './messages.js'
 
 export interface BoardScope {
@@ -37,22 +38,18 @@ interface BoardState extends BoardInfo {
   goals: Goal[]
 }
 export interface BoardSnapshot extends BoardState {
-  messages: Post[]
+  messages: Message[]
   history: BoardOperation[]
 }
 export interface BoardPage extends BoardState {
-  messages: Post[]
+  messages: Message[]
   before?: string
   after?: string
   total: number
   matched: number
   senders: string[]
   roles: string[]
-  topics: string[]
-}
-
-export function identity(playbook: string, role: string, name: string) {
-  return [playbook, role, name].join('/')
+  keys: string[]
 }
 
 const segment = /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,159}$/
@@ -158,7 +155,7 @@ export function readBoard(harness: string, session: string, playbook: string): B
       .prepare('SELECT payload FROM operations ORDER BY seq')
       .all()
       .map((row) => operation(row.payload))
-    const messages = history.filter((op) => op.action === 'publish').map((op) => op.detail as Post)
+    const messages = history.filter((op) => op.action === 'publish').map((op) => op.detail as Message)
     return { ...board, history, messages }
   })
 }
@@ -192,9 +189,11 @@ export function readBoardPage(
   options: BoardQuery = {},
 ): BoardPage {
   return inspect(harness, session, playbook, (db, board) => {
-    const choices = (key: 'sender' | 'role' | 'topic') =>
+    const choices = (key: 'sender' | 'role' | 'key') =>
       db
-        .prepare('SELECT DISTINCT ' + key + ' AS value FROM posts ORDER BY value')
+        .prepare(
+          'SELECT DISTINCT ' + key + ' AS value FROM posts WHERE value IS NOT NULL ORDER BY value',
+        )
         .all()
         .map((row) => String(row.value))
     return {
@@ -203,7 +202,7 @@ export function readBoardPage(
       total: totalPosts(db),
       senders: choices('sender'),
       roles: choices('role'),
-      topics: choices('topic'),
+      keys: choices('key'),
     }
   })
 }
@@ -275,9 +274,9 @@ export class BoardStore {
     this.sessions = sessions
     const latest = this.db
       .prepare(
-        'SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind)',
+        "SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind='progress')",
       )
-      .all() as Pick<Post, 'sender' | 'kind' | 'id'>[]
+      .all() as Pick<Message, 'sender' | 'kind' | 'id'>[]
     return { ...board, lastGoalTime, latest }
   }
 
@@ -286,12 +285,12 @@ export class BoardStore {
   assigned(role: string, task: string) {
     const row = this.db
       .prepare(
-        `SELECT json_extract(payload,'$.detail.input.receivers') AS ids
+        `SELECT json_extract(payload,'$.detail.receivers') AS ids
          FROM posts JOIN operations USING(seq)
-         WHERE sender='main' AND kind='collaboration'
-           AND json_extract(payload,'$.detail.input.task')=?
-           AND json_type(payload,'$.detail.input.receivers')='array'
-           AND EXISTS (SELECT 1 FROM json_each(payload,'$.detail.input.receivers')
+         WHERE sender='main' AND kind='message'
+           AND json_extract(payload,'$.detail.task')=?
+           AND json_type(payload,'$.detail.receivers')='array'
+           AND EXISTS (SELECT 1 FROM json_each(payload,'$.detail.receivers')
                        WHERE value=? OR instr(value,? || '@')=1)
          ORDER BY seq DESC LIMIT 1`,
       )
@@ -308,8 +307,8 @@ export class BoardStore {
     const authors = this.db
       .prepare(
         `SELECT DISTINCT sender FROM posts JOIN operations USING(seq)
-         WHERE role=? AND kind='collaboration' AND sender!='main'
-           AND json_extract(payload,'$.detail.input.task')=?
+         WHERE role=? AND kind='message' AND sender!='main'
+           AND json_extract(payload,'$.detail.task')=?
          LIMIT 2`,
       )
       .all(role, task)

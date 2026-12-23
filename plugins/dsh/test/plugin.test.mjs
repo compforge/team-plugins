@@ -280,7 +280,7 @@ for (const scope of ['Playbook', 'role']) {
       assert.equal(messages.length, 1)
       assert.equal(messages[0].id, update.id)
       assert.match(messages[0].preview, /Reviewing candidate/)
-      assert.ok(!('input' in messages[0]))
+      assert.ok(!('content' in messages[0]))
       assert.deepEqual(
         (await invoke('read_msgs', { ...filters, query: 'candidate' })).messages,
         messages,
@@ -401,7 +401,7 @@ test('The DSH Leader can resume one held handoff exactly once', { timeout: 15000
   const invoke = async (name, args = {}) =>
     JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
   const [loop] = (await invoke('playbook_status')).loops
-  assert.equal(loop.topic, 'changes.ready')
+  assert.equal(loop.key, 'changes.ready')
   assert.equal(ids.length, 9)
   const resume = () => invoke('playbook_resolve_loop', { id: loop.id, action: 'resume' })
   assert.deepEqual((await resume()).loops, [])
@@ -719,11 +719,12 @@ test('DSH 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t) =
   assert.ok(!tools().includes('playbook_delegate'))
   const { message } = await invoke('send_msg', {
     receivers: ['developer'],
+    kind: 'question',
     content: 'inspect',
   })
   await new Promise((resolve) => setImmediate(resolve))
   await settle()
-  const { messages } = await invoke('read_msgs', { receiver: 'main' })
+  const { messages } = await invoke('read_msgs', { receiver: 'main', kind: 'answer' })
   assert.equal(messages[0]?.preview, 'checked', JSON.stringify(await invoke('playbook_status')))
   assert.equal((await invoke('read_msgs', { ids: [messages[0].id] })).messages[0].replyTo, message.id)
   await invoke('playbook_exit')

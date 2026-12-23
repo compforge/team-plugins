@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
-import { loadPlaybook, PlaybookRun, guidance } from '../dist/index.js'
+import { loadPlaybook, RunnerRegistry, PlaybookRun, guidance } from '../dist/index.js'
 
 async function team(t, work = async () => 'ok', configure = () => {}) {
   const playbook = await loadPlaybook({
@@ -14,11 +14,13 @@ async function team(t, work = async () => 'ok', configure = () => {}) {
     notices = [],
     events = []
   const run = new PlaybookRun(playbook, 'ship', {
-    run: async (role, input, signal, batch, id) => {
-      calls.push({ id, input })
-      run.received(id)
-      return work(id, input)
-    },
+    runners: new RunnerRegistry(({ member: { id }, input }) => ({
+      async run() {
+        calls.push({ id, input })
+        run.received(id)
+        return work(id, input)
+      },
+    })),
     notify: (text) => notices.push(text),
     observe: (e) => events.push(e),
     log() {},
@@ -193,4 +195,94 @@ test('resuming a held direct reply preserves its trigger and task', async (t) =>
   const queued = events.findLast((e) => e.type === 'member.queued')
   assert.equal(queued.trigger.kind, 'direct')
   assert.equal(queued.trigger.postId, held.postId)
+})
+
+test('message kinds describe shared content and answers reference a stored message', async (t) => {
+  const { run, calls } = await team(t)
+  const post = run.sendMessage('main', { content: 'background' })
+  assert.equal(post.kind, 'message')
+  const original = run.readMessage('main', post.id)
+  assert.equal(original.content, 'background')
+  assert.ok(!('input' in original))
+  assert.ok(!('key' in original))
+  const invalid = { kind: 'answer', content: 'no', receivers: ['developer@api'] }
+  assert.throws(() => run.sendMessage('main', invalid), /replyTo/)
+  assert.throws(
+    () => run.sendMessage('main', { ...invalid, replyTo: 'missing' }),
+    /Unknown Board message/,
+  )
+  assert.equal(run.status().members.length, 1)
+  assert.equal(run.board.list('main').messages.length, 1)
+  const q = run.sendMessage('main', {
+    kind: 'question',
+    content: 'Which format?',
+    task: 'export',
+    receivers: ['developer@api'],
+  })
+  await tick()
+  assert.equal(calls.length, 1)
+  const answer = run.sendMessage('developer@api', { kind: 'answer', replyTo: q.id, content: 'CSV' })
+  assert.deepEqual(answer.receivers, ['main'])
+  assert.equal(answer.task, 'export')
+  assert.equal(run.readMessage('main', answer.id).replyTo, q.id)
+  for (const m of [q, answer])
+    assert.deepEqual(
+      run.board.list('main', { kind: m.kind }).messages.map((p) => p.id),
+      [m.id],
+    )
+})
+
+test('one stable member gets a fresh backend runner for each queued batch', async (t) => {
+  const playbook = await loadPlaybook({
+    name: 'patch-review',
+    source: 'project',
+    directory: 'examples/patch-review',
+  })
+  const role = playbook.roles.get('developer')
+  const gate = Promise.withResolvers()
+  const turns = []
+  const executions = []
+  const runners = new RunnerRegistry(() => ({
+    run: async () => {
+      executions.push('native')
+      return 'ok'
+    },
+  }))
+  runners.register('developer', (turn) => {
+    turns.push(turn)
+    return {
+      async run() {
+        executions.push(turn.batchId)
+        run.received(turn.member.id)
+        if (turn === turns[0]) await gate.promise
+        return 'ok'
+      },
+    }
+  })
+  const run = new PlaybookRun(playbook, 'ship', {
+    runners,
+    notify() {},
+    log() {},
+  })
+  t.after(() => run.close())
+  const send = (content) => run.sendMessage('main', { content, receivers: ['developer@api'] })
+  send('first')
+  await tick()
+  const second = send('second')
+  await tick()
+  assert.equal(turns.length, 1)
+  gate.resolve()
+  await tick()
+  assert.equal(turns.length, 2)
+  const [a, b] = turns
+  assert.equal(a.member, b.member)
+  assert.equal(a.member.identity, 'patch-review/developer/api')
+  assert.equal(a.member.role, role)
+  assert.ok(Object.isFrozen(a.member))
+  assert.notEqual(a.batchId, b.batchId)
+  assert.ok(b.input.includes(second.id))
+  run.sendMessage('main', { receivers: ['reviewer'], content: 'review' })
+  await tick()
+  assert.deepEqual(executions, [a.batchId, b.batchId, 'native'])
+  assert.equal(run.busy, false)
 })

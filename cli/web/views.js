@@ -26,7 +26,7 @@ export function overview({ groups, label, events, batches, delegation, openTime,
   metrics(
     ['Members', members, 'Joined across Playbooks'],
     ['Open goals', boards.length ? goals.length : '—', boards.length + ' saved Boards'],
-    ['Messages', groups.reduce((n, g) => n + g.posts.length, 0), 'Progress and collaboration'],
+    ['Messages', groups.reduce((n, g) => n + g.posts.length, 0), 'Shared messages'],
     [
       'Dispatches',
       recorded ? batches.length : '—',
@@ -133,10 +133,10 @@ export function overview({ groups, label, events, batches, delegation, openTime,
     panel(
       'Paused chains',
       table(
-        ['From', 'Topic', 'To', 'Repetitions', 'Depth', 'Post', 'Loop'],
+        ['From', 'Key', 'To', 'Repetitions', 'Depth', 'Post', 'Loop'],
         loops.map(({ g, loop }) => [
           role(label(g, loop.from)),
-          loop.topic,
+          loop.key ?? '—',
           role(label(g, loop.to)),
           loop.repetitions,
           loop.depth,
@@ -271,10 +271,10 @@ function routes(r, events, posts, board) {
   if (board) {
     for (const p of posts) {
       const ref = { postId: p.postId, time: p.time }
-      add(p.role, p.topic, 'Published', ref)
-      for (const reader of p.readers) add(p.topic, reader, 'Read', ref)
+      add(p.role, p.key ?? 'Unkeyed', 'Published', ref)
+      for (const reader of p.readers) add(p.key ?? 'Unkeyed', reader, 'Read', ref)
       for (const b of p.batches)
-        add(p.topic, b.role, 'Dispatched', {
+        add(p.key ?? 'Unkeyed', b.role, 'Dispatched', {
           ...ref,
           batchId: b.batchId,
         })
@@ -290,7 +290,7 @@ function routes(r, events, posts, board) {
           b.role,
           t.kind,
           { ...t, batchId: b.batchId, time: b.started },
-          t.topic,
+          t.key,
         )
     for (const e of events) {
       if (e.type === 'leader.action')
@@ -308,7 +308,8 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
   const topics = new Map()
   const all = modes.map((_, i) =>
     groups.flatMap((g) => {
-      for (const p of g.posts) topics.set(label(g, p.topic), { group: g, topic: p.topic })
+      for (const p of g.posts)
+        topics.set(label(g, p.key ?? 'Unkeyed'), { group: g, topic: p.key, postId: p.id })
       return routes(g, g.events, g.posts, i).map((e) => ({
         ...e,
         group: g,
@@ -387,8 +388,8 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
     if (e.kind === 'Declared' && !declarations.has(e.from)) declarations.set(e.from, row)
     for (const t of e.traces) {
       const links = el('div', 'row foot', small(t.time ? date(t.time) : 'Playbook definition'))
-      const topic = t.topic ?? e.topic
-      if (t.postId || e.group.posts.some((p) => p.topic === topic))
+      const topic = t.key ?? e.topic
+      if (t.postId || e.group.posts.some((p) => (p.key ?? 'Unkeyed') === topic))
         links.append(
           button(t.postId ? 'Post ' + short(t.postId) : topic, () =>
             openBoard(e.group, t.postId ?? '', undefined, t.postId ? undefined : topic),
@@ -428,7 +429,10 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
       )
       interactive(rect, declaredOnly ? id + ' · No recorded posts' : id, () => {
         if (!topic) return openTime(null, '', id)
-        if (!declaredOnly) return openBoard(topics.get(id).group, '', undefined, topics.get(id).topic)
+        if (!declaredOnly) {
+          const item = topics.get(id)
+          return openBoard(item.group, item.topic ? '' : item.postId, undefined, item.topic)
+        }
         const row = declarations.get(id)
         row.open = true
         row.scrollIntoView({ block: 'nearest' })
@@ -444,18 +448,21 @@ function coverSummary(e) {
 
 function eventSummary(e) {
   if (e.type === 'main.cover') return coverSummary(e)
-  if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.topic].filter(Boolean).join(' · ')
+  if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.key].filter(Boolean).join(' · ')
   if (e.operation) {
     const { zone, action, detail } = e.operation
-    return [zone, action, detail?.text ?? e.topic ?? detail?.role].filter(Boolean).join(' · ')
+    return [zone, action, detail?.text ?? e.key ?? detail?.role].filter(Boolean).join(' · ')
   }
   if (e.type === 'user.input') return humanPreview(e)
   if (e.loopId)
-    return [e.from + ' → ' + e.to, e.topic, e.repetitions + ' repetitions', 'depth ' + e.depth].join(
-      ' · ',
-    )
+    return [
+      e.from + ' → ' + e.to,
+      e.key ?? 'direct',
+      e.repetitions + ' repetitions',
+      'depth ' + e.depth,
+    ].join(' · ')
   if (e.action) return '→ ' + e.role + ' · ' + e.action
-  return e.topic ?? e.reason ?? short(e.batchId) ?? ''
+  return e.key ?? e.reason ?? short(e.batchId) ?? ''
 }
 
 function humanPreview(e) {
@@ -916,10 +923,10 @@ function activityChart(
       e.type === 'user.input'
         ? humanPreview(e)
         : e.loopId
-          ? e.type + ' · ' + e.topic
+          ? e.type + ' · ' + (e.key ?? e.kind)
           : e.type === 'main.cover'
             ? coverSummary(e)
-            : (e.action ?? e.topic ?? e.reason ?? e.type)
+            : (e.action ?? e.key ?? e.reason ?? e.type)
     interactive(dot, tick(time) + ' · ' + title, () => openTime(null, e.faultId ?? e.loopId ?? e.id))
   }
 }
