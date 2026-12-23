@@ -23,9 +23,11 @@ reminds active members to report progress and the Leader to review it.
 [Loop Guard](docs/architecture.md#loop-guard) stops a repeating wakeup and
 alerts the Leader. The post stays readable and unrelated work continues.
 
-Use `playbook_list`, `playbook_activate` and `playbook_exit` for the Playbook
-lifecycle. Members coordinate through `read_goals`, `write_goal` (Leader only),
-`read_members`, `read_messages` and `post_message`. Codex adds two private
+One conversation can lead several teams. Use `playbook_list` for discovery.
+The Leader can inspect roles with `read_members` before sending work. The first
+`write_goal` or `post_message` opens that team's Board. Members use
+`read_goals`, `read_members`, `read_messages` and `post_message`. Only the
+Leader writes goals. Codex adds two private
 bridges, `codex_inbox` for a child and `codex_wait` for its Leader.
 
 The [Playbook Spec](https://github.com/compforge/playbooks) defines the portable format.
@@ -49,11 +51,14 @@ including JSON, and takes missing files from lower layers.
 Each name appears once. Teamwork checks `.agents/playbooks/<name>` from
 the working directory up to the nearest Git root, closest first, then checks
 your home directory. Outside Git, only the working directory and home apply.
-Only activate in trusted workspaces. [Project files](docs/architecture.md#playbook-layers)
+Only use trusted Playbooks in trusted workspaces. [Project files](docs/architecture.md#playbook-layers)
 can change instructions, watches and authority even when `PLAYBOOK.md` comes from home.
 
-Each Playbook name has its own Board in the Main Session. Returning to that
-name reopens the same Board.
+Each Playbook has its own Board in the Main Session. The Leader can post to
+`patch-review/developer/api` while another team works. A single message
+belongs to one Board. Use `playbook` for topic-only posts and message reads.
+The Leader sees all teams with `read_members()` and `read_goals()` and can
+filter either by `playbook`. Members see only their own Board.
 
 ## Configure a role
 
@@ -133,7 +138,7 @@ teamwork view
 
 ## Inspect Codex teamwork
 
-With the Codex plugin running, activate a Playbook. Run `teamwork view` from
+With the Codex plugin running, use a Playbook. Run `teamwork view` from
 any directory to open the Inspector in your default browser. Press Ctrl+C
 to stop the server. Use `teamwork inspect` to serve it without opening a browser.
 
@@ -242,7 +247,7 @@ The plugin links to this checkout. Run `pnpm build` and restart DSH after edits.
 The developer publishes `changes.ready`. The reviewer reads the patch and
 publishes `reviews.changes_requested` or `reviews.approved`. A revision request
 wakes the same developer. When work settles the Leader checks the
-result. Ask to exit the Playbook to stop routing subsequent messages to it.
+result. Members can resume independently when new work arrives.
 
 ## Run Shipyard architects and developers in Codex
 
@@ -260,7 +265,7 @@ Install and authenticate a compatible adapter such as
 }
 ```
 
-On the next activation, DSH starts these roles through the adapter. Codex
+On the next Board open, DSH starts these roles through the adapter. Codex
 uses its native subagents for the same roles. Other roles keep their defaults.
 The adapter receives the assignment, shared goal and requested Board content.
 It uses the local account environment, including HOME and CODEX_HOME.
@@ -271,12 +276,12 @@ checkout first.
 
 ## Scope
 
-- Each live root session can lead one active Playbook. Codex, DSH and ACP support
+- Each Main Session can lead multiple Playbooks concurrently. Codex, DSH and ACP support
   [several members in one role](docs/architecture.md#from-an-inbox-to-a-turn).
   Each backend [resumes a compatible session or starts a new one](docs/sessions.md#recovering-one-member).
   Failed batches are never replayed. If execution might still be active,
   Teamwork blocks that member and alerts the Leader.
-- Exiting or losing the plugin ends the activation. The Board survives.
+- Host shutdown releases all live bindings. Saved Boards survive.
   On reentry, Teamwork tries each member's saved session when new work arrives.
   Each member needs a new binding. Pending work is never replayed.
 - The example is a collaboration recipe. Review quality and delivery decisions

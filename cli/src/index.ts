@@ -12,6 +12,7 @@ import {
   listBoards,
   loadPlaybook,
   readBoard,
+  resolveAddress,
   readEvents,
   sessions,
   summarize,
@@ -27,6 +28,7 @@ const usage = `Usage: teamwork <command>
                         List Boards, or show Current for one session and Playbook
     [--kind message|progress|question|answer] [--sender <id>] [--role <name>] [--search <text>]
                         Filter Current messages by kind, sender, role or content
+                        Qualified addresses (playbook/role[/name]) also select the Board
     --history [--zone members|goals|messages] [--action <name>]
               [--member <id>] [--search <text>]
                         Show Board operations in order
@@ -96,6 +98,13 @@ function board(args: string[]) {
     return
   }
   let playbook = values.playbook
+  for (const key of ['member', 'sender', 'role'] as const) {
+    const value = values[key]
+    if (!value?.includes('/')) continue
+    const target = resolveAddress(value, playbook)
+    playbook = target.playbook
+    values[key] = key === 'role' ? target.role : target.local
+  }
   if (!playbook) {
     const boards = listBoards(harness).filter((b) => b.session === session)
     if (!boards.length) throw new Error('No Board found for ' + harness + ' session ' + session)

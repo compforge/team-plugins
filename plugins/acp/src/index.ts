@@ -17,6 +17,7 @@ import {
 import { serveMember } from './mcp.js'
 
 export { resolveHarnesses } from './harnesses.js'
+export { leaderTools, LeaderBoards } from './leader.js'
 export { messageTools } from './messages.js'
 export { boardTools, output, memberOutput, listenMcp } from './mcp.js'
 
@@ -27,7 +28,7 @@ type Dispatch = (
   execute: (cwd: string, signal: AbortSignal) => Promise<string>,
 ) => Promise<string>
 
-/** Resolve external roles at activation. The host retains its own execution and cancellation boundary. */
+/** Resolve external roles when the Board opens. The host retains its own execution and cancellation boundary. */
 export function registerAcpClients(
   clients: ClientRegistry,
   commands: ReadonlyMap<string, string[]>,

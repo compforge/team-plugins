@@ -1,12 +1,12 @@
 # Working on Teamwork
 
 Teamwork lets a user delegate a goal in the current conversation.
-A Playbook guides the work through completion. The current agent becomes the Leader and handles follow-ups. Each
+The current agent leads every team in the Main Session and handles follow-ups. Each
 member has a Playbook/role/name identity and a Board-local address. Reuse its session when possible.
 Members share selected work through a Board and can wake each other without
 a Leader turn.
 
-Keep ordinary work in the current thread. Activation opens the Board for that
+Keep ordinary work in the current thread. The first write opens a Board for that
 harness, Main Session and Playbook name. Preserve Current and History across
 activations. Never share messages, grants or wakeups across Boards. Codex uses native subagents by default.
 
@@ -27,10 +27,10 @@ core/src/
 plugins/
   codex/
     plugin/               Leader Skill, plugin manifest and MCP launch config
-    src/server.ts         Thread bindings, activation and Leader tools
+    src/server.ts         Main Sessions, native waits and Leader tools
     src/native.ts         Child invitations, role bindings and inbox delivery
   dsh/src/                Cordis plugin, DSH sessions and external role selection
-  acp/src/                Role harness selection, external sessions and MCP tools
+  acp/src/                Shared Leader routing, role harnesses and MCP tools
 cli/src/                  Discovery, validation, session queries and HTTP server
 cli/web/                  Read-only Inspector views
 examples/patch-review/    Playbook policy, roles and a runnable example
@@ -43,11 +43,12 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   defines portable declarations. Put workflow decisions, such as who reviews
   a patch and what counts as evidence, in the Playbook. Keep the core independent
   of role names, delivery stages and harness SDKs.
-- Activation binds one validated Playbook and shared goal to a live conversation.
-  MemberManager routes complete Board messages. Each Controller reconciles one member's inbox.
-  Hosts register factories in a per-activation `ClientRegistry`. Each delegated
+- One Main Session owns peer BoardManager, MemberManager and ClientRegistry instances.
+  Address roles as Playbook/role and members as Playbook/role/name. Route each
+  post to one Board before resolving short addresses, capacity or watches.
+  Each Controller reconciles one member's inbox. Hosts register client factories by qualified role. Each delegated
   member’s Controller lazily creates one Client and reuses it across batches.
-  Backends manage sessions and tools. Await run.close() on exit.
+  Backends manage sessions and tools. Await Teamwork.close() on host shutdown.
   Keep ordering, permissions and routing in core so both hosts behave consistently.
 - Plugins and the CLI consume the public Core entry point. Keep the CLI
   independent of host SDKs. Listing and validating Playbooks leave sessions untouched.

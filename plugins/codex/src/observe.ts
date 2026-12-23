@@ -13,7 +13,7 @@ import { hookPath, maxHookLength } from './hook-path.js'
 export async function observeLeader(
   thread: string,
   run: BoardBinding,
-  resolve: (target: string) => string | undefined,
+  resolve: (target: string) => { run: BoardBinding; role: string } | undefined,
 ) {
   if (process.env.TEAMWORK_OBSERVATION === 'off') return
   const path = hookPath(thread)
@@ -35,8 +35,8 @@ export async function observeLeader(
       if (data.length > 160) return
       const [action, target] = data.split(' ')
       if (!target || (action !== 'message' && action !== 'followup' && action !== 'interrupt')) return
-      const role = resolve(target)
-      if (role) run.leaderAction(role, action)
+      const bound = resolve(target)
+      if (bound) bound.run.leaderAction(bound.role, action)
     })
   })
   server.listen(path)
