@@ -289,6 +289,20 @@ export class BoardStore {
     return { ...board, lastGoalTime, latest }
   }
 
+  /** Resolve replies from this Board's original posts, including those before reentry. */
+  publisher(role: string, task: string, revision?: string) {
+    const authors = this.db
+      .prepare(
+        `SELECT DISTINCT sender FROM posts JOIN operations USING(seq)
+         WHERE role=? AND kind='collaboration' AND sender!='main'
+           AND json_extract(payload,'$.detail.input.task')=?
+           AND (? IS NULL OR json_extract(payload,'$.detail.input.revision')=?)
+         LIMIT 2`,
+      )
+      .all(role, task, revision ?? null, revision ?? null)
+    if (authors.length === 1) return String(authors[0]!.sender)
+  }
+
   read(id: string) {
     return readPost(this.db, id)
   }

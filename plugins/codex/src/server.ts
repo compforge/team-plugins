@@ -30,7 +30,7 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.19.2' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.19.3' })
 const sessions = memberSessions((error) => console.error('Teamwork ACP', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))

@@ -32,7 +32,7 @@ export function guidance(
             : 'Delegate specialist work by default, including simple edits. Use playbook_delegate with role, name and task. Check playbook_status and reuse a suitable member, queuing work when busy. Start another for independent work within capacity. Joined members retain their slots when this Board reopens.',
           'Use playbook_cover({role,reason}) only when delegation is unavailable, such as a zero limit, no usable member and no free slot, or an unavailable backend. Convenience is insufficient. Give a brief non-sensitive reason for Board history. Restore with playbook_cover({role:"leader"}) when done. Preserve human approvals and independent checks. Report blocked checks.',
           maxMembers !== 0 &&
-            'Subscriptions wake the first assigned member or start one named after the role. If new subscribers would exceed capacity, you receive their notice and decide how to proceed.',
+            'Replies with a matching task and revision wake the unique publisher in the subscribed role. Other notices default to the first member or start one named after the role. If new subscribers would exceed capacity, you receive their notice and decide how to proceed.',
           'Check playbook_status for results and questions. Answer with playbook_answer, asking the user only when needed. Keep independent work moving.',
           `Use board_add_goal({text}) for shared goals (maxGoals=${run.board.maxGoals}). At capacity, finish existing work first. Use board_complete_goal({text,createdAt}) only after completion. Goal updates do not wake members.`,
           waiting,

@@ -35,16 +35,11 @@ interface Question {
   batchId?: string
 }
 
-// A shared task reference is optional. Never infer identity from prose, role or topic.
-function taskOf(input: unknown) {
-  if (
-    input &&
-    typeof input === 'object' &&
-    'task' in input &&
-    typeof input.task === 'string' &&
-    input.task.trim()
-  )
-    return input.task
+// Only explicit Board fields identify work. Never infer a task from assignment prose.
+function reference(input: unknown, key: 'task' | 'revision') {
+  if (!input || typeof input !== 'object') return
+  const value = (input as Record<string, unknown>)[key]
+  if (typeof value === 'string' && value.trim()) return value
 }
 
 interface Delivery {
@@ -137,10 +132,17 @@ export class PlaybookRun {
       this.store,
       (id) => this.role(id),
       () => this.roster(),
-      (role) => {
+      (role, post) => {
         if (role === playbook.leader) return 'main'
-        const first = this.assigned.get(role)?.[0]
-        if (first) return first
+        const assigned = this.assigned.get(role)
+        if (assigned?.length) {
+          const task = reference(post?.input, 'task')
+          if (task && assigned.length > 1) {
+            const sender = this.store.publisher(role.id, task, reference(post?.input, 'revision'))
+            if (sender && assigned.includes(sender)) return sender
+          }
+          return assigned[0]
+        }
         if (role === this.covering || delegationDisabled(playbook, role)) return 'main'
       },
       (missing) => {
@@ -164,7 +166,16 @@ export class PlaybookRun {
             topic: post.topic,
           }
           const trace = this.loops.follow(this.member(post.sender).trace, id, trigger, hint)
-          if (trace) this.enqueue(id, hint, trigger, { trace, task: taskOf(post.input) })
+          if (!trace) return
+          // A revision needs its own handoff. Reading a tool result while finishing
+          // an earlier batch must not consume the next candidate as a live update.
+          const task = reference(post.input, 'task')
+          const member = this.member(id)
+          const updateFor =
+            task && !reference(post.input, 'revision') && member.tasks?.has(task)
+              ? member.batchId
+              : undefined
+          this.enqueue(id, hint, trigger, { trace, task, updateFor })
         }
       },
       (event, time = new Date().toISOString(), detail) => {
@@ -178,7 +189,7 @@ export class PlaybookRun {
             heartbeat.pending = false
           } else {
             m.latestCollaboration = event.postId
-            const task = taskOf(event.input)
+            const task = reference(event.input, 'task')
             if (task) m.tasks?.add(task)
           }
         }
@@ -392,7 +403,7 @@ export class PlaybookRun {
     }).message
   }
   /**
-   * @spec The first assignment owns subscriptions. Queued, idle and faulted members retain their slots for this activation.
+   * @spec The first assignment is the default subscriber. Queued, idle and faulted members retain their slots for this activation.
    * @case id=queued-limit,desc=`two names before dispatch with maxMembers=1`,expect=`only the first enters the queue`
    * @link docs/architecture.md#from-an-inbox-to-a-turn
    */
@@ -743,8 +754,7 @@ export class PlaybookRun {
   ) {
     const m = this.member(id)
     const queueId = randomUUID()
-    const updateFor = delivery.task && m.tasks?.has(delivery.task) ? m.batchId : delivery.updateFor
-    m.queue.push({ id: queueId, text: input, ...delivery, updateFor })
+    m.queue.push({ id: queueId, text: input, ...delivery })
     if (m.joinedAt && !m.running) this.store.save(this.roster())
     this.record({ type: 'member.queued', role: id, queueId, trigger })
     this.dirty = true

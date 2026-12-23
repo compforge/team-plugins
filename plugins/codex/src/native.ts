@@ -58,6 +58,10 @@ class Inbox {
     this.timer = setTimeout(() => this.revoke('stalled'), 1_800_000)
   }
 
+  get hasBatch() {
+    return !!this.batch
+  }
+
   release() {
     this.lost = true
     clearTimeout(this.timer)
@@ -148,8 +152,13 @@ export function nativeMembers(
       return [{ member: id, thread: inbox.thread }]
     })
   }
+  function retire(inbox: Inbox, thread: string) {
+    inbox.release()
+    members.delete(inbox.id)
+    run.released(inbox.id, thread)
+  }
   function accept(socket: Socket) {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.19.2' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.19.3' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -176,7 +185,13 @@ export function nativeMembers(
       inbox.thread = id
       const resumed = run.previousSession(inbox.id, 'codex') === id
       run.bound(inbox.id, 'codex', id)
-      socket.once('close', () => inbox.revoke('disconnected'))
+      // Codex can reclaim a parked child when another thread starts. A dispatched
+      // batch still needs explicit recovery, even if it has not been picked up.
+      socket.once('close', () => {
+        if (inbox.lost || run.closed) return
+        if (inbox.hasBatch) inbox.revoke('disconnected')
+        else retire(inbox, id)
+      })
       console.error('Teamwork joined', run.id, inbox.id)
       const prompt = instructions(inbox.id, inbox.role)
       return output({
@@ -215,9 +230,7 @@ export function nativeMembers(
     release(member: string, thread: string) {
       if (!releasable().some((m) => m.member === member && m.thread === thread))
         throw new Error('Expected a current releasable member and thread from playbook_status')
-      members.get(member)!.release()
-      members.delete(member)
-      run.released(member, thread)
+      retire(members.get(member)!, thread)
     },
     recover(role: string, faultId: string) {
       const inbox = members.get(role)
@@ -284,7 +297,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.19.2' })
+      const client = new Client({ name: 'teamwork-child', version: '0.19.3' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)

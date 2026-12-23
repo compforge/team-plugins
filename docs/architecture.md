@@ -202,8 +202,15 @@ On reentry, the current Playbook's roles and limits apply in roster order.
 New names over the limit are rejected before queueing. Follow-ups, answers and
 [session recovery](sessions.md#recovering-one-member) retain the same identity.
 
-The first member assigned to a role receives its subscriptions. If a post
-arrives first, Teamwork normally creates a member named after that role.
+The first member assigned to a role is its default subscriber. When several
+members share the role, Teamwork checks earlier collaboration posts on this
+Board, including posts from previous activations. If exactly one member of
+that role published under the same nonblank `input.task` and, when supplied,
+the same `input.revision`, the notice goes to that member. For example, a
+failed check on a UI patch goes back to its author even if the API developer
+joined first. Missing or ambiguous matches use the default subscriber.
+If a post arrives before anyone is assigned, Teamwork normally creates a
+member named after the role.
 For an unstaffed role currently covered by the Leader or with a zero limit,
 the notice goes to the Leader. When the remaining new subscribers cannot
 all fit, existing members still receive the post and the Leader gets one
@@ -254,20 +261,17 @@ batch, Teamwork chooses when to deliver each new input. Neither the Playbook
 nor the caller selects a delivery mode.
 
 - **Follow-up.** A new assignment waits for the next batch, even when the
-  Leader reuses a member name. An unrelated subscription waits too.
+  Leader reuses a member name. Subscription posts with a nonblank string
+  in `input.revision` also wait. A reviewer finishing v1 can read tools and
+  report v1 without consuming the notification to check v2.
 - **Steering.** An answer to a question from the current batch can reach the
-  member while it works. So can a subscription hint when the post carries
+  member while it works. An unversioned subscription hint can too if it carries
   the same nonblank string in `input.task` as a post that started this
   batch or that the member published during it. The hint points to the
   original Board post. Topic or member identity alone cannot establish
   this connection. Without a matching reference the hint stays queued.
 - **Reminders.** A heartbeat can add context to the next member interaction.
   Publishing progress never schedules work.
-
-For example, a reviewer checking export changes can see a revised patch for
-the same task before finishing. The next patch for an unrelated import task
-waits. Reusing one task reference for unrelated changes prevents Teamwork
-from distinguishing them.
 
 The [host adapter](sessions.md#turn-completion) takes eligible updates in
 arrival order at the next available delivery point. Only then do they leave

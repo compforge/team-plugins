@@ -135,7 +135,9 @@ work, call `playbook_progress({batch, text})` with the current batch ID. A valid
 call renews the deadline even if you omit the text. Repeated polls, Board
 reads and heartbeat reminders leave the deadline unchanged.
 
-A missed pickup, stall or disconnect (even while idle) revokes the binding
+When Codex closes an idle child, Teamwork releases its binding silently.
+The next assignment, answer or subscription can resume the saved session.
+A missed pickup, stall or disconnect with a dispatched batch revokes the binding
 and alerts the Leader. An active batch fails once. Later inputs remain
 queued for that member while others continue. A reported task failure
 alone leaves the connection usable.
