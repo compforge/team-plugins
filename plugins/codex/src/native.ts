@@ -12,7 +12,6 @@ import { boardTools, type listenMcp, memberOutput, output } from '@compforge/tea
 
 const text = z.string().trim().min(1)
 const invite = z.object({ invitation: z.string().regex(/^tw-[a-zA-Z0-9]{6}\.[a-f0-9-]{36}$/) })
-const ask = z.object({ question: text })
 const next = z.object({
   batch: text.optional(),
   result: text.optional(),
@@ -145,10 +144,9 @@ export function nativeMembers(
   // A retired thread can rejoin only its own member with a new invitation.
   const claimed = new Set<string>()
   function releasable(status = run.status()) {
-    const waiting = new Set(Object.values(status.questions ?? {}).map((q) => q.member))
     return status.members.flatMap(({ id, state }) => {
       const inbox = members.get(id)
-      if (state !== 'idle' || !inbox?.parked || !inbox.thread || inbox.lost || waiting.has(id)) return []
+      if (state !== 'idle' || !inbox?.parked || !inbox.thread || inbox.lost) return []
       return [{ member: id, thread: inbox.thread }]
     })
   }
@@ -198,18 +196,12 @@ export function nativeMembers(
         role: inbox.id,
         instructions:
           (resumed ? prompt : run.newSessionPrompt(inbox.id, prompt)) +
-          (run.playbook.spec === '0.4'
-            ? '\nDuring long work send_message with kind progress before 30 minutes without progress.'
-            : '\nInvoke your declared write tools via playbook_call({name, input}).' +
-              '\nDuring long work call playbook_progress with the received batch ID before 30 minutes without progress. Include text to share an update. Stop if rejected.') +
+          '\nDuring long work send_msg with kind progress before 30 minutes without progress.' +
           '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. If blocked waiting for an answer, report the blocker as a result. Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
       })
     })
     const seat = () => ({ run, id: member().id })
     boardTools(mcp, seat, undefined, () => member().watchWork())
-    mcp.registerTool('playbook_ask', { inputSchema: ask }, ({ question }) =>
-      memberOutput(seat(), { questionId: run.ask(member().id, question) }),
-    )
     mcp.registerTool('playbook_next', { inputSchema: next }, async (args, ctx) =>
       memberOutput(seat(), await member().receive(args, ctx.mcpReq.signal)),
     )
@@ -330,14 +322,6 @@ export function childTools(
       inputSchema: next,
     },
     (args, ctx) => active(ctx)('playbook_next', args),
-  )
-  server.registerTool(
-    'playbook_ask',
-    {
-      description: 'Ask the Leader a question. Yield the batch with playbook_next if blocked.',
-      inputSchema: ask,
-    },
-    (args, ctx) => active(ctx)('playbook_ask', args),
   )
   return {
     has: (id: string) => children.has(id),

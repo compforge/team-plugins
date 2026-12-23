@@ -45,7 +45,7 @@ test('list discovers Playbooks without loading roles, validate checks their defi
   assert.match(invalid.stderr, /reviewer.*ROLE.md/)
   writeFileSync(
     join(cwd, playbook, 'PLAYBOOK.md'),
-    '---\nname: patch-review\ndescription: Simple check\nroles: [developer]\n---\nInspect changes.',
+    '---\nspec: "0.4"\nname: patch-review\ndescription: Simple check\nroles: [developer]\n---\nInspect changes.',
   )
   writeFileSync(
     join(cwd, playbook, 'roles/developer/ROLE.md'),

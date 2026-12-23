@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { Trigger } from '../observation/events.js'
+import type { MessageTrigger } from '../observation/events.js'
 import { PlaybookError } from '../errors.js'
 
-type Subscription = Extract<Trigger, { kind: 'subscription' }>
 export interface Trace {
   depth: number
   counts: Map<string, number>
@@ -36,7 +35,7 @@ export function ancestry(batch: { trace?: Trace }[]): Trace | undefined {
 }
 
 export class LoopGuard {
-  private held = new Map<string, { loop: Loop; trigger: Subscription; hint: string }>()
+  private held = new Map<string, { loop: Loop; trigger: MessageTrigger; hint: string }>()
   constructor(
     private emit: (action: 'warning' | 'paused' | 'resumed' | 'stopped', loop: Loop) => void,
   ) {}
@@ -45,7 +44,12 @@ export class LoopGuard {
     return Array.from(this.held.values(), ({ loop }) => ({ ...loop }))
   }
 
-  follow(parent: Trace | undefined, to: string, trigger: Subscription, hint: string): Trace | undefined {
+  follow(
+    parent: Trace | undefined,
+    to: string,
+    trigger: MessageTrigger,
+    hint: string,
+  ): Trace | undefined {
     const { by: from, topic, postId } = trigger
     const edge = JSON.stringify([from, topic, to])
     const counts = new Map(parent?.counts)

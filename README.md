@@ -19,8 +19,8 @@ After sharing results, each member can return to idle while others continue.
 repeating subscription chain while unrelated work continues.
 
 The [Playbook Spec](https://github.com/compforge/playbooks) defines the portable format.
-Teamwork supports draft 0.4 and retains 0.3 compatibility for local collaboration, including the
-[Board contract](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.md#board). [See the example](examples/messages/patch-review/PLAYBOOK.md) ·
+Teamwork requires `spec: "0.4"` and implements the
+[Board contract](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.md#board). [See the example](examples/patch-review/PLAYBOOK.md) ·
 [Read the architecture](docs/architecture.md)
 
 ## Choose a Playbook
@@ -40,11 +40,10 @@ Each name appears once. Teamwork checks `.agents/playbooks/<name>` from
 the working directory up to the nearest Git root, closest first, then checks
 your home directory. Outside Git, only the working directory and home apply.
 Only activate in trusted workspaces. [Project files](docs/architecture.md#playbook-layers)
-can change instructions, tools and authority even when `PLAYBOOK.md` comes from home.
+can change instructions, watches and authority even when `PLAYBOOK.md` comes from home.
 
 Each Playbook name has its own Board in the Main Session. Returning to that
-name reopens the same Board. For existing installations, [move the definitions](docs/sessions.md#upgrading-to-draft-03)
-when upgrading both the plugin and CLI.
+name reopens the same Board.
 
 ## Configure a role
 
@@ -74,7 +73,7 @@ without specifying a model uses the selected harness's default model.
 
 Override the model or harness for a role such as `shipyard/steward` in
 `~/.teamwork/config.json`. See [role harnesses](docs/sessions.md#role-harnesses)
-for example commands and [upgrading to draft 0.4](docs/sessions.md#upgrading-to-draft-04)
+for example commands and [Board messages](docs/sessions.md#board-messages)
 for the message format. Only the host supplies commands.
 Native Codex relies on the Leader to pass the invitation's model to spawn.
 MCP cannot independently confirm the model used.
@@ -154,7 +153,7 @@ Click **Human inputs** in Overview to read them in Timeline. They stay in
 the local recording and are never posted automatically to the Board.
 Use `TEAMWORK_OBSERVATION=metadata` to keep counts without message text.
 
-The plugin records shared goals, messages, questions and results locally by default.
+The plugin records shared goals, messages and results locally by default.
 See [observation](docs/observation.md) for metadata-only mode, disabling
 recording and reading the same data from the command line.
 
@@ -189,7 +188,7 @@ checkout after building, pass its path.
 
 ```sh
 pnpm teamwork list
-pnpm teamwork validate ./examples/messages/patch-review
+pnpm teamwork validate ./examples/patch-review
 ```
 
 Listing reads the catalog. Validation also checks role definitions, configuration
@@ -213,7 +212,7 @@ use, skip the template command and change the name in the remaining commands.
 dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
 dsh plugin --profile teamwork add ./plugins/dsh
 mkdir -p .agents/playbooks
-cp -R examples/messages/patch-review .agents/playbooks/
+cp -R examples/patch-review .agents/playbooks/
 dsh teamwork
 ```
 
@@ -264,7 +263,7 @@ checkout first.
   without replacing the Board.
 - Exiting or losing the plugin ends the activation. The Board survives.
   On reentry, Teamwork tries each member's saved session when new work arrives.
-  Each member needs a new binding. Pending work and questions are never replayed.
+  Each member needs a new binding. Pending work is never replayed.
 - The example is a collaboration recipe. Review quality and delivery decisions
   depend on the agents. Neither installation nor activation grants approval
   to push, merge or deploy.

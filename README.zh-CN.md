@@ -16,8 +16,8 @@ Playbook 记录一类工作怎么做、什么时候需要人参与。直接与�
 遇到反复自动唤醒时，[Loop Guard](docs/architecture.md#loop-guard) 让 Leader 单独处理可疑的订阅链，其他工作继续。
 
 [Playbook Spec](https://github.com/compforge/playbooks) 定义了可跨宿主复用的工作规范。
-Teamwork 保留 0.3 兼容性，并实现了 0.4 草案的 [Board 协作契约](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.zh-CN.md#board)。
-[查看示例](examples/messages/patch-review/PLAYBOOK.md) · [阅读运行机制](docs/architecture.md)
+Teamwork 要求声明 `spec: "0.4"`，并实现了该草案的 [Board 协作契约](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.zh-CN.md#board)。
+[查看示例](examples/patch-review/PLAYBOOK.md) · [阅读运行机制](docs/architecture.md)
 
 ## 选择 Playbook
 
@@ -31,10 +31,9 @@ Teamwork 按相对路径整文件替换，缺失的文件从下一层查找。JS
 同名 Playbook 只列一次。Teamwork 从工作目录逐级向上查找 `.agents/playbooks/<name>`，
 到最近的 Git 仓库根目录为止，离工作目录越近优先级越高，最后查找用户主目录。
 在 Git 仓库外，只检查工作目录和用户主目录。仅在可信工作区激活 Playbook。
-即使 `PLAYBOOK.md` 来自用户主目录，[项目文件](docs/architecture.md#playbook-layers)也能改写指令、工具和授权规则。
+即使 `PLAYBOOK.md` 来自用户主目录，[项目文件](docs/architecture.md#playbook-layers)也能改写指令、关注的消息和授权规则。
 
-同一个主会话中，每个 Playbook 名称各有一块 Board。再次激活时会打开原来的 Board。升级已有安装时，请同步更新插件、CLI 并
-[迁移定义目录](docs/sessions.md#upgrading-to-draft-03)。
+同一个主会话中，每个 Playbook 名称各有一块 Board。再次激活时会打开原来的 Board。
 
 ## 配置角色
 
@@ -57,7 +56,7 @@ Playbook 配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个�
 
 宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色覆盖模型或 Harness。
 [配置示例](docs/sessions.md#role-harnesses) 展示了如何指定不同版本。启动命令只写在宿主配置中。
-升级到 0.4 草案时，参考[消息格式迁移说明](docs/sessions.md#upgrading-to-draft-04)。
+成员通过 `send_msg` 和 `read_msgs` [共享消息](docs/sessions.md#board-messages)。
 原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
 ## Codex 插件
@@ -127,7 +126,7 @@ Teamwork 的两条可选 Hook。启用后，默认会在本机记录 Playbook �
 包括成员空闲时的追问。在 Overview 点击 **Human inputs** 可以查看发言时间线。
 发言不会自动发布到 Board。只需统计次数时，可设置 `TEAMWORK_OBSERVATION=metadata`。
 
-插件默认在本机保存共享目标、消息、问答和成员结果。如何只记录元数据、关闭记录或
+插件默认在本机保存共享目标、消息和成员结果。如何只记录元数据、关闭记录或
 用命令行查询，见[可观测性说明](docs/observation.md)。
 
 ## DSH 插件
@@ -158,7 +157,7 @@ pnpm smoke:git
 
 ```sh
 pnpm teamwork list
-pnpm teamwork validate ./examples/messages/patch-review
+pnpm teamwork validate ./examples/patch-review
 ```
 
 列举时只读取 Playbook 目录信息。校验时还会检查角色定义、配置和 watch，校验失败时返回非零退出码。
@@ -179,7 +178,7 @@ pnpm teamwork validate ./examples/messages/patch-review
 dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
 dsh plugin --profile teamwork add ./plugins/dsh
 mkdir -p .agents/playbooks
-cp -R examples/messages/patch-review .agents/playbooks/
+cp -R examples/patch-review .agents/playbooks/
 dsh teamwork
 ```
 

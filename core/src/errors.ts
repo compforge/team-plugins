@@ -22,14 +22,14 @@ export class PlaybookError extends Error {
   static goalQuota(max: number) {
     return new PlaybookError(
       'GOAL_QUOTA_EXCEEDED',
-      `Playbook maxGoals=${max}. Finish an existing goal before adding another. Use board_goals and board_complete_goal only for finished work.`,
+      `Playbook maxGoals=${max}. Finish an existing goal before adding another. Use read_goals and write_goal with action complete only for finished work.`,
     )
   }
 
   static unknownGoal() {
     return new PlaybookError(
       'UNKNOWN_GOAL',
-      'Check board_goals for the exact text and createdAt of an open goal.',
+      'Check read_goals for the exact text and createdAt of an open goal.',
     )
   }
 

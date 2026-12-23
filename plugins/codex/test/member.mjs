@@ -47,37 +47,35 @@ async function handle(method, params) {
   }
   if (process.argv.includes('--expect-quick')) assert.equal(selected, 'quick')
   assert.equal(method, 'session/prompt')
-  const input = JSON.stringify(params.prompt)
+  const raw = JSON.stringify(params.prompt)
+  const id = [...raw.matchAll(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/g)].at(-1)[0]
+  const [message] = (await call('read_msgs', { ids: [id] })).messages
+  const input = raw + ' ' + message.content
   if (!role) {
     role = input.match(/You are (developer|reviewer)/)?.[1]
     assert.ok(role)
     const { tools } = await client.listTools()
-    assert.ok(
-      !tools.some((t) =>
-        ['playbook_delegate', 'playbook_resolve_loop', 'board_add_goal', 'board_complete_goal'].includes(
-          t.name,
-        ),
-      ),
-    )
+    assert.deepEqual(tools.map((t) => t.name).sort(), [
+      'read_goals',
+      'read_members',
+      'read_msgs',
+      'send_msg',
+    ])
     if (process.argv.includes('--expect-quick')) {
       assert.match(input, /You are developer@api\./)
-      const { operations } = await call('board_history', {})
-      assert.ok(operations.some((op) => op.identity === 'patch-review/developer/api'))
       assert.deepEqual(
-        (await call('board_goals', {})).goals.map((g) => g.text),
+        (await call('read_goals', {})).goals.map((g) => g.text),
         ['Export data', 'Export API'],
       )
       assert.deepEqual(
-        (await call('board_members', {})).members.map((m) => m.id),
+        (await call('read_members', {})).members.map((m) => m.id),
         ['main', 'developer@api'],
       )
     }
   }
-  const batch = input.match(/Current batch for playbook_progress: ([a-f0-9-]+)/)?.[1]
-  assert.ok(batch)
   if (input.includes('Verify resume')) {
     assert.equal(input.includes('Fresh session for'), !restored)
-    await call('playbook_ask', { question: restored ? 'restored' : 'fresh' })
+    await call('send_msg', { receivers: ['main'], content: restored ? 'restored' : 'fresh' })
     return { stopReason: 'end_turn' }
   }
   if (input.includes('new assignment')) {
@@ -86,7 +84,7 @@ async function handle(method, params) {
     assert.match(input, /You are developer@api\./)
     assert.doesNotMatch(input, /fail this turn|Inspecting input/)
   } else assert.doesNotMatch(input, /Fresh session for/)
-  const { post } = await call('playbook_progress', { batch, text: 'Inspecting input' })
+  const { message: post } = await call('send_msg', { kind: 'progress', content: 'Inspecting input' })
   assert.equal(post.kind, 'progress')
   assert.equal(post.role, role)
   assert.match(post.sender, new RegExp('^' + role))
@@ -96,19 +94,20 @@ async function handle(method, params) {
     return { stopReason: 'end_turn' }
   }
   if (role === 'developer') {
-    if (!revision && !input.includes('Leader answer')) {
-      await call('playbook_ask', { question: 'Which format?' })
+    if (!revision && !message.replyTo) {
+      await call('send_msg', { receivers: ['main'], content: 'Which format?' })
       return { stopReason: 'end_turn' }
     }
-    assert.match(input, revision ? /reviews.changes_requested/ : /Leader answer.*CSV/)
-    await call('submit-change', { text: 'patch ' + ++revision })
+    assert.match(input, revision ? /reviews.changes_requested/ : /CSV/)
+    await call('send_msg', { key: 'changes.ready', content: 'patch ' + ++revision })
   } else {
     assert.match(input, /changes.ready/)
-    const changes = await call('board_list', { topic: 'changes.ready', role: 'developer', limit: 1 })
-    const change = await call('board_read', { id: changes.messages[0].id })
-    assert.equal(change.input.text, 'patch ' + ++revision)
-    await call(revision === 1 ? 'request-changes' : 'approve', {
-      text: 'review ' + revision,
+    const changes = await call('read_msgs', { key: 'changes.ready', role: 'developer', limit: 1 })
+    assert.equal(message.content, 'patch ' + ++revision)
+    assert.equal(changes.messages[0].id, id)
+    await call('send_msg', {
+      key: revision === 1 ? 'reviews.changes_requested' : 'reviews.approved',
+      content: 'review ' + revision,
     })
   }
   send({

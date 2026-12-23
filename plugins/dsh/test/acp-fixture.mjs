@@ -25,54 +25,34 @@ async function handle(method, params) {
   if (method === 'session/prompt') {
     if (noMcp) return { stopReason: 'end_turn' }
     assert.equal(params.sessionId, 'persistent-coder')
-    const text = JSON.stringify(params.prompt)
-    if (text.includes('Spec 0.4.')) {
-      const { tools } = await client.listTools()
-      assert.deepEqual(tools.map((t) => t.name).sort(), [
-        'read_goals',
-        'read_members',
-        'read_messages',
-        'send_message',
-      ])
-      const page = await client.callTool({ name: 'read_messages', arguments: { receiver: 'developer' } })
-      const [request] = JSON.parse(page.content[0].text).messages
-      const data = await client.callTool({ name: 'read_messages', arguments: { ids: [request.id] } })
-      assert.equal(JSON.parse(data.content[0].text).messages[0].content, 'inspect')
-      const answer = await client.callTool({
-        name: 'send_message',
-        arguments: { replyTo: request.id, content: 'checked' },
-      })
-      assert.ok(!answer.isError)
+    const { tools } = await client.listTools()
+    assert.deepEqual(tools.map((t) => t.name).sort(), [
+      'read_goals',
+      'read_members',
+      'read_msgs',
+      'send_msg',
+    ])
+    const call = async (name, args) => {
+      const result = await client.callTool({ name, arguments: args })
+      assert.ok(!result.isError, result.content[0].text)
+      return JSON.parse(result.content[0].text)
+    }
+    const raw = JSON.stringify(params.prompt)
+    const id = [...raw.matchAll(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/g)].at(-1)[0]
+    const [message] = (await call('read_msgs', { ids: [id] })).messages
+    const input = raw + ' ' + message.content
+    if (message.content === 'inspect') {
+      await call('send_msg', { replyTo: message.id, content: 'checked' })
       return { stopReason: 'end_turn' }
     }
-    if (!revision) {
-      assert.match(text, /You are developer/)
-      const { tools } = await client.listTools()
-      assert.ok(tools.some((t) => t.name === 'submit-change' && t.inputSchema.required.includes('text')))
-      assert.ok(!tools.some((t) => t.name === 'approve'))
-    } else {
-      assert.match(text, /reviews.changes_requested/)
-      const answer = await client.callTool({
-        name: 'board_list',
-        arguments: { topic: 'reviews.changes_requested', role: 'reviewer', limit: 1 },
-      })
-      const [review] = JSON.parse(answer.content[0].text).messages
-      const post = await client.callTool({ name: 'board_read', arguments: { id: review.id } })
-      assert.equal(JSON.parse(post.content[0].text).input.text, 'Missing case')
+    if (!revision) assert.match(input, /You are developer/)
+    else {
+      assert.equal(message.key, 'reviews.changes_requested')
+      assert.equal(message.content, 'Missing case')
     }
-    const batch = text.match(/Current batch for playbook_progress: ([a-f0-9-]+)/)?.[1]
-    assert.ok(batch)
-    const progress = await client.callTool({
-      name: 'playbook_progress',
-      arguments: { batch, text: 'Checking revision' },
-    })
-    assert.ok(!progress.isError)
+    await call('send_msg', { kind: 'progress', content: 'Checking revision' })
     const patch = revision++ === 0 ? 'patch A' : 'patch B'
-    const receipt = await client.callTool({
-      name: 'submit-change',
-      arguments: { text: patch },
-    })
-    assert.ok(!receipt.isError)
+    await call('send_msg', { key: 'changes.ready', content: patch })
     send({
       method: 'session/update',
       params: {

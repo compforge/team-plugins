@@ -5,10 +5,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { discover, guidance, loadPlaybook, PlaybookRun } from '../dist/index.js'
 
-const manifest = '---\nname: demo\ndescription: Test\nroles: [editor]\n---\nLead'
+const manifest = '---\nspec: "0.4"\nname: demo\ndescription: Test\nroles: [editor]\n---\nLead'
 const role = '---\ndescription: Edit\n---\n'
-const writer = (name, topic) =>
-  `---\nname: ${name}\ndescription: Report\noperation: write\ntopic: ${topic}\ninput: {type: object}\n---\nPublish`
 const book = (root) => join(root, '.agents/playbooks/demo')
 async function put(root, path, body) {
   const file = join(book(root), path)
@@ -81,11 +79,11 @@ test('a malformed manifest does not block an unrelated Playbook', async (t) => {
   assert.equal((await loadPlaybook(entries[0])).name, 'demo')
 })
 
-test('only effective definitions are validated and distinct tool files contribute writers', async (t) => {
+test('only effective definitions are validated and role watches use effective headers', async (t) => {
   const { cwd, repo, home, load } = await fixture(t)
   await mkdir(join(repo, '.git'))
   await put(home, 'PLAYBOOK.md', 'invalid shadowed manifest')
-  await put(repo, 'PLAYBOOK.md', manifest.replace('roles:', 'subscribe: [notes.sent]\nroles:'))
+  await put(repo, 'PLAYBOOK.md', manifest.replace('roles:', 'watch: [notes.sent]\nroles:'))
   await put(repo, 'roles/editor/ROLE.md', 'invalid')
   await put(cwd, 'roles/editor/ROLE.md', role + 'Project editor')
   await put(home, 'config.json', '{"maxGoals":9,"maxMembers":1}')
@@ -95,16 +93,12 @@ test('only effective definitions are validated and distinct tool files contribut
   await put(home, 'authority/act.md', 'Act')
   await put(home, 'authority/consult.md', 'Ask')
   await put(cwd, 'authority/consult.md', '')
-  await put(home, 'roles/editor/tools/send.md', 'invalid')
-  await put(cwd, 'roles/editor/tools/send.md', writer('send', 'notes.sent'))
-  await put(home, 'roles/editor/tools/save.md', writer('save', 'notes.saved'))
-  await put(home, 'roles/unused/tools/send.md', 'invalid')
   const playbook = await load()
   const editor = playbook.roles.get('editor')
   assert.deepEqual(playbook.config, { maxGoals: 4 })
   assert.deepEqual(editor.config, {})
   assert.equal(editor.instructions, 'Project editor')
-  assert.deepEqual([...editor.writers.keys()], ['save', 'send'])
+  assert.deepEqual(playbook.leader.watch, ['notes.sent'])
   assert.match(playbook.authority, /act:\nAct/)
   assert.doesNotMatch(playbook.authority, /consult:\nAsk/)
   assert.deepEqual(
@@ -112,10 +106,12 @@ test('only effective definitions are validated and distinct tool files contribut
     { path: 'authority/consult.md', source: 'project', layer: 0 },
   )
   assert.ok(!playbook.files.some((f) => f.path.includes('unused')))
-  await put(cwd, 'roles/editor/tools/send.md', writer('send', 'notes.changed'))
-  await assert.rejects(load(), /no writer for notes.sent/)
-  await put(cwd, 'roles/editor/tools/send.md', writer('send', 'notes.saved'))
-  await assert.rejects(load(), /Duplicate writer/)
+  await put(
+    cwd,
+    'roles/editor/ROLE.md',
+    role.replace('description:', 'watch: [news, news]\ndescription:') + 'Body',
+  )
+  await assert.rejects(load(), /Duplicate entry/)
 })
 
 test('members receive the selected paths for logical links across layers without reference bodies', async (t) => {
@@ -133,7 +129,7 @@ test('members receive the selected paths for logical links across layers without
   const playbook = await load()
   const run = new PlaybookRun(playbook, 'Goal', { log() {}, notify() {} })
   t.after(() => run.close())
-  const id = run.delegate('editor', 'Edit', 'editor')
+  const id = run.sendMessage('main', { content: 'Edit', receivers: ['editor'] }).receivers[0]
   for (const member of ['main', id]) {
     const text = guidance({ run, id: member }, '')
     assert.ok(text.includes(join(book(cwd), 'references/start.md')))

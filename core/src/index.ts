@@ -5,7 +5,6 @@ export {
   type Role,
   type Playbook,
   type Entry,
-  type Writer,
   type PlaybookConfig,
   type RoleConfig,
   type ExecutionConfig,

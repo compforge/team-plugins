@@ -45,25 +45,22 @@ export class Script extends LlmAdapter {
   }
 }
 
-export const reviewScript = ({ turn, text, call }) => {
+export const reviewScript = ({ turn, text, call, messages }) => {
   if (!text.includes('You are developer') && !text.includes('You are reviewer')) {
     if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Add dates' })
     if (turn === 2)
-      return call('playbook_delegate', {
-        role: 'developer',
-        name: 'developer',
-        task: 'Implement date filter',
-      })
+      return call('send_msg', { receivers: ['developer'], content: 'Implement date filter' })
     if (turn === 4) return call('playbook_status', {})
-    if (turn === 5 && text.includes('All members are idle'))
-      return { type: 'text', text: 'Returned to Leader' }
-    if (turn === 6) return call('playbook_exit', {})
+    if (messages.at(-1).source?.kind === 'user' && text.includes('Exit playbook'))
+      return call('playbook_exit', {})
+    if (text.includes('All members are idle')) return { type: 'text', text: 'Returned to Leader' }
   } else if (text.includes('You are developer')) {
     if (turn === 1 || turn === 3)
-      return call('submit-change', { text: turn === 1 ? 'patch A' : 'patch B' })
+      return call('send_msg', { key: 'changes.ready', content: turn === 1 ? 'patch A' : 'patch B' })
   } else if (text.includes('You are reviewer')) {
-    if (turn === 1 || turn === 4) return call('board_list', { topic: 'changes.ready' })
-    if (turn === 2) return call('request-changes', { text: 'Missing case' })
-    if (turn === 5) return call('approve', { text: 'Approved patch B' })
+    if (turn === 1 || turn === 4) return call('read_msgs', { key: 'changes.ready' })
+    if (turn === 2)
+      return call('send_msg', { key: 'reviews.changes_requested', content: 'Missing case' })
+    if (turn === 5) return call('send_msg', { key: 'reviews.approved', content: 'Approved patch B' })
   }
 }

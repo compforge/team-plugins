@@ -60,15 +60,15 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
     notify() {},
     log() {},
   })
-  run.delegate('developer', 'start', 'developer')
+  run.sendMessage('main', { content: 'start', receivers: ['developer'] }).receivers[0]
   await tick()
-  const submit = (text) => run.board.publish('developer', 'submit-change', { text })
+  const submit = (text) => run.sendMessage('developer', { key: 'changes.ready', content: text })
   assert.throws(() => submit(''))
   const posts = [submit('a'), submit('b')]
   await tick()
   run.board.read('reviewer', posts[0].id)
   run.board.list('reviewer', { query: 'b' })
-  run.delegate('developer', 'next', 'developer')
+  run.sendMessage('main', { content: 'next', receivers: ['developer'] }).receivers[0]
   await tick()
   run.close()
   await log.flush()
@@ -80,7 +80,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   assert.equal(events.at(-1).type, 'playbook.closed')
   assert.equal(stats.playbook, 'patch-review')
   assert.equal(stats.closed, 'exit')
-  assert.equal(stats.posts, 2)
+  assert.equal(stats.posts, 4)
   assert.equal(stats.dispatches, 3)
   assert.equal(stats.bySource.subscription, 1)
   assert.equal(stats.delegation.assignments, 2)
@@ -120,8 +120,8 @@ test('live and recorded rosters follow actual membership across receipts and rec
     assert.equal(members[0].id, 'main')
     return members.slice(1)
   }
-  const api = run.delegate('developer', 'test', 'api')
-  run.delegate('developer', 'review', 'developer')
+  const api = run.sendMessage('main', { content: 'test', receivers: ['developer@api'] }).receivers[0]
+  run.sendMessage('main', { content: 'review', receivers: ['developer'] }).receivers[0]
   await tick()
   assert.deepEqual(check(), [])
   run.bound(api, 'test', 'first')
@@ -148,7 +148,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
   run.bound(api, 'test', 'replacement')
   assert.deepEqual(check()[0], { ...apiMember, state: 'idle', lastActiveAt: new Date().toISOString() })
   turn = Promise.withResolvers()
-  run.delegate('developer', 'follow-up', 'api')
+  run.sendMessage('main', { content: 'follow-up', receivers: ['developer@api'] }).receivers[0]
   assert.equal(check()[0].state, 'queued')
   await tick()
   assert.equal(check()[0].lastWakeAt, apiMember.lastWakeAt)
@@ -178,7 +178,7 @@ test('activity, published progress and reminders have independent clocks', async
     log() {},
   })
   t.after(() => run.close())
-  const id = run.delegate('developer', 'test', 'api')
+  const id = run.sendMessage('main', { content: 'test', receivers: ['developer@api'] }).receivers[0]
   await tick()
   run.received(id)
   const batch = run.status().members[1].batchId
@@ -188,7 +188,7 @@ test('activity, published progress and reminders have independent clocks', async
   const signal = new Date().toISOString()
   t.mock.timers.tick(600_000)
   const [stats] = summarize(events)
-  assert.equal(stats.posts, 1)
+  assert.equal(stats.posts, 2)
   assert.equal(stats.dispatches, 1)
   assert.equal(stats.roster[1].lastActiveAt, signal)
   assert.equal(stats.roster[1].latestProgress, 'Running tests')
@@ -203,11 +203,20 @@ test('delegation counts pending work and ends coverage at the next switch or las
   const [first, second] = summarize(
     [
       { type: 'main.cover', role: 'developer', reason: 'No slot' },
-      { type: 'member.queued', queueId: 'q', trigger: { kind: 'assignment' } },
+      {
+        type: 'member.queued',
+        queueId: 'q',
+        trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
+      },
       { type: 'main.cover', role: 'editor' },
       { type: 'main.cover', role: 'leader' },
       { type: 'main.cover', role: 'editor', activationId: 'second' },
-      { type: 'member.queued', queueId: 'a', trigger: { kind: 'answer' }, activationId: 'second' },
+      {
+        type: 'member.queued',
+        queueId: 'a',
+        trigger: { kind: 'heartbeat', postIds: ['request'] },
+        activationId: 'second',
+      },
       { type: 'playbook.closed', reason: 'exit' },
     ].map((e, i) => ({
       activationId: 'first',
@@ -299,8 +308,6 @@ test('goal history replays creation times and completion without disclosing omit
   assert.equal(summary.delegation.coverCount, 1)
   assert.equal(summary.delegation.covers[0].reason, undefined)
   assert.deepEqual(summarize([events[0]])[0].goals, [])
-  const legacy = { ...events[0], type: 'board.goals', role: 'leader', input: ['Earlier goal'] }
-  assert.deepEqual(summarize([legacy])[0].goals, [{ text: 'Earlier goal', createdAt: legacy.time }])
 })
 
 test('human prompts mask complete credential values before the journal writes them', async (t) => {
@@ -415,7 +422,7 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
     notify() {},
     log() {},
   })
-  run.delegate('developer', 'test', 'developer')
+  run.sendMessage('main', { content: 'test', receivers: ['developer'] }).receivers[0]
   await tick()
   run.close()
   const [stats] = summarize(events)

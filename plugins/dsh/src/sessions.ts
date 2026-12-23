@@ -1,4 +1,4 @@
-import { batchPrompt, resolveHarnesses } from '@compforge/teamwork-acp'
+import { resolveHarnesses } from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -95,9 +95,9 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     const host: Host = {
       cwd: ctx.workingDirectory.get(parent.session),
       nativeModel: parent.model.current()?.model,
-      async run(role, task, signal, batchId, memberId) {
+      async run(role, task, signal, _batchId, memberId) {
         signal.throwIfAborted()
-        const input = run.playbook.spec === '0.4' ? task : batchPrompt(batchId, task)
+        const input = task
         const command = commands.get(role.id)
         if (command) {
           const skills = role.skills.length
@@ -249,17 +249,14 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     // Attach context only to the current batch's next model step. Steering could start a new turn.
     const child = children.get(agent.id)
     if (child) {
-      const updates = child.run.takeUpdates(child.id)
-      const reminder = child.run.takeReminder(child.id)
-      const text = updates && `Updates for batch ${updates.batch}\n${updates.messages.join('\n\n')}`
-      for (const item of [text, reminder])
-        if (item)
-          messages.push(
-            createUserMessage({
-              content: [{ type: 'text', text: item }],
-              source: { kind: 'teamwork', activation: child.run.id },
-            }),
-          )
+      const item = child.run.takeReminder(child.id)
+      if (item)
+        messages.push(
+          createUserMessage({
+            content: [{ type: 'text', text: item }],
+            source: { kind: 'teamwork', activation: child.run.id },
+          }),
+        )
     }
     return { ...decision, messages }
   })

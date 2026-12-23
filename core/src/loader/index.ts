@@ -1,18 +1,9 @@
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
 import { posix } from 'node:path'
 import { parseDocument } from 'yaml'
 import { PlaybookFiles, addLinks, catalog, contents, type Layer, type PlaybookFile } from './files.js'
 
-export interface Writer {
-  name: string
-  file: string
-  topic: string
-  description: string
-  input: Record<string, unknown>
-  validate: ValidateFunction
-}
 export interface ExecutionConfig {
   harness?: string
   model?: string
@@ -32,8 +23,7 @@ export interface Role {
   links: Map<string, string>
   skills: string[]
   file: string
-  subscribe: string[]
-  writers: Map<string, Writer>
+  watch: string[]
 }
 export interface Entry extends Layer {
   layers?: Layer[]
@@ -41,7 +31,7 @@ export interface Entry extends Layer {
   description: string
 }
 export interface Playbook extends Entry {
-  spec: '0.3' | '0.4'
+  spec: '0.4'
   files: PlaybookFile[]
   config: PlaybookConfig
   authority: string
@@ -51,12 +41,6 @@ export interface Playbook extends Entry {
 }
 
 const identifier = /^[a-z0-9]+(-[a-z0-9]+)*$/
-function checkTopic(value: unknown) {
-  const topic = required(value, 'topic')
-  if (!/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/.test(topic))
-    throw new Error('Expected channel.event: ' + topic)
-  return topic
-}
 export function required(value: unknown, key: string): string {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`Expected nonempty string for ${key}`)
   return value
@@ -115,68 +99,6 @@ export async function discover(cwd: string, home = homedir()) {
     }
   }
   return { entries, errors }
-}
-
-// A fresh validator keeps identifiers and references local to one tool.
-function compile(input: Record<string, unknown>) {
-  if (input.type !== 'object') throw new Error('Expected object input schema')
-  function check(value: unknown) {
-    if (!value || typeof value !== 'object') return
-    for (const [key, child] of Object.entries(value)) {
-      if (
-        (key === '$ref' || key === '$dynamicRef') &&
-        (typeof child !== 'string' || !child.startsWith('#'))
-      )
-        throw new Error('Only local schema references are supported')
-      if (key === '$async') throw new Error('Async validation is unsupported')
-      check(child)
-    }
-  }
-  check(input)
-  return new Ajv2020({ strict: false, ownProperties: true, validateFormats: false }).compile(input)
-}
-
-/**
- * @spec One role owns the sole writer for each exact topic. Subscriptions never grant write access.
- * @link docs/architecture.md#board-contract
- */
-async function writersFor(
-  files: PlaybookFiles,
-  filename: string,
-  topics: Map<string, string>,
-  links: Map<string, string>,
-) {
-  const writers = new Map<string, Writer>()
-  const folder = posix.join(posix.dirname(filename), 'tools')
-  for (const entry of await files.tools(folder)) {
-    const relativeFile = posix.join(folder, entry)
-    const file = await files.required(relativeFile)
-    await at(file, async () => {
-      const { data, description, instructions } = await definition(file)
-      for (const key of Object.keys(data))
-        if (!['name', 'description', 'operation', 'topic', 'input'].includes(key))
-          throw new Error('Unknown tool field ' + key)
-      const name = required(data.name, 'name')
-      if (!identifier.test(name) || entry !== name + '.md') throw new Error('Invalid tool name ' + name)
-      if (data.operation !== 'write') throw new Error('Expected operation write')
-      const topic = checkTopic(data.topic)
-      if (topics.has(topic))
-        throw new Error('Duplicate writer for ' + topic + ' in ' + topics.get(topic))
-      const input = mapping(data.input)
-      const validate = compile(input)
-      await addLinks(files, links, relativeFile, instructions)
-      writers.set(name, {
-        name,
-        file,
-        topic,
-        description: description + '\n' + instructions,
-        input,
-        validate,
-      })
-      topics.set(topic, file)
-    })
-  }
-  return writers
 }
 
 export function executionConfig(value: unknown): ExecutionConfig {
@@ -247,21 +169,16 @@ export async function loadPlaybook(entry: Entry): Promise<Playbook> {
   const commonLinks = new Map<string, string>()
   const authority = await loadAuthority(files, commonLinks)
   const warnings: string[] = []
-  const topics = new Map<string, string>()
-  let messages = false
   async function role(id: string, filename: string) {
     const file = await files.required(filename)
     return at(file, async () => {
       const { data, description, instructions } = await definition(file)
-      if (id === 'leader') messages = data.spec === '0.4'
-      if (data.watch !== undefined && data.subscribe !== undefined)
-        throw new Error('Use only watch in 0.4')
-      if (!messages && data.watch !== undefined) throw new Error('watch requires spec "0.4"')
-      if (messages && data.subscribe !== undefined) warnings.push(file + ': migrate subscribe to watch')
+      if (id === 'leader' && data.spec !== '0.4')
+        throw new Error('Unsupported Playbook spec (expected "0.4")')
+      if ('subscribe' in data) throw new Error('Unsupported field subscribe. Declare watch instead.')
       const allowed = [
         'description',
         'skills',
-        'subscribe',
         'watch',
         ...(id === 'leader' ? ['name', 'spec', 'roles'] : []),
       ]
@@ -278,21 +195,13 @@ export async function loadPlaybook(entry: Entry): Promise<Playbook> {
         links,
         file,
         skills: data.skills === undefined ? [] : list(data.skills, 'skills'),
-        subscribe:
-          data.watch !== undefined
-            ? list(data.watch, 'watch')
-            : data.subscribe === undefined
-              ? []
-              : list(data.subscribe, 'subscribe').map(checkTopic),
-        writers: messages ? new Map() : await writersFor(files, filename, topics, links),
+        watch: data.watch === undefined ? [] : list(data.watch, 'watch'),
       }
       return { role, data }
     })
   }
   const { role: leader, data } = await role('leader', 'PLAYBOOK.md')
   const ids = await at(leader.file, async () => {
-    if (data.spec !== undefined && data.spec !== '0.3' && !messages)
-      throw new Error('Unsupported Playbook spec (expected "0.3" or "0.4")')
     if (!identifier.test(entry.name) || data.name !== entry.name)
       throw new Error('Invalid playbook name')
     if ('members' in data) throw new Error('Unsupported Playbook field members. Declare roles instead.')
@@ -303,12 +212,9 @@ export async function loadPlaybook(entry: Entry): Promise<Playbook> {
   })
   const roles = new Map<string, Role>()
   for (const id of ids) roles.set(id, (await role(id, `roles/${id}/ROLE.md`)).role)
-  for (const role of [leader, ...roles.values()])
-    for (const topic of role.subscribe)
-      if (!messages && !topics.has(topic)) throw new Error(role.file + ': no writer for ' + topic)
   return {
     ...entry,
-    spec: messages ? '0.4' : '0.3',
+    spec: '0.4',
     config: await loadConfig(files, 'PLAYBOOK.md', playbookConfig),
     authority,
     files: [...files.selected.values()],

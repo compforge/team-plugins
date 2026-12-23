@@ -41,7 +41,7 @@ export interface Post {
   topic: string
   sender: string
   role: string
-  input: unknown
+  input: { text: string; receivers?: string[]; task?: string; replyTo?: string }
 }
 
 /**
@@ -74,9 +74,7 @@ export class Board {
     this.maxGoals = playbook.config.maxGoals ?? 5
     const roles = [playbook.leader, ...playbook.roles.values()]
     for (const role of roles)
-      for (const writer of role.writers.values()) this.topics.set(writer.topic, new Set())
-    for (const role of roles)
-      for (const topic of role.subscribe) {
+      for (const topic of role.watch) {
         if (!this.topics.has(topic)) this.topics.set(topic, new Set())
         this.topics.get(topic)!.add(role)
       }
@@ -91,10 +89,6 @@ export class Board {
   restore(saved: { goals: Goal[]; lastGoalTime: number }) {
     this.openGoals.push(...saved.goals)
     this.lastGoalTime = saved.lastGoalTime
-  }
-
-  get hasGoals() {
-    return this.openGoals.length > 0
   }
 
   goals(id: string) {
@@ -131,26 +125,13 @@ export class Board {
     return completed
   }
 
-  publish(id: string, name: string, input: unknown) {
-    const role = this.role(id)
-    const tool = role.writers.get(name)
-    if (!tool) throw new Error(id + ' cannot write with ' + name)
-    if (!tool.validate(input)) {
-      const issue = tool.validate.errors?.[0]
-      throw new Error(
-        name + ' ' + (issue?.instancePath ?? '') + ' ' + (issue?.message ?? 'invalid input'),
-      )
-    }
-    const post = this.post(id, role, 'collaboration', tool.topic, input)
-    return this.route(post, [])
-  }
-
-  message(id: string, key: string | undefined, input: object, receivers: string[]) {
+  message(id: string, key: string | undefined, input: Post['input']) {
     const post = this.post(id, this.role(id), 'collaboration', key ?? '', input)
-    return this.route(post, receivers)
+    return this.route(post)
   }
 
-  private route(post: Post, receivers: string[]) {
+  private route(post: Post) {
+    const receivers = post.input.receivers ?? []
     const { sender: id } = post
     const roles = [...(this.topics.get(post.topic) ?? [])]
     this.reserveSubscribers(roles.filter((role) => !this.subscriber(role)))
@@ -164,7 +145,7 @@ export class Board {
       if (recipient === id) {
         if (target === this.role(id)) continue
         // A missing specialist still needs a capacity notice, even on a Main-authored post.
-        if (this.playbook.spec === '0.4' && (id !== 'main' || target === this.playbook.leader)) continue
+        if (id !== 'main' || target === this.playbook.leader) continue
       }
       const matches = recipients.get(recipient) ?? []
       matches.push(target.id)
@@ -176,20 +157,15 @@ export class Board {
   }
 
   /** @spec Unaddressed progress is quiet. In 0.4 the envelope alone controls delivery. */
-  report(id: string, text: string, metadata: { receivers?: string[] } = {}, key?: string) {
-    const post = this.post(
-      id,
-      this.role(id),
-      'progress',
-      this.playbook.spec === '0.4' ? (key ?? '') : 'progress',
-      { ...metadata, text: required(text, 'text') },
-    )
-    if (this.playbook.spec === '0.4') return this.route(post, metadata.receivers ?? [])
-    this.append(post, [])
-    return structuredClone(post)
+  report(id: string, text: string, metadata: Omit<Post['input'], 'text'> = {}, key?: string) {
+    const post = this.post(id, this.role(id), 'progress', key ?? '', {
+      ...metadata,
+      text: required(text, 'text'),
+    })
+    return this.route(post)
   }
 
-  private post(id: string, role: Role, kind: Post['kind'], topic: string, input: unknown): Post {
+  private post(id: string, role: Role, kind: Post['kind'], topic: string, input: Post['input']): Post {
     return {
       id: randomUUID(),
       sender: id,
@@ -227,7 +203,7 @@ export class Board {
 
   subscriptions(id: string) {
     const role = this.role(id)
-    if (id !== 'main') return this.subscriber(role) === id ? [...role.subscribe] : []
+    if (id !== 'main') return this.subscriber(role) === id ? [...role.watch] : []
     const subscriptions = []
     for (const [topic, roles] of this.topics)
       if ([...roles].some((target) => this.subscriber(target) === id)) subscriptions.push(topic)
@@ -242,14 +218,7 @@ export class Board {
    */
   list(id: string, options: BoardQuery = {}) {
     const subscriptions = this.subscriptions(id)
-    const { topic, query } = options
-    if (
-      this.playbook.spec !== '0.4' &&
-      topic !== undefined &&
-      topic !== 'progress' &&
-      !this.topics.has(topic)
-    )
-      throw new Error('Unknown Board topic')
+    const { query } = options
     const page = this.store.list(options)
     this.record({
       type: 'board.read',

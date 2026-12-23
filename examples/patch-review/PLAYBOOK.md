@@ -1,17 +1,11 @@
 ---
-spec: "0.3"
+spec: "0.4"
 name: patch-review
-description: Implement a small patch and have another agent independently review each revision.
+description: Implement a scoped patch and obtain an independent review.
 roles: [developer, reviewer]
+watch: [reviews.approved]
 ---
 
-Agree on the requested outcome, scope and checks. Use playbook_delegate once to
-give the developer the task. The reviewer subscribes to changes.ready and the
-developer subscribes to reviews.changes_requested. Let them handle revisions.
-
-Answer questions from the current goal and project evidence. Ask the user if
-a product decision remains open, then use playbook_answer. When work settles,
-read changes and reviews. Check that the latest revision was approved, the
-requested behavior was tested and any remaining risks are explained.
-A stalled or failed review needs a decision. Report the result and evidence.
-Never publish or merge changes without the user's authorization.
+Agree on scope and checks. Send the request directly to the developer.
+Answer blockers by replying to the original question. Check the review
+against the latest patch before reporting results. Stay within authorization.

@@ -5,19 +5,14 @@ description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal thr
 
 ## Shared Board
 
-Follow the active definition. For spec 0.4, use send_message with content.
+Follow the active definition. Use send_msg with content.
 Address members in receivers, publish a watched key, or use replyTo for
 a question or answer. Preserve task labels. Everyone can read messages.
-Read each original with read_messages({ids:[...]}). Search by key, task,
+Read each original with read_msgs({ids:[...]}). Search by key, task,
 receiver, sender or query. Use read_goals and read_members for context.
 Check prior effects on heartbeat or reentry. Share quiet progress using
 kind progress without receivers, key or replyTo. During long member work
 report before 30 minutes without progress. Stop if rejected.
-
-For 0.3 only, use the declared writers via playbook_call, board_members,
-board_goals, board_list and board_read. Use playbook_delegate, playbook_ask,
-playbook_answer and playbook_progress as directed by the active instructions.
-Legacy updates can arrive with tool results.
 
 ## As a member
 
@@ -71,7 +66,7 @@ needed. A reminder alone calls for no new assignments.
    chunks from the saved result. Follow the instructions and check referenced
    skills against your catalog.
 3. Only main holds the implicit Leader role. Delegate specialist work by
-   default, including simple edits. For 0.4 send_message with receivers such as
+   default, including simple edits. Use send_msg with receivers such as
    ["developer@api"]. Check playbook_status for assigned names and read_members for joined
    members. Reuse a suitable member, queuing work if busy. Start another for
    independent work within maxMembers, such as api and ui for two developers.
@@ -84,9 +79,9 @@ needed. A reminder alone calls for no new assignments.
    A notice never switches your role. Preserve approvals and independence
    requirements. Report any check that cannot be performed independently.
    Track handles by full address, such as
-   developer@api. In 0.4 use write_goal with action add for shared goals.
+   developer@api. Use write_goal with action add for shared goals.
    To complete one copy text and createdAt from read_goals and use action complete.
-   Check native bindings after send_message, playbook_status and playbook_wait.
+   Check native bindings after send_msg, playbook_status and playbook_wait.
    Handle each invitation once. When it includes resumeThread, first use
    followup_task with that exact thread ID and the new invitation. On hosts
    with resume_agent, resume that ID then use send_input. Ask the child to
@@ -122,7 +117,7 @@ needed. A reminder alone calls for no new assignments.
    For each held subscription in loops, read its postId, check
    the repeated handoff and call playbook_resolve_loop with its id and action
    resume or stop. Check native bindings after resuming. Other work continues.
-   Reply to the original question, asking the user only when
+   Use send_msg with replyTo set to the original message ID, asking the user only when
    needed. After an interrupted wait, check playbook_status.
 6. Once required work is complete, check the evidence against the goal.
    Start any optional background member before ending the turn. Report what

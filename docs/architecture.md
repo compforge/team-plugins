@@ -1,6 +1,6 @@
 # How a Playbook guides work toward a goal
 
-In [patch-review](../examples/messages/patch-review/PLAYBOOK.md), a user asks for a fix
+In [patch-review](../examples/patch-review/PLAYBOOK.md), a user asks for a fix
 and evidence that the fix works. The Leader gives the developer one assignment.
 The Playbook defines the review criteria and each role's subscriptions.
 Teamwork delivers each revision to the
@@ -58,9 +58,7 @@ the working directory counts as a project layer. The user layer
 The [loader](../core/src/loader/files.ts) checks each relative path in
 priority order. The first file supplies the entire value. A project can
 omit `PLAYBOOK.md`, replace just a role or clear one authority level with
-an empty file. A JSON override replaces every field. In draft 0.3, tool directories
-contribute distinct filenames across layers, with the same precedence
-for duplicate paths. No `extends` declaration is needed.
+an empty file. A JSON override replaces every field. No `extends` declaration is needed.
 
 Resolve a relative reference from the referring file's logical location,
 then look up the target across all layers. A role from home can use a
@@ -115,17 +113,16 @@ independently. Every member can read three zones.
 - `read_goals` lists open goals in creation order. Only Main uses
   `write_goal({action:"add",text})` or `write_goal({action:"complete",text,createdAt})`.
   Goal changes do not wake members.
-- `read_messages` and `send_message` share evidence and coordinate work.
-  Native DSH calls the latter `board_send_message` because its host owns
-  `send_message`. ACP and Codex use `send_message`.
+- `read_msgs` and `send_msg` share evidence and coordinate work.
+  Codex, DSH and ACP use the same names and arguments.
 
 ### Reading messages
 
-Use `read_messages({task:"csv",receiver:"developer@api"})` for previews.
+Use `read_msgs({task:"csv",receiver:"developer@api"})` for previews.
 Filters include explicit receiver, sender, role at publication, task, key,
 kind and substring query. A watcher need not appear in receivers.
 Reuse filters with `before` or `after` for chronological pages (default 20,
-maximum 50). Read full messages with `read_messages({ids:[...]})`.
+maximum 50). Read full messages with `read_msgs({ids:[...]})`.
 Reads leave every member's pending work intact.
 
 ### Publishing messages
@@ -149,10 +146,8 @@ Message keys carry no authority. Verify sender, scope and evidence.
    reconciles pending work per member, coalescing wakeups. A heartbeat
    can prompt a check of missed references.
 
-Draft 0.3 keeps its writer schemas, `subscribe`, delegation, question and
-Board tools. Codex has a static catalog shared across threads. Calls are
-checked against the active definition and seat. Native DSH and dedicated
-ACP seats expose the matching tools at activation.
+Codex checks each call against the active seat. DSH and ACP expose the
+tools available to the bound member. Only Main can change goals.
 
 ## From an inbox to a turn
 
@@ -164,9 +159,9 @@ busy. Start another member for independent work within capacity. For example, tw
 researchers. A follow-up on the first report goes back to the first researcher.
 
 ```js
-send_message({receivers: ["researcher@acme"], content: "Read Acme's annual report"})
-send_message({receivers: ["researcher@contoso"], content: "Read Contoso's annual report"})
-send_message({receivers: ["researcher@acme"], content: "Check Acme's revenue figures"})
+send_msg({receivers: ["researcher@acme"], content: "Read Acme's annual report"})
+send_msg({receivers: ["researcher@contoso"], content: "Read Contoso's annual report"})
+send_msg({receivers: ["researcher@acme"], content: "Check Acme's revenue figures"})
 ```
 
 The address combines the role and name, such as `researcher@acme`. A name
@@ -187,8 +182,7 @@ New names over the limit are rejected before queueing. Follow-ups, answers and
 The first member assigned to a role is its default subscriber. When several
 members share the role, Teamwork first checks for a unique address in Main’s latest directed collaboration for that role and task. Otherwise it checks earlier collaboration posts on this
 Board, including posts from previous activations. If exactly one member of
-that role published under the same nonblank `input.task` and, when supplied,
-the same `input.revision`, the notice goes to that member. For example, a
+that role published under the same `task`, the notice goes to that member. For example, a
 failed check on a UI patch goes back to its author even if the API developer
 joined first. Missing or ambiguous matches use the default subscriber.
 If a post arrives before anyone is assigned, Teamwork normally creates a
@@ -239,11 +233,9 @@ same code in brackets so text-only hosts preserve it.
 
 Each member has one queue and runs one batch at a time. Different members can
 work in parallel. Each idle member takes pending references together.
-In 0.4, a message arriving during a turn remains queued for the next turn,
+A message arriving during a turn remains queued for the next turn,
 even when a member reads it before finishing. A blocked member can send
 a question to Main and yield. A reply starts another turn when needed.
-In 0.3 the runtime can deliver legacy answers and same-task updates at
-a tool boundary during an active batch.
 
 A failed turn records a failure and alerts the Leader. Inspect `playbook_status`
 and any side effects before retrying. The failed batch is never replayed
@@ -256,22 +248,20 @@ checks members every 30 seconds and stops on exit. These intervals belong
 to Teamwork. Playbook authors do not configure a schedule.
 
 - A member that received a batch gets a reminder after ten minutes without
-  a progress report. Faulted members and legacy members waiting for answers are skipped.
+  a progress report. Faulted members are skipped.
   The reminder is coalesced until delivery and cleared on a report or when the
   batch ends. A delayed delivery starts a fresh interval.
-- The Main Member reviews the team while work is running or runnable, questions
-  are open or notifications are held, including during temporary cover.
+- The Main Member reviews the team while work is running, queued or held, including during temporary cover.
   Open goals alone trigger no reminder.
   Reading Members, Goals or listing or searching Messages counts as review.
   After ten minutes without a review or reminder, the host gets a review
   prompt. Ordinary chat does not defer it.
-- In 0.4 a successful turn that missed a referenced original gets one
+- A successful turn that missed a referenced original gets one
   idle catch-up after ten minutes. Opening originals clears those reminders.
   No catch-up runs for a failed batch. Completed work and open goals by
   themselves never wake idle members. An idle check asks for verification
   of prior effects before acting. It does not retry the assignment.
-- Send `kind: "progress"` with content for an update. Legacy 0.3 uses
-  `playbook_progress` with the received batch ID.
+- Send `kind: "progress"` with content for an update.
 
 Timer checks run without model calls. DSH can steer the root and deliver
 a member prompt before a step. Native Codex and ACP members receive pending
@@ -281,7 +271,7 @@ prompt for `playbook_wait` and drops it after review. A timer cannot restart a s
 ## Loop Guard
 
 Independent assignments have no lifetime dispatch limit. Teamwork follows
-automatic subscription hops from a batch to its recipients. It counts the
+direct messages and watch notifications from a batch to its recipients. It counts the
 same author, topic and recipient along that path. Combining inputs takes
 the maximum count per edge and maximum depth across parents, so parallel
 requests do not add up to a cycle.
@@ -309,14 +299,14 @@ end its turn while waiting. Subscribed members continue running independently.
 
 The [Leader Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) keeps
 the turn open for required work. Call `playbook_wait` without arguments.
-It returns on a notice, child request, open question, idle state or timeout
+It returns on a notice, child request, idle state or timeout
 (default 45 seconds). Repeat after a timeout while required work remains.
 The server buffers notices until a live wait collects them. After an interrupted
 wait, inspect `playbook_status`.
 
 The first wait, status changes and new notices return full status. When status
 is unchanged and no notices arrived, `unchanged: true` omits the roster and
-joined children. The reply still includes `busy`, questions, held loops and
+joined children. The reply still includes `busy`, held loops and
 native requests to spawn, resume or inspect a fault. Use `playbook_status`
 for all details, including [releasable children](sessions.md#releasing-an-idle-child).
 
@@ -335,7 +325,7 @@ interrupts native Codex children through Codex. Switch by exiting first.
 Returning after exit or a host restart opens the same Board with a new
 activation ID. Main returns as Leader. The runtime restores shared evidence
 and private session references without replaying work, subscription
-notifications, questions or approvals. On the next assignment or wakeup,
+notifications or approvals. On the next assignment or wakeup,
 the [member harness](sessions.md#reopening-a-board) tries to resume the
 session saved for that identity.
 See the [recovery tests](../core/test/boards.test.mjs).

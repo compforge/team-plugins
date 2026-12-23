@@ -88,10 +88,8 @@ function linkPosts(events, batches, saved) {
   }
   for (const b of batches)
     for (const t of b.triggers)
-      if (t.kind === 'subscription')
-        posts
-          .get(key(b, t.postId))
-          ?.batches.push({ role: b.role, batchId: b.batchId, steeredAt: t.steeredAt })
+      if (t.kind === 'subscription' || t.kind === 'direct')
+        posts.get(key(b, t.postId))?.batches.push({ role: b.role, batchId: b.batchId })
   return [...posts.values()]
 }
 
@@ -120,7 +118,7 @@ function group(playbook, board, runs, recorded) {
       })
     }
   for (const m of board?.members ?? []) {
-    const role = roles.get(m.id) ?? { id: m.id, subscribe: [], dispatched: 0, failed: 0 }
+    const role = roles.get(m.id) ?? { id: m.id, watch: [], dispatched: 0, failed: 0 }
     roles.set(m.id, { ...role, state: m.state })
   }
   const main = roles.has('leader') && !roles.has('main') ? 'leader' : 'main'

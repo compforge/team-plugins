@@ -23,7 +23,7 @@ const projection = `SELECT seq, json_extract(payload,'$.detail.id') AS id,
   json_extract(payload,'$.member') AS sender, json_extract(payload,'$.role') AS role,
   json_extract(payload,'$.detail.topic') AS topic, json_extract(payload,'$.detail.kind') AS kind,
   json_extract(payload,'$.time') AS createdAt,
-  substr(coalesce(json_extract(payload,'$.detail.input.text'),payload -> '$.detail.input'),1,121) AS preview,
+  substr(json_extract(payload,'$.detail.input.text'),1,121) AS preview,
   json_remove(payload,'$.detail.input') AS activity
   FROM operations WHERE json_extract(payload,'$.action')='publish'`
 
@@ -36,37 +36,14 @@ export function indexPosts(db: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS by_topic ON posts(topic,seq);
     CREATE INDEX IF NOT EXISTS by_kind ON posts(kind,seq);
     CREATE INDEX IF NOT EXISTS goals ON operations(seq) WHERE json_extract(payload,'$.action') IN ('add','complete');
-    INSERT INTO posts ${projection} AND seq > (SELECT coalesce(max(seq),0) FROM posts);
     CREATE TRIGGER IF NOT EXISTS index_post AFTER INSERT ON operations
       WHEN json_extract(new.payload,'$.action')='publish' BEGIN
         INSERT INTO posts ${projection} AND seq=new.seq;
       END;`)
 }
 
-export function prepareQueries(db: DatabaseSync) {
-  // A read-only Inspector can open an older Board before its next activation.
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='posts'").get())
-    db.exec('CREATE TEMP VIEW posts AS ' + projection)
-}
-
 export function operation(payload: unknown): BoardOperation {
-  const op: BoardOperation = JSON.parse(String(payload))
-  if (op.action === 'publish') {
-    const post = op.detail as Post
-    if (!post.sender) {
-      const { id, createdAt, topic, kind, input } = post
-      op.detail = {
-        id,
-        createdAt,
-        sender: op.member,
-        role: op.role,
-        topic,
-        kind,
-        ...('input' in post ? { input } : {}),
-      }
-    }
-  }
-  return op
+  return JSON.parse(String(payload))
 }
 
 export function readPost(db: DatabaseSync, id: string) {

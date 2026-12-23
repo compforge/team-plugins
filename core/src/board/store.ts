@@ -3,14 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { BoardMember, Goal, Post } from './index.js'
-import {
-  indexPosts,
-  operation,
-  prepareQueries,
-  readPost,
-  selectPosts,
-  type BoardQuery,
-} from './messages.js'
+import { indexPosts, operation, readPost, selectPosts, type BoardQuery } from './messages.js'
 
 export interface BoardScope {
   harness: string
@@ -153,7 +146,6 @@ function inspect<T>(
   const db = open(scope, playbook, true)
   try {
     db.exec('BEGIN')
-    prepareQueries(db)
     return read(db, state(db, scope, playbook).board)
   } finally {
     db.close()
@@ -312,16 +304,15 @@ export class BoardStore {
   }
 
   /** Resolve replies from this Board's original posts, including those before reentry. */
-  publisher(role: string, task: string, revision?: string) {
+  publisher(role: string, task: string) {
     const authors = this.db
       .prepare(
         `SELECT DISTINCT sender FROM posts JOIN operations USING(seq)
          WHERE role=? AND kind='collaboration' AND sender!='main'
            AND json_extract(payload,'$.detail.input.task')=?
-           AND (? IS NULL OR json_extract(payload,'$.detail.input.revision')=?)
          LIMIT 2`,
       )
-      .all(role, task, revision ?? null, revision ?? null)
+      .all(role, task)
     if (authors.length === 1) return String(authors[0]!.sender)
   }
 
@@ -331,16 +322,6 @@ export class BoardStore {
 
   list(options: BoardQuery) {
     return selectPosts(this.db, options).previews()
-  }
-
-  history(after: number) {
-    if (!this.scope) throw new Error('Board history requires a Main Session')
-    const rows = this.db
-      .prepare('SELECT seq,payload FROM operations WHERE seq>? ORDER BY seq LIMIT 31')
-      .all(after)
-    const next = rows.length > 30 ? Number(rows[29]!.seq) : undefined
-    const operations = rows.slice(0, 30).map((row) => operation(row.payload))
-    return { operations, next }
   }
 
   save(members: BoardMember[], operation?: BoardOperation) {

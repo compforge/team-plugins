@@ -38,7 +38,7 @@ Exiting or restarting the plugin ends the live activation. Reopening the
 Playbook restores open goals, posts and joined members allowed by the
 current definition. Check `read_goals` for outstanding work. Each new
 goal needs a free slot. Review past posts before continuing because the
-new activation starts with empty queues and no pending questions.
+new activation starts with empty queues and no pending wakeups.
 Restoring posts never wakes subscribers. The Board persists even with
 [Observation](observation.md) disabled.
 
@@ -77,7 +77,7 @@ independently, even if they use the same plugin process.
 Codex can start a separate stdio plugin process for every child. The
 [native adapter](../plugins/codex/src/native.ts) creates a private local
 socket for each activation so every member reaches the same PlaybookRun. The
-Leader and members share reads and have separate write tools. A subscription changes
+Leader and members share message tools. Only the Leader writes goals. A subscription changes
 who receives work, while the child remains under its original Codex parent.
 
 When an invitation includes `resumeThread`, the Leader targets that thread
@@ -100,7 +100,7 @@ acts once per invitation. The queued work stays in the member's inbox.
 
 A child calls `playbook_next` for a batch, then reports its ID and result or
 failure in the next call. One Codex turn can handle multiple batches.
-A busy member can receive updates for the same batch on its next tool call.
+New references received during work stay queued for the next batch.
 A repeated report cannot settle another batch. Reporting returns the next
 queued batch, or `idle` as soon as this member's queue drains. On idle the
 child ends its Codex turn even if other members are working.
@@ -117,7 +117,7 @@ Keep idle children for reuse when possible. If Codex needs a slot, choose a
 child from `playbook_status.releasable` whose private context can be dropped.
 The Leader calls `playbook_release({member, thread})` with that exact pair.
 Teamwork checks the binding again and rejects release if the child has a
-fault, active or queued work, or an unanswered question. On rejection leave
+fault or active or queued work. On rejection leave
 the child open and check status again. Only after success close that handle
 in Codex. Teamwork revokes the old thread's authority before it disconnects.
 
@@ -131,8 +131,7 @@ child receives links to prior evidence and only the new work.
 A native Codex member has 90 seconds after dispatch to receive the batch
 through `playbook_next`. Joining alone leaves that deadline in place. After
 receipt, 30 minutes without explicit progress stalls the member. During long
-work, send a message of kind `progress` with a short update. In 0.3 use
-`playbook_progress({batch, text})` with the current batch ID. Repeated polls, Board
+work, use `send_msg` with `kind: "progress"` and a short update. Repeated polls, Board
 reads and heartbeat reminders leave the deadline unchanged.
 
 When Codex closes an idle child, Teamwork releases its binding silently.
@@ -151,20 +150,20 @@ alone leaves the connection usable.
    `effectsChecked` set to true. Only this member's queue resumes. A fresh
    invitation appears when work is pending.
 3. Follow the invitation's `resumeThread` if available. A fresh child loses
-   the old private context. The Board and open questions survive. Supply any missing context and
+   the old private context. The Board retains prior messages. Supply any missing context and
    delegate only the remaining work. Failed batches are never replayed.
 
 ## The host contract
 
 [PlaybookRun](../core/src/runtime/index.ts) sees a logical member and an inbox.
 The host looks up the model, harness and tools by role. It routes work by
-activation and member address. For example, use `role: "developer"` and
-`name: "api"` to delegate to `developer@api`. Reuse both fields on follow-ups.
-Answers return to the member that asked. See [member routing](architecture.md#from-an-inbox-to-a-turn)
+activation and member address. Use `receivers: ["developer@api"]` to assign
+work and reuse the same address for follow-ups. A reply defaults to the original
+sender. See [member routing](architecture.md#from-an-inbox-to-a-turn)
 for the first assignment and subscription rules.
 
 Reuse a session when available. When a new session is needed, keep the
-member's address, original join time, open questions and Board access.
+member's address, original join time and Board access.
 For a new binding, call `run.newSessionPrompt` before `received`. If the
 member previously picked up work, the prompt points to the current goals
 and links the member's latest progress report and latest collaboration post,
@@ -173,7 +172,7 @@ let the member read original evidence without copying message bodies or
 private session history into the prompt. The new session must still check
 side effects and ask for any missing context. A failed assignment is never
 replayed. First assignments and turns that reuse a session get no extra
-instructions. Recovery of a fault or an open question is scoped to the live activation.
+instructions. Recovery of a fault is scoped to the live activation.
 
 All participants can check `read_members` and `read_goals`. The Leader
 can add or complete goals with `write_goal`. Call `bound` on successful
@@ -182,13 +181,13 @@ alone leaves the last wake time unchanged.
 
 ### Progress and heartbeat reminders
 
-Send `kind: "progress"` using the bound message tool. Use `read_messages`
+Send `kind: "progress"` using the bound message tool. Use `read_msgs`
 with `kind` and optionally `sender` or `role`. See [message cursors](architecture.md#reading-messages)
 and [heartbeat](architecture.md#heartbeat) for the timing of active
 reminders and the one-time idle check for unopened references.
 
-The main member receives a review reminder through `Host.notify` while work,
-questions or held subscriptions remain. Open goals alone stay quiet.
+The main member receives a review reminder through `Host.notify` while work or
+held notifications remain. Open goals alone stay quiet.
 In Codex, `playbook_wait` returns the latest pending reminder. A waiting call
 can wake on a reminder. DSH delivers the notice to the original Leader.
 Review open goals, the roster and progress on the Board, including while
@@ -248,34 +247,21 @@ The adapter filters these duplicates only for its own children. If a filtered
 message starts an empty parent turn, the adapter waits for that turn to end
 before steering the Leader. Otherwise the notice can remain parked.
 
-## Upgrading to draft 0.4
+## Board messages
 
-Update the plugin before switching the Playbook. Set `spec: "0.4"` in
-`PLAYBOOK.md`. Rename `subscribe` to `watch` in role headers and Main.
-Move the evidence requirements from writer files into the publishing
-role's instructions. Remove old tool calls in project overrides as well.
-No tool files are loaded in 0.4. A legacy `subscribe` in a layered role
-is accepted with a migration warning. Do not combine it with `watch`.
+Set `spec: "0.4"` in `PLAYBOOK.md`. Use an optional `watch` list in the
+Leader or role header. Describe what to share in the role instructions.
+Codex, DSH and ACP use the same [Board operations](architecture.md#board-contract).
 
-Use the [five Board operations](architecture.md#board-contract).
-Direct work, questions and replies use receivers or replyTo. Keep the
-same Playbook name to read earlier evidence. Existing definitions
-without a version or with `spec: "0.3"` keep the old behavior.
+```js
+send_msg({ receivers: ["developer@api"], task: "export", content: "Check the date filter" })
+read_msgs({ ids: [messageId] })
+send_msg({ key: "changes.ready", task: "export", content: "Patch A passes the date tests" })
+send_msg({ replyTo: messageId, content: "Ready for review" })
+```
 
-## Upgrading to draft 0.3
-
-Upgrade the plugin, CLI and Playbook together. Move each definition from
-`.agents/teams/<name>/TEAM.md` to `.agents/playbooks/<name>/PLAYBOOK.md`,
-keeping all sibling files and directories. For a symlinked installation,
-point the new link at the updated Playbook directory. Only the new path is
-discovered. Project and home directories follow the same layout.
-
-For definitions older than draft 0.3, in `PLAYBOOK.md`, change `spec` to `"0.3"`
-and rename the `members` field to `roles`. Move each `members/<id>/MEMBER.md`
-to `roles/<id>/ROLE.md` with its sibling tools and configuration. Update
-relative links. In `~/.teamwork/config.json`, rename the top-level `members`
-map to `roles`. Keep the same keys, e.g. `shipyard/steward`, for unchanged Playbook and role names. Start a new activation after upgrading.
-Direct tool callers must supply `role`, `name` and `task` to `playbook_delegate`.
+Direct receivers get a reference even without a watch. Members can read
+any message on the Board, including messages addressed to someone else.
 
 ## Role harnesses
 
@@ -334,9 +320,9 @@ turn with DSH so the parent can wait for it. The ACP client lasts through the ac
 The member session can survive a client restart.
 
 ACP carries turns to the external agent. A separate [MCP relay](../plugins/acp/src/mcp.ts)
-binds a private Unix socket to one member. In 0.4 the member can send
+binds a private Unix socket to one member. The member can send
 and read messages, read members and read goals. Only Main can write
-goals. Draft 0.3 keeps named writers and the question tool.
+goals.
 
 If resume fails during setup, the adapter can open a new session before
 submitting the first prompt. Some adapters initialize MCP during the first turn. If a turn

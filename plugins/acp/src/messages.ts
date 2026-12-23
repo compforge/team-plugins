@@ -18,7 +18,6 @@ function tool<S extends z.ZodRawShape>(
     description,
     inputSchema,
     call: (seat: Seat, input: unknown) => {
-      if (seat.run.playbook.spec !== '0.4') throw new Error('This tool requires Playbook spec 0.4')
       return invoke(seat, inputSchema.parse(input))
     },
   }
@@ -26,8 +25,8 @@ function tool<S extends z.ZodRawShape>(
 
 export const messageTools = [
   tool(
-    'send_message',
-    'Share content on the Board. Address member IDs or supply a watched key to request work. Only main can start new members (role or role@name). replyTo defaults to the sender. For quiet progress omit receivers, key and replyTo.',
+    'send_msg',
+    'Share content on the Board. Address member IDs or supply a watched key to request work. Only main can start new members (role or role@name). Use replyTo with a message ID to reply to its sender. For quiet progress omit receivers, key and replyTo.',
     {
       content: str,
       kind,
@@ -39,7 +38,7 @@ export const messageTools = [
     ({ run, id }, args) => ({ message: run.sendMessage(id, args) }),
   ),
   tool(
-    'read_messages',
+    'read_msgs',
     'Read full shared messages by ids, or list chronological previews with optional filters and substring query. Use before or after for another page. Reads never consume work.',
     {
       ids: z.array(str).min(1).max(50).optional(),

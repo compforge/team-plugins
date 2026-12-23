@@ -7,7 +7,7 @@ async function team(t, work = async () => 'ok', configure = () => {}) {
   const playbook = await loadPlaybook({
     name: 'patch-review',
     source: 'project',
-    directory: 'examples/messages/patch-review',
+    directory: 'examples/patch-review',
   })
   configure(playbook)
   const calls = [],
@@ -29,10 +29,9 @@ async function team(t, work = async () => 'ok', configure = () => {}) {
 
 test('messages share context across roles and coalesce direct and exact watches', async (t) => {
   const { run, calls, playbook, notices } = await team(t, undefined, (p) => {
-    p.roles.get('developer').subscribe = []
+    p.roles.get('developer').watch = []
   })
   assert.equal(playbook.spec, '0.4')
-  assert.equal(playbook.leader.writers.size, 0)
   assert.doesNotMatch(guidance({ run, id: 'main' }, ''), /playbook_delegate|board_list/)
   const sent = run.sendMessage('main', {
     content: 'implement',
@@ -63,7 +62,6 @@ test('messages share context across roles and coalesce direct and exact watches'
     [sent.id],
   )
   assert.throws(() => run.board.addGoal('developer@api', 'replace'), /Leader/)
-  assert.throws(() => run.delegate('developer', 'old', 'dev'), /send_message/)
 })
 
 test('busy members keep every new reference despite a concurrent read, then return to idle', async (t) => {
@@ -74,7 +72,7 @@ test('busy members keep every new reference despite a concurrent read, then retu
   const second = run.sendMessage('main', { content: 'next', key: 'changes.ready', task: 'one' })
   const third = run.sendMessage('main', { content: 'also', receivers: ['reviewer'], kind: 'progress' })
   run.readMessage('reviewer', second.id)
-  assert.equal(run.takeUpdates('reviewer'), undefined)
+  assert.equal(run.status().members[1].queued, 2)
   assert.equal(calls.length, 1)
   gate.resolve('done')
   await tick()
@@ -146,15 +144,10 @@ test('watches work without publishers and reject ambiguous or malformed declarat
     return loadPlaybook({ name: 'news', directory, source: 'project' })
   }
   const pb = await definition('watch: [news]')
-  assert.deepEqual(pb.roles.get('reader').subscribe, ['news'])
-  for (const header of [
-    'watch: news',
-    'watch: [news, news]',
-    'watch: [" "]',
-    'watch: [news]\nsubscribe: [news.new]',
-  ])
+  assert.deepEqual(pb.roles.get('reader').watch, ['news'])
+  for (const header of ['watch: news', 'watch: [news, news]', 'watch: [" "]'])
     await assert.rejects(definition(header), /watch/)
-  assert.match((await definition('subscribe: [news.new]')).warnings[0], /migrate subscribe/)
+  await assert.rejects(definition('subscribe: [news.new]'), /subscribe/)
 })
 
 test('an explicit member request and a different watched role both run, with no self wake', async (t) => {
@@ -173,4 +166,31 @@ test('an explicit member request and a different watched role both run, with no 
     calls.map((c) => c.id),
     ['developer', 'reviewer', 'developer', 'reviewer'],
   )
+})
+
+test('resuming a held direct reply preserves its trigger and task', async (t) => {
+  let relay = false
+  let result
+  const { run, events } = await team(t, async (id) => {
+    if (relay)
+      run.sendMessage(id, {
+        content: 'pass',
+        receivers: [id === 'developer' ? 'reviewer' : 'developer'],
+      })
+    else result = run.sendMessage(id, { content: 'finished' })
+  })
+  run.sendMessage('main', { receivers: ['reviewer'], content: 'join' })
+  await tick()
+  relay = true
+  run.sendMessage('main', { receivers: ['developer'], content: 'start', task: 'export' })
+  await tick()
+  const [held] = run.status().loops
+  assert.ok(held)
+  relay = false
+  run.resolveLoop(held.id, 'resume')
+  await tick()
+  assert.equal(result.task, 'export')
+  const queued = events.findLast((e) => e.type === 'member.queued')
+  assert.equal(queued.trigger.kind, 'direct')
+  assert.equal(queued.trigger.postId, held.postId)
 })
