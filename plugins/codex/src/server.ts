@@ -30,7 +30,7 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.19.1' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.19.2' })
 const sessions = memberSessions((error) => console.error('Teamwork ACP', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -54,6 +54,9 @@ function skills(role: Role) {
     ? 'Check your own skill catalog for ' + role.skills.join(', ') + '. Report unavailable skills.'
     : ''
 }
+
+const readInstructions =
+  'Read the full instructions before choosing tasks or roles. If clipped, display the decoded instructions field alone in consecutive chunks from the saved result.'
 
 class Activation {
   readonly run: PlaybookRun
@@ -110,8 +113,9 @@ class Activation {
     this.run = run
   }
 
+  /** @spec Recover guidance for the current role, including temporary coverage, without reactivating. */
   instructions() {
-    return guidance(
+    const instructions = guidance(
       { run: this.run, id: 'main' },
       skills(this.run.role('main')),
       (this.native
@@ -119,6 +123,7 @@ class Activation {
         : '') +
         'Invoke your declared write tools via playbook_call({name, input}). For required work call playbook_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
     )
+    return readInstructions + '\n\n' + instructions
   }
 
   requestChild() {
@@ -221,7 +226,8 @@ server.registerTool(
   'playbook_activate',
   {
     description:
-      'Become Leader and open this Playbook’s Board for the current thread. Use the current absolute project cwd and a goal safe to share with members. Follow the returned instructions.',
+      'Become Leader and open this Playbook’s Board for the current thread. Use the current absolute project cwd and a goal safe to share with members. ' +
+      readInstructions,
     inputSchema: z.strictObject({ cwd, name: str, goal: str }),
   },
   async (args, ctx) => {
@@ -277,9 +283,9 @@ server.registerTool(
     return output({
       activation: seat.run.id,
       playbook: playbook.name,
+      instructions: seat.instructions(),
       warnings: playbook.warnings,
       native: seat.native?.bindings(),
-      instructions: seat.instructions(),
     })
   },
 )
@@ -372,11 +378,17 @@ server.registerTool(
   'playbook_status',
   {
     description:
-      'Inspect assignments, questions, held loops, results, native bindings and releasable idle children.',
+      'Inspect assignments, questions, held loops, results, native bindings and releasable idle children. Set includeInstructions to recover the current role’s full instructions after context loss.',
     annotations: { readOnlyHint: true },
-    inputSchema: z.object({}),
+    inputSchema: z.object({ includeInstructions: z.boolean().optional() }),
   },
-  (_, ctx) => output(active(ctx).status()),
+  ({ includeInstructions }, ctx) => {
+    const seat = active(ctx)
+    return output({
+      instructions: includeInstructions ? seat.instructions() : undefined,
+      ...seat.status(),
+    })
+  },
 )
 
 server.registerTool(
