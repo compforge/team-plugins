@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { MessageTrigger } from '../observation/events.js'
-import { PlaybookError } from '../errors.js'
 
 export interface Trace {
   depth: number
@@ -35,43 +34,24 @@ export function ancestry(batch: { trace?: Trace }[]): Trace | undefined {
 }
 
 export class LoopGuard {
-  private held = new Map<string, { loop: Loop; trigger: MessageTrigger; hint: string }>()
-  constructor(
-    private emit: (action: 'warning' | 'paused' | 'resumed' | 'stopped', loop: Loop) => void,
-  ) {}
+  constructor(private emit: (action: 'warning' | 'stopped', loop: Loop) => void) {}
 
-  pending() {
-    return Array.from(this.held.values(), ({ loop }) => ({ ...loop }))
-  }
-
-  follow(
-    parent: Trace | undefined,
-    to: string,
-    trigger: MessageTrigger,
-    hint: string,
-  ): Trace | undefined {
+  /** @spec Skip only this automatic wakeup. Explicit Leader assignments start a fresh path.
+   * @link docs/architecture.md#loop-guard
+   */
+  follow(parent: Trace | undefined, to: string, trigger: MessageTrigger): Trace | undefined {
     const { by: from, topic, postId } = trigger
     const edge = JSON.stringify([from, topic, to])
     const counts = new Map(parent?.counts)
     const repetitions = (counts.get(edge) ?? 0) + 1
     counts.set(edge, repetitions)
     const depth = (parent?.depth ?? 0) + 1
-    const pause = repetitions >= 5 || depth >= 20
-    if (pause || repetitions === 3) {
+    const stop = repetitions >= 5 || depth >= 20
+    if (stop || repetitions === 3) {
       const loop = { id: randomUUID(), from, to, topic, postId, repetitions, depth }
-      if (pause) this.held.set(loop.id, { loop, trigger, hint })
-      this.emit(pause ? 'paused' : 'warning', loop)
-      if (pause) return
+      this.emit(stop ? 'stopped' : 'warning', loop)
+      if (stop) return
     }
     return { counts, depth }
-  }
-
-  resolve(id: string, action: 'resume' | 'stop') {
-    const pending = this.held.get(id)
-    if (!pending) throw PlaybookError.unknownLoop(id)
-    if (action !== 'resume' && action !== 'stop') throw new Error('Expected resume or stop')
-    this.held.delete(id)
-    this.emit(action === 'resume' ? 'resumed' : 'stopped', pending.loop)
-    return action === 'resume' ? pending : undefined
   }
 }

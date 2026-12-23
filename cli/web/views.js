@@ -18,7 +18,6 @@ import {
 
 export function overview({ groups, label, events, batches, delegation, openTime, openBoard, harness }) {
   const boards = groups.filter((g) => g.board)
-  const loops = groups.flatMap((g) => (g.active?.loops ?? []).map((loop) => ({ g, loop })))
   const count = (type) => events.filter((e) => e.type === type).length
   const members = groups.reduce((n, g) => n + g.joined, 0)
   const goals = boards.flatMap((g) => g.board.goals.map((goal) => ({ g, goal })))
@@ -34,37 +33,13 @@ export function overview({ groups, label, events, batches, delegation, openTime,
     ],
   )
   if (delegation.length) {
-    const recordedPlaybooks = new Set(groups.filter((g) => g.runs.length).map((g) => g.playbook))
-    const reasons = (r) =>
-      r.covers.length
-        ? detail(
-            r.playbook + '/' + r.role,
-            [r.covers.length + ' · ' + duration(r.coverMs)],
-            ...r.covers.map((e) =>
-              el(
-                'div',
-                'row',
-                button(date(e.time), () => openTime(null, e.id)),
-                small(duration(e.durationMs)),
-                e.reason ?? 'Reason not recorded',
-              ),
-            ),
-          )
-        : '0'
     panel(
       'Delegation',
       table(
-        ['Playbook', 'Role', 'Direct messages', 'Watch wakeups', 'Main coverage · duration'],
-        delegation.map((r) => {
-          const counts = recordedPlaybooks.has(r.playbook)
-            ? [r.assignments, r.subscriptions]
-            : ['—', '—']
-          return [r.playbook, role(r.role), ...counts, reasons(r)]
-        }),
+        ['Playbook', 'Role', 'Direct messages', 'Watch wakeups'],
+        delegation.map((r) => [r.playbook, role(r.role), r.assignments, r.subscriptions]),
       ),
-      small(
-        'Assignments and wakeups count recorded queue entries. Expand coverage for reasons and Timeline links.',
-      ),
+      small('Assignments and wakeups count recorded queue entries.'),
     )
   }
   if (boards.length)
@@ -129,22 +104,6 @@ export function overview({ groups, label, events, batches, delegation, openTime,
       'Work sums recorded pickup-to-result durations. Read counts distinct posts returned, including lists and searches.',
     ),
   )
-  if (loops.length)
-    panel(
-      'Paused chains',
-      table(
-        ['From', 'Key', 'To', 'Repetitions', 'Depth', 'Post', 'Loop'],
-        loops.map(({ g, loop }) => [
-          role(label(g, loop.from)),
-          loop.topic ?? '—',
-          role(label(g, loop.to)),
-          loop.repetitions,
-          loop.depth,
-          button(short(loop.postId), () => openBoard(g, loop.postId)),
-          button(short(loop.id), () => openTime(g, loop.id)),
-        ]),
-      ),
-    )
   const actions = events.filter((e) => e.type === 'leader.action')
   const inputs = count('user.input')
   if (inputs || actions.length)
@@ -440,14 +399,7 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
     }
   })
 }
-function coverSummary(e) {
-  return e.role === 'leader'
-    ? 'Returned to Leader'
-    : [e.role, duration(e.durationMs), e.reason ?? 'Reason not recorded'].join(' · ')
-}
-
 function eventSummary(e) {
-  if (e.type === 'main.cover') return coverSummary(e)
   if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.topic].filter(Boolean).join(' · ')
   if (e.operation) {
     const { zone, action, detail } = e.operation
@@ -473,7 +425,7 @@ function humanPreview(e) {
 
 function actor(e, main) {
   if (e.type === 'user.input') return 'Human'
-  if (['leader.action', 'main.cover', 'loop.resumed', 'loop.stopped'].includes(e.type)) return main
+  if (e.type === 'leader.action') return main
   return e.operation?.member ?? e.role ?? e.from ?? main
 }
 // @spec An unfinished phase ends at the last observation, even after the process exits.
@@ -677,13 +629,9 @@ export function activityLanes({ participants, events, visible, who, start, end, 
     ['playbook.closed', 'point'],
     ['member.failed', 'error'],
     ['member.heartbeat', 'heartbeat'],
-    ['main.cover', 'point'],
     ['loop.warning', 'loop'],
-    ['loop.paused', 'loop'],
-    ['loop.resumed', 'loop'],
     ['loop.stopped', 'loop'],
     ['member.faulted', 'error'],
-    ['member.recovered', 'recovered'],
   ])
   const faults = new Map(
     events.filter((e) => e.type === 'member.faulted' && e.batchId).map((e) => [e.batchId, e]),
@@ -774,9 +722,7 @@ export function timeline({
       (!kind || e.type === kind) &&
       (!person ||
         who(e) === person ||
-        [e.type === 'main.cover' ? undefined : e.role, e.from, e.to].some(
-          (id) => id && label(g, id) === person,
-        ))
+        [e.role, e.from, e.to].some((id) => id && label(g, id) === person))
     )
   }
   activity.show(from, to)
@@ -850,7 +796,6 @@ function activityChart(
     ['progress', 'Progress report'],
     ['heartbeat', 'Reminder'],
     ['loop', 'Loop guard'],
-    ['recovered', 'Recovered'],
   ]
   const legend = el('div', 'row legend', ...phases.map(([cls, label]) => el('span', cls, label)))
   $('#activity .plot').replaceChildren(
@@ -924,9 +869,7 @@ function activityChart(
         ? humanPreview(e)
         : e.loopId
           ? e.type + ' · ' + (e.topic ?? e.kind)
-          : e.type === 'main.cover'
-            ? coverSummary(e)
-            : (e.action ?? e.topic ?? e.reason ?? e.type)
+          : (e.action ?? e.topic ?? e.reason ?? e.type)
     interactive(dot, tick(time) + ' · ' + title, () => openTime(null, e.faultId ?? e.loopId ?? e.id))
   }
 }

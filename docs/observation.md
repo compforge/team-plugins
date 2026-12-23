@@ -41,8 +41,7 @@ The Board shows three zones even when observation is off.
 - **Members** shows local addresses, global identities, phases and activity
   times. A queued member may still be waiting to join. During a turn,
   the batch shows whether the member has received the work. Select a member to see their operations in Timeline. The Leader
-  keeps the address `main` and identity `<playbook>/leader/main` while
-  covering another role.
+  keeps the address `main` and identity `<playbook>/leader/main`.
 - **Goals** lists open goals in creation order. Completed goals remain
   visible in Timeline.
 - **Messages** opens at the latest 20 posts with the newest at the bottom.
@@ -55,8 +54,8 @@ The Board shows three zones even when observation is off.
   sender role, task and full IDs.
   Filter by sender, role
   at publication, kind or message topic, or search the full messages. For example,
-  `main` as sender and `developer` as role show when the Leader covered
-  Developer. Filters leave Members and Goals unchanged.
+  `developer@api` selects one sender and the role `developer` selects
+  all developers. Filters leave Members and Goals unchanged.
   Copy one post or use **Export messages (.md)** to download all matches,
   including posts outside the loaded pages. HTML and external media stay
   inert. Select **Timeline** on a message to see operations that reference
@@ -68,7 +67,7 @@ The Board shows three zones even when observation is off.
 teamwork board
 teamwork board <session> --playbook patch-review > current.md
 teamwork board <session> --playbook patch-review --kind progress --sender developer@api
-teamwork board <session> --playbook patch-review --sender main --role developer
+teamwork board <session> --playbook patch-review --sender developer@api --role developer
 teamwork board <session> --playbook patch-review --history --format json
 teamwork board <session> --playbook patch-review --history --zone goals --action complete
 teamwork board --harness dsh
@@ -93,9 +92,7 @@ A `playbook.closed` event marks the end of the run. The Inspector keeps batch ti
 pending work scoped to their originating activation. Reading a recording or Board never wakes a member.
 DSH supports Boards without enabling the recorder.
 
-- **Overview** shows batch counts, queued inputs and paused
-  notification chains. Select a chain’s post or loop ID to review its origin
-  or timeline. Other chains can keep running. Member models are requested
+- **Overview** shows batch counts, queued inputs and delivery counts. Member models are requested
   settings. The native Codex child controls its effective model. A missing close event leaves
   liveness unknown, including after a crash. Expand a Playbook activation
   under **Observation coverage** to check which layer supplied each file.
@@ -107,7 +104,7 @@ DSH supports Boards without enabling the recorder.
   Select a node or expand a route for its events and posts.
 - **Timeline** shows parallel activity and ordered events. Click a batch to
   filter the events. Queue time starts at the oldest included input. Pickup
-  measures dispatch to the first native `playbook_next` delivery or ACP invocation.
+  measures dispatch to the first native `codex_inbox` delivery or ACP invocation.
   Work measures pickup to settlement. A reported result ends the batch and
   makes no claim about correctness or task completion.
 
@@ -161,15 +158,11 @@ A **Progress report** marker links to a shared Board update. A textless
 `member.progress` signal records activity only. A **Reminder** marks the
 runtime’s request for a progress update or a Leader review. It cannot
 confirm that the participant saw the reminder. **Loop guard** markers
-identify a warning, a paused notification or the Leader’s decision to resume
-or stop it. Select a marker to see events with the same loop ID.
+identify warnings and stopped wakeups. The post remains readable.
+A fault marker identifies a member whose execution may still be active.
+Check the batch and prior effects before assigning related work.
 
-Select a fault or recovery marker to see both events linked by the same fault
-ID when available. Recovery releases the member's queue. Look for a subsequent
-binding and receipt to confirm a replacement accepted work. The failed batch
-keeps its own outcome.
-
-## Delegation and temporary coverage
+## Delegation
 
 Overview groups delegation by Playbook and role across activations. It counts
 one direct delivery or watch wakeup per recorded `member.queued` trigger,
@@ -177,16 +170,8 @@ including pending work. Heartbeat checks count separately. Two messages
 for one member can share a batch. **Dispatch sources** counts batches separately. Board history
 alone cannot show how many tasks entered a queue.
 
-Expand Main coverage to see reasons and follow a switch to Timeline.
-A non-Leader `main.cover` starts an interval. The next switch, including a
-return to Leader, ends it. Without a switch, the interval ends at that
-activation's last observation. This measures time in the role, including
-idle time. A switch recorded by both Board and journal counts once.
-Older switches can lack reasons.
-
-`stats` reports journal data per activation. Its `delegation` object includes
-`assignments`, `subscriptions`, `coverCount`, `coverMs`, a `byRole` breakdown
-and individual `covers` with the recorded reason when available.
+`stats` reports journal data per activation. Its `delegation` object
+includes `assignments`, `subscriptions` and a `byRole` breakdown.
 
 ## Leader coordination
 
@@ -226,21 +211,21 @@ sockets can leave gaps.
 Each Board is saved in
 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`.
 It preserves shared goals, membership, messages and operation details
-independently of the optional recording, including temporary coverage reasons. Observation settings and journal
+independently of the optional recording. Observation settings and journal
 redaction apply only to the recording. Keep secrets out of Board content.
 Removing the event journal leaves Boards intact. Removing a session directory
 also discards every Board saved under it.
 
-The default recording includes coverage reasons, Board goals and messages,
+The default recording includes Board goals and messages,
 member results and failures. Leader hooks also record human submissions.
 It omits assembled model prompts, private
 transcripts, command lines and child invitations. The writer masks known
 credential fields, invitation strings, bearer tokens and common key/value
-secrets in submitted text and coverage reasons. Free text can still
+secrets in submitted text. Free text can still
 contain sensitive data. Only share recordings after checking them.
 
 Set `TEAMWORK_OBSERVATION=metadata` in the **MCP server environment** to omit
-human input text, coverage reasons, goals, message payloads and results, or `off` to disable the journal.
+human input text, goals, message payloads and results, or `off` to disable the journal.
 An environment variable in a parent shell must reach that server to take effect.
 The CLI reads existing data in either case. Files are owner-only on creation.
 There is no automatic expiry. To discard a recording, remove that thread's
@@ -259,15 +244,14 @@ Each entry identifies the effective file by its relative `path`, `source`
 These entries omit physical directories and file contents.
 
 A `board.published` event records the creation time in `time` and the
-publisher’s member ID in `role`. During coverage the event records `main`
-in `role` and the covered role in `asRole`. The corresponding [Board
+publisher’s member ID in `role`. The corresponding [Board
 post](architecture.md#reading-messages) uses `sender` for the member ID
 and `role` for the role used to publish. In full mode `input` holds the
 message, including `input.content`. The event records `kind` (`message`,
 `question`, `answer` or `progress`) and the optional routing `topic`.
 A progress report with no receivers, topic or reply stays quiet.
 
-When the Leader [releases an idle Codex child](sessions.md#releasing-an-idle-child),
+When Codex reclaims an idle child,
 `member.released` clears the matching session binding in the summary. The
 member's history remains available across bindings.
 
@@ -291,6 +275,5 @@ teamwork view <thread-id>
 
 `stats` reports one summary per activation. The `roster` includes
 `lastActiveAt`, `lastProgressAt`, `latestProgress` and `lastHeartbeatAt`
-when recorded. The `goals` array reflects goal events in that activation. Use Board for the full set of open goals. The `loops` array
-lists unresolved pauses. `tail` prints complete JSON records
+when recorded. The `goals` array reflects goal events in that activation. Use Board for the full set of open goals. `tail` prints complete JSON records
 from the beginning and follows new appends until interrupted.

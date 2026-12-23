@@ -7,17 +7,26 @@ import { Client } from '@modelcontextprotocol/client'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
-import type { PlaybookRun, Role, FaultReason, Member, Runner } from '@compforge/teamwork'
+import {
+  ExecutionUnconfirmed,
+  type PlaybookRun,
+  type Role,
+  type Member,
+  type Runner,
+} from '@compforge/teamwork'
 import { boardTools, type listenMcp, memberOutput, output } from '@compforge/teamwork-acp'
 
 const text = z.string().trim().min(1)
-const invite = z.object({ invitation: z.string().regex(/^tw-[a-zA-Z0-9]{6}\.[a-f0-9-]{36}$/) })
-const next = z.object({
+const inboxSchema = z.strictObject({
+  invitation: z
+    .string()
+    .regex(/^tw-[a-zA-Z0-9]{6}\.[a-f0-9-]{36}$/)
+    .optional(),
   batch: text.optional(),
   result: text.optional(),
   failure: text.optional(),
 })
-type Report = z.infer<typeof next>
+type Report = z.infer<typeof inboxSchema>
 
 const reportGuidance =
   'Share findings with the responsible members on the Board. Use result for completed work, even when checks fail or you request changes. Also use result when waiting for an answer. Use failure only when an execution error prevents completion.'
@@ -26,7 +35,9 @@ const reportGuidance =
 class Inbox {
   readonly key = randomUUID()
   readonly taskName: string
+  readonly resumeThread?: string
   thread?: string
+  socket?: Socket
   lost = false
   parked = false
   private batch?: { id: string; received?: boolean; input: string; done: PromiseWithResolvers<string> }
@@ -38,7 +49,9 @@ class Inbox {
     readonly role: Role,
     private run: PlaybookRun,
     private requestChild: () => void,
+    private retire: () => void,
   ) {
+    this.resumeThread = run.previousSession(id, 'codex')
     this.taskName = id.slice(0, 20).replace(/[-@]/g, '_') + '_' + randomUUID().slice(0, 8)
   }
 
@@ -64,16 +77,21 @@ class Inbox {
     return !!this.batch
   }
 
-  release() {
-    this.lost = true
-    clearTimeout(this.timer)
-  }
-
-  revoke(reason: FaultReason) {
+  // @spec Revoke the ticket before settling. Only receipt makes a disconnect ambiguous.
+  revoke(reason: 'pickup-timeout' | 'stalled' | 'disconnected') {
     if (this.lost) return
-    this.release()
-    if (!this.run.closed) this.run.fault(this.id, reason)
-    this.batch?.done.reject(new Error('Native subagent ' + reason))
+    this.lost = true
+    this.socket?.destroy()
+    clearTimeout(this.timer)
+    if (!this.batch?.received) {
+      this.retire()
+      if (this.thread && !this.run.closed) this.run.released(this.id, this.thread)
+      this.batch?.done.reject(
+        new Error('Native subagent ' + reason + ' before pickup. Batch discarded.'),
+      )
+    } else {
+      this.batch.done.reject(new ExecutionUnconfirmed(reason === 'stalled' ? 'stalled' : 'disconnected'))
+    }
   }
 
   /**
@@ -131,33 +149,10 @@ export function nativeMembers(
   leader: string,
   instructions: (id: string, role: Role) => string,
   requestChild: () => void,
-  external: ReadonlyMap<string, string[]>,
 ) {
   const members = new Map<string, Inbox>()
-  function inboxFor(id: string) {
-    let inbox = members.get(id)
-    if (!inbox) {
-      const role = run.role(id)
-      if (external.has(role.id)) throw new Error('Expected native member')
-      inbox = new Inbox(id, role, run, requestChild)
-      members.set(id, inbox)
-    }
-    return inbox
-  }
   // A retired thread can rejoin only its own member with a new invitation.
   const claimed = new Set<string>()
-  function releasable(status = run.status()) {
-    return status.members.flatMap(({ id, phase }) => {
-      const inbox = members.get(id)
-      if (phase !== 'idle' || !inbox?.parked || !inbox.thread || inbox.lost) return []
-      return [{ member: id, thread: inbox.thread }]
-    })
-  }
-  function retire(inbox: Inbox, thread: string) {
-    inbox.release()
-    members.delete(inbox.id)
-    run.released(inbox.id, thread)
-  }
   function accept(socket: Socket) {
     const mcp = new McpServer({ name: 'teamwork-member', version: '0.20.0' })
     let bound: Inbox | undefined
@@ -165,7 +160,11 @@ export function nativeMembers(
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
       return bound
     }
-    mcp.registerTool('playbook_join', { inputSchema: invite }, ({ invitation }, ctx) => {
+    const seat = () => ({ run, id: member().id })
+    mcp.registerTool('codex_inbox', { inputSchema: inboxSchema }, async (args, ctx) => {
+      const { invitation, batch, result, failure } = args
+      if (!invitation) return memberOutput(seat(), await member().receive(args, ctx.mcpReq.signal))
+      if (batch || result || failure) throw new Error('Bind the invitation without a batch report')
       const id = ctx.mcpReq._meta?.threadId
       const inbox = [...members.values()].find((m) => invitation === ticket(m))
       if (
@@ -177,22 +176,18 @@ export function nativeMembers(
         typeof id !== 'string' ||
         !id ||
         id === leader ||
-        (claimed.has(id) && run.previousSession(inbox.id, 'codex') !== id) ||
+        (claimed.has(id) && inbox.resumeThread !== id) ||
         !run.canBindSession(inbox.id, 'codex', id)
       )
         throw new Error('Invalid or already claimed invitation')
       claimed.add(id)
       bound = inbox
       inbox.thread = id
-      const resumed = run.previousSession(inbox.id, 'codex') === id
+      inbox.socket = socket
+      const resumed = inbox.resumeThread === id
       run.bound(inbox.id, 'codex', id)
-      // Codex can reclaim a parked child when another thread starts. A dispatched
-      // batch still needs explicit recovery, even if it has not been picked up.
-      socket.once('close', () => {
-        if (inbox.lost || run.closed) return
-        if (inbox.hasBatch) inbox.revoke('disconnected')
-        else retire(inbox, id)
-      })
+      // Idle children can be reclaimed by Codex. A live batch must settle first.
+      socket.once('close', () => inbox.revoke('disconnected'))
       console.error('Teamwork joined', run.id, inbox.id)
       const prompt = instructions(inbox.id, inbox.role)
       return output({
@@ -200,16 +195,12 @@ export function nativeMembers(
         instructions:
           (resumed ? prompt : run.newSessionPrompt(inbox.id, prompt)) +
           '\nDuring long work use post_message with kind progress before 30 minutes without progress.' +
-          '\nCall playbook_next now. Before ending your turn, report each batch via playbook_next with its ID and exactly one of result or failure. ' +
+          '\nCall codex_inbox with no arguments now to pick up work. Before ending your turn, report each batch via codex_inbox with its ID and exactly one of result or failure. ' +
           reportGuidance +
           ' Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
       })
     })
-    const seat = () => ({ run, id: member().id })
     boardTools(mcp, seat, undefined, () => member().watchWork())
-    mcp.registerTool('playbook_next', { inputSchema: next }, async (args, ctx) =>
-      memberOutput(seat(), await member().receive(args, ctx.mcpReq.signal)),
-    )
     return mcp
   }
   function ticket(m: Inbox) {
@@ -217,43 +208,35 @@ export function nativeMembers(
   }
   return {
     accept,
-    createRunner({ metadata: { id } }: Member): Runner {
-      return { run: ({ input, batchId }) => inboxFor(id).dispatch(input, batchId) }
-    },
-    releasable,
-    /**
-     * @spec Retire the exact parked child before Codex closes it. Keep the Board member and subscription routing.
-     * @case id=release-race,desc=`work arrives after status`,expect=`refuse release and preserve the pending resume`
-     * @link docs/sessions.md#releasing-an-idle-child
-     */
-    release(member: string, thread: string) {
-      if (!releasable().some((m) => m.member === member && m.thread === thread))
-        throw new Error('Expected a current releasable member and thread from read_members')
-      retire(members.get(member)!, thread)
-    },
-    recover(role: string, faultId: string) {
-      const inbox = members.get(role)
-      if (!inbox?.lost) throw new Error('Recovery requires a faulted native member')
-      run.recover(role, faultId)
-      members.delete(role)
+    createRunner({ metadata: { id }, spec: { role } }: Member): Runner {
+      return {
+        run({ input, batchId }) {
+          let inbox = members.get(id)
+          if (!inbox) {
+            inbox = new Inbox(id, role, run, requestChild, () => members.delete(id))
+            members.set(id, inbox)
+          }
+          return inbox.dispatch(input, batchId)
+        },
+      }
     },
     // Codex can address a child by thread ID or the task name supplied at spawn.
     boundRole(target: string) {
       for (const [role, m] of members)
         if (!m.lost && m.thread && (target === m.thread || target === m.taskName)) return role
     },
-    bindings(status = run.status()) {
-      // Subscriptions live on the Board. Only actual work needs a Codex turn.
-      return status.members
-        .filter((m) => m.id !== 'main' && !external.has(m.role) && m.phase !== 'idle')
-        .map(({ id: role }) => {
-          const m = inboxFor(role)
+    bindings() {
+      // Reading the roster never creates a binding or chooses a session.
+      return [...members.values()]
+        .filter((m) => m.hasBatch || m.lost)
+        .map((m) => {
+          const role = m.id
           if (m.lost) return { role, thread: m.thread, taskName: m.taskName, state: 'faulted' }
           if (!m.thread)
             return {
               role,
               invitation: ticket(m),
-              resumeThread: run.previousSession(role, 'codex'),
+              resumeThread: m.resumeThread,
               taskName: m.taskName,
               model: m.role.config.model,
             }
@@ -287,13 +270,16 @@ export function childTools(
     return call
   }
   server.registerTool(
-    'playbook_join',
+    'codex_inbox',
     {
       description:
-        'Join as the native Codex subagent assigned this invitation. Then call playbook_next.',
-      inputSchema: invite,
+        'Private Codex member bridge. Bind once with invitation alone. Then fetch work without arguments or report a batch with its ID and exactly one of result or failure. ' +
+        reportGuidance +
+        ' Process the next batch or stop on idle even if peers are working.',
+      inputSchema: inboxSchema,
     },
     async (args, ctx) => {
+      if (!args.invitation) return active(ctx)('codex_inbox', args)
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
       const client = new Client({ name: 'teamwork-child', version: '0.20.0' })
@@ -307,7 +293,7 @@ export function childTools(
       try {
         await client.connect(new StdioServerTransport(socket, socket))
         const result = await client.callTool(
-          { name: 'playbook_join', arguments: args, _meta: { threadId: id } },
+          { name: 'codex_inbox', arguments: args, _meta: { threadId: id } },
           { signal: ctx.mcpReq.signal },
         )
         if (result.isError) socket.destroy()
@@ -318,17 +304,6 @@ export function childTools(
         throw error
       }
     },
-  )
-  server.registerTool(
-    'playbook_next',
-    {
-      description:
-        'Fetch work or report the previous batch with its ID and exactly one of result or failure. ' +
-        reportGuidance +
-        ' Process the next batch or stop on idle even if peers are working.',
-      inputSchema: next,
-    },
-    (args, ctx) => active(ctx)('playbook_next', args),
   )
   return {
     has: (id: string) => children.has(id),

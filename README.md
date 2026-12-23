@@ -7,7 +7,9 @@
 Teamwork brings [Playbooks](https://github.com/compforge/playbooks) to Codex and
 DeepSeek Harness (DSH). A Playbook describes how to carry a kind of work
 through to completion. The agent you talk to stays responsible for the result.
-It delegates specialist work by default, including simple edits.
+When a defined role fits and delegation is available, the Leader coordinates
+and delegates even simple edits. If no role fits or delegation is unavailable,
+the Leader handles the work directly within its permissions.
 
 Members publish selected work to a shared Board. Teamwork reuses their sessions when possible.
 The current session joins as the Main Member (`main`). Only Main holds the implicit Leader role.
@@ -15,8 +17,13 @@ Members work independently toward one outcome. Everyone can read the Board.
 A message wakes its explicit receivers and roles watching its exact topic.
 After sharing results, each member can return to idle while others continue.
 [Heartbeat](docs/architecture.md#heartbeat) checks for missed work.
-[Loop Guard](docs/architecture.md#loop-guard) lets the Leader inspect and resolve a
-repeating subscription chain while unrelated work continues.
+[Loop Guard](docs/architecture.md#loop-guard) stops a repeating wakeup and
+alerts the Leader. The post stays readable and unrelated work continues.
+
+Use `playbook_list`, `playbook_activate` and `playbook_exit` for the Playbook
+lifecycle. Members coordinate through `read_goals`, `write_goal` (Leader only),
+`read_members`, `read_messages` and `post_message`. Codex adds two private
+bridges, `codex_inbox` for a child and `codex_wait` for its Leader.
 
 The [Playbook Spec](https://github.com/compforge/playbooks) defines the portable format.
 Teamwork requires `spec: "0.4"` and implements the
@@ -57,9 +64,9 @@ Set `{"maxMembers":10}` in `config.json` beside `PLAYBOOK.md` to allow ten
 members across all roles per Board, excluding the Leader. A separate
 `{"maxMembers":1}` in `roles/researcher/config.json` allows one researcher
 within that total. Omit either limit to leave that scope uncapped. Zero
-disables members in that scope. Only when delegation is unavailable can Main
-[cover a role temporarily](docs/architecture.md#from-an-inbox-to-a-turn).
-The Board records the reason. Required independent checks still apply.
+disables members in that scope. Queue work for a suitable busy member.
+Main explains any constraint that prevents delegation. Human approvals and independent
+checks still apply.
 
 Use `maxGoals` in the Playbook configuration to limit open goals. The default
 is five, including the initial goal. At capacity the Leader must finish
@@ -97,8 +104,7 @@ conversation in the same project gets its own Board. Use trusted Playbooks.
 
 The Leader [waits for required work](docs/architecture.md#codex-leader) in
 calls of up to 45 seconds. Members end their turn when their own queue drains.
-The Leader can [release an idle child](docs/sessions.md#releasing-an-idle-child)
-when Codex needs a slot. Optional work can continue in the background.
+Codex can reclaim idle children automatically. Optional work can continue in the background.
 After a turn ends, new input lets the Leader collect buffered notices.
 
 For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
@@ -261,8 +267,9 @@ checkout first.
 
 - Each live root session can lead one active Playbook. Codex, DSH and ACP support
   [several members in one role](docs/architecture.md#from-an-inbox-to-a-turn).
-  Native Codex can [recover a single member](docs/sessions.md#recovering-one-member)
-  without replacing the Board.
+  Each backend [resumes a compatible session or starts a new one](docs/sessions.md#recovering-one-member).
+  Failed batches are never replayed. If execution might still be active,
+  Teamwork blocks that member and alerts the Leader.
 - Exiting or losing the plugin ends the activation. The Board survives.
   On reentry, Teamwork tries each member's saved session when new work arrives.
   Each member needs a new binding. Pending work is never replayed.

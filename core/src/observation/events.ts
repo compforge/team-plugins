@@ -17,7 +17,7 @@ export interface Participant extends RoleConfig {
   watch: string[]
 }
 
-export type FaultReason = 'disconnected' | 'pickup-timeout' | 'stalled'
+export type FaultReason = 'disconnected' | 'stalled' | 'shutdown-failed'
 
 export type Observation =
   | {
@@ -43,7 +43,6 @@ export type Observation =
       role: string
       kind: Message['kind']
       postId: string
-      asRole?: string
       topic?: string
       input?: Message
       subscribers: string[]
@@ -60,8 +59,6 @@ export type Observation =
   | { type: 'member.bound'; role: string; backend: string; session?: string }
   | { type: 'member.released'; role: string; session: string }
   | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason; batchId?: string }
-  | { type: 'member.recovered'; role: string; faultId: string }
-  | { type: 'main.cover'; role: string; reason?: string }
   | { type: 'member.heartbeat'; role: string; batchId?: string }
   | { type: 'member.progress'; role: string; batchId: string }
   | { type: 'member.queued'; role: string; queueId: string; trigger: Trigger }
@@ -73,7 +70,7 @@ export type Observation =
       detail?: string
     }
   | {
-      type: 'loop.warning' | 'loop.paused' | 'loop.resumed' | 'loop.stopped'
+      type: 'loop.warning' | 'loop.stopped'
       loopId: string
       from: string
       to: string

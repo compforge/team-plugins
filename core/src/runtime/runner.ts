@@ -1,3 +1,4 @@
+import type { FaultReason } from '../observation/events.js'
 import type { Member } from './member.js'
 
 export interface RunInput {
@@ -6,7 +7,17 @@ export interface RunInput {
   readonly signal: AbortSignal
 }
 
-/** One backend execution. Resolve only after this turn has finished. */
+// Reject with this error only if the backend might still be executing the batch.
+export class ExecutionUnconfirmed extends Error {
+  constructor(readonly reason: FaultReason) {
+    super(
+      reason +
+        '. Execution may still be active. Verify it has stopped and check side effects before starting new work in a fresh activation.',
+    )
+  }
+}
+
+/** One backend execution. Normal completion and ordinary errors both certify that the turn stopped. */
 export interface Runner {
   run(turn: RunInput): Promise<string>
 }

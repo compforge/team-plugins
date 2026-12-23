@@ -68,21 +68,16 @@ export class MemberManager implements MessageRouter {
     const { id, ...edge } = loop
     this.record({ type: `loop.${action}`, loopId: id, ...edge })
     this.host.log('loop ' + action, id)
-    if (action === 'warning' || action === 'paused') {
-      const next =
-        action === 'paused'
-          ? `Notification held. Use playbook_resolve_loop with id ${id} and action resume or stop.`
-          : 'Review the latest reports and intervene if needed.'
-      this.notice(
-        PlaybookError.suspectedLoop(
-          `${loop.from} → ${loop.topic ?? 'direct'} → ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`,
-        ).message,
-      )
-    }
+    const next =
+      action === 'stopped'
+        ? 'This wakeup was skipped. Review the message before assigning new work.'
+        : 'Review the latest reports and intervene if needed.'
+    this.notice(
+      PlaybookError.suspectedLoop(
+        `${loop.from} → ${loop.topic ?? 'direct'} → ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`,
+      ).message,
+    )
   })
-  get covering() {
-    return this.main.covering
-  }
   private dirty = false
   private scheduled = false
   private pendingNotices: string[] = []
@@ -99,7 +94,7 @@ export class MemberManager implements MessageRouter {
       }
       return assigned[0]
     }
-    if (role === this.covering || delegationDisabled(this.playbook, role)) return 'main'
+    if (delegationDisabled(this.playbook, role)) return 'main'
   }
   subscriptions(id: string) {
     const role = this.get(id).role
@@ -122,8 +117,7 @@ export class MemberManager implements MessageRouter {
       if (receivers.some((id) => this.get(id).role === role)) continue
       const id = this.subscriber(role, task) ?? 'main'
       // A missing specialist still needs a capacity notice on a Main-authored message.
-      if (id === sender && (id !== 'main' || role === this.main.role || role === this.playbook.leader))
-        continue
+      if (id === sender && (id !== 'main' || role === this.playbook.leader)) continue
       const matches = recipients.get(id) ?? []
       matches.push(role.id)
       recipients.set(id, matches)
@@ -136,17 +130,15 @@ export class MemberManager implements MessageRouter {
     }
   }
   private deliver(id: string, post: Message, roles: string[]) {
-    const author =
-      post.sender === 'main' && post.role !== 'leader' ? `leader as ${post.role}` : post.sender
     const hint =
-      author +
+      post.sender +
       ' sent a message' +
       (post.topic ? ' [' + post.topic + ']' : '') +
       '. Use read_messages({"ids":["' +
       post.id +
       '"]}).'
     if (id === 'main') {
-      const blocked = roles.filter((role) => role !== 'leader' && role !== this.covering?.id)
+      const blocked = roles.filter((role) => role !== 'leader')
       const reason = blocked.length ? ' ' + this.quota(blocked) : ''
       this.notice(!roles.length ? hint : `${hint} Matching roles: ${roles.join(', ')}.${reason}`)
     } else {
@@ -156,28 +148,19 @@ export class MemberManager implements MessageRouter {
         by: post.sender,
         topic: post.topic,
       }
-      const trace = this.loops.follow(this.get(post.sender).trace, id, trigger, hint)
+      const trace = this.loops.follow(this.get(post.sender).trace, id, trigger)
       if (!trace) return
       this.get(id).wake(hint, trigger, { trace, task: post.task })
     }
   }
   get mainReminderDue() {
-    return !this.closed && this.main.reviewDue && this.needsReview
+    return !this.closed && this.main.reviewDue && this.busy
   }
-  /**
-   * @spec Main reviews outstanding coordination even while covering a role.
-   * @case id=solo-goal,desc=`only an open goal remains`,expect=`no routine review reminder`
-   * @link docs/architecture.md#heartbeat
-   */
-  private get needsReview() {
-    return this.busy || this.loops.pending().length > 0
-  }
-
   private tick() {
     if (this.closed) return
     const now = Date.now()
     for (const m of this.controllers.values()) {
-      if (m === this.main && !this.needsReview) continue
+      if (m === this.main && !this.busy) continue
       try {
         m.heartbeat(now)
       } catch (error) {
@@ -220,17 +203,6 @@ export class MemberManager implements MessageRouter {
       if (role) this.restoreMember(role, previous.name)?.restore(previous, now)
     }
     for (const post of saved.latest) this.find(post.sender)?.remember(post)
-  }
-  pendingLoops() {
-    return this.loops.pending()
-  }
-  resolveLoop(id: string, action: 'resume' | 'stop') {
-    this.signal.throwIfAborted()
-    const held = this.loops.resolve(id, action)
-    if (held)
-      this.get(held.loop.to).wake(held.hint, held.trigger, {
-        task: this.store.read(held.loop.postId).task,
-      })
   }
   private freeSlots() {
     return (this.playbook.config.maxMembers ?? Infinity) - (this.controllers.size - 1)
@@ -354,7 +326,7 @@ export class MemberManager implements MessageRouter {
         if (!this.pendingNotices.length)
           this.pendingNotices.push(
             [...this.controllers.values()].some((m) => m.faulted)
-              ? 'No runnable work remains. Inspect faulted members in read_members before recovery.'
+              ? 'No runnable work remains. Check read_members for blocked members and verify prior effects.'
               : 'All members are idle. Check read_members and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
           )
       }

@@ -96,7 +96,9 @@ test('Codex marketplace ships the bundled plugin and preserves the released vers
     assert.ok(read(base + 'hooks/observe.mjs').length > 0)
     const mcp = JSON.parse(read(base + plugin.mcpServers.slice(2)))
     assert.equal(plugin.name, catalog.plugins[0].name)
-    assert.match(read(base + 'skills/teamwork/SKILL.md'), /playbook_wait/)
+    const skill = read(base + 'skills/teamwork/SKILL.md')
+    assert.match(skill, /codex_wait/)
+    assert.match(skill, /codex_inbox/)
     const file = base + mcp.mcpServers.teamwork_leader.args[0].slice(2)
     assert.ok(read(file) === readFileSync(join('dist/codex', file), 'utf8'))
     return { dir, sha }

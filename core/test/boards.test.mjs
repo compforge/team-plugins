@@ -66,16 +66,13 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
   run.board.report(developer, 'Check historic dates')
   run.sendMessage(developer, { content: 'shared question', receivers: ['main'] })
-  assert.throws(() => run.cover('reviewer', ' '), /reason/)
-  assert.ok(!snapshot().history.some((op) => op.action === 'cover'))
-  run.cover('reviewer', '  Backend unavailable token=private  ')
   run.board.report('main', 'Review in progress')
   const goal = run.board.goals('main')[0]
   run.board.completeGoal('main', goal)
   run.board.addGoal('main', 'Check offsets')
   const previous = snapshot()
   assert.equal(previous.members[0].identity, 'patch-review/leader/main')
-  assert.equal(previous.members[0].role, 'reviewer')
+  assert.equal(previous.members[0].role, 'leader')
   const late = run.board
   run.close()
   run = new PlaybookRun(playbook, 'Check offsets', runtime, scope)
@@ -99,9 +96,6 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     assert.deepEqual(current.messages, previous.messages)
     assert.equal(current.messages.length, 5)
     assert.deepEqual(current.history.find((op) => op.action === 'complete').detail, goal)
-    const cover = current.history.find((op) => op.action === 'cover')
-    assert.equal(cover.identity, main.identity)
-    assert.deepEqual(cover.detail, { role: 'reviewer', reason: 'Backend unavailable token=[redacted]' })
     assert.equal(current.history.at(-1).activationId, run.id)
     assert.equal(current.history.at(-1).action, 'read')
     assert.doesNotMatch(JSON.stringify(current), /private|Late post/)
@@ -177,7 +171,7 @@ test('a full Board can be resumed without silently evicting a goal', async () =>
   )
 })
 
-test('a dead host leaves committed Board writes and no live claim or role cover', () => {
+test('a dead host leaves committed Board writes and no live claim', () => {
   const child = spawnSync(
     process.execPath,
     [
@@ -186,7 +180,6 @@ test('a dead host leaves committed Board writes and no live claim or role cover'
       `
     import { loadPlaybook, PlaybookRun } from '${new URL('../dist/index.js', import.meta.url).href}'
     const run=new PlaybookRun(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){},notify(){}},${JSON.stringify(scope)})
-    run.cover('developer', 'No developer slot')
     run.board.report('main','Before crash')
     process.exit(0)
   `,
@@ -251,7 +244,7 @@ test('Board previews page both ways in publication order, even with identical ti
   }
 })
 
-test('pages retain sender and acting role across activation and omit unrelated bodies from summaries', async (t) => {
+test('pages retain sender and role across activation and omit unrelated bodies from summaries', async (t) => {
   let run = new PlaybookRun(
     playbook,
     'Check reports',
@@ -272,23 +265,21 @@ test('pages retain sender and acting role across activation and omit unrelated b
   const older = run.board.report(api, 'unrelated-payload-' + 'x'.repeat(100000))
   const candidate = run.sendMessage(api, { topic: 'changes.ready', content: 'Checked patch' })
   await tick()
-  run.cover('developer', 'Member unavailable')
-  const covered = run.board.report('main', 'Checked locally')
-  run.cover('leader')
+  const local = run.board.report(api, 'Checked locally')
   const leader = run.board.report('main', 'Checked all')
   run.close()
   const args = [scope.harness, scope.session, playbook.name]
   const all = snapshot()
   const [request, , patch] = all.messages
   assert.equal(patch.id, candidate.id)
-  assert.deepEqual(all.messages, [request, older, patch, covered, leader])
+  assert.deepEqual(all.messages, [request, older, patch, local, leader])
   assert.deepEqual(
     all.messages.map((p) => [p.sender, p.role]),
     [
       ['main', 'leader'],
       [api, 'developer'],
       [api, 'developer'],
-      ['main', 'developer'],
+      [api, 'developer'],
       ['main', 'leader'],
     ],
   )
@@ -308,8 +299,8 @@ test('pages retain sender and acting role across activation and omit unrelated b
     )
     const filter = { role: 'developer', query: 'checked', limit: 1 }
     const newest = page(filter)
-    assert.deepEqual(newest.messages, [covered])
-    assert.equal(newest.before, covered.id)
+    assert.deepEqual(newest.messages, [local])
+    assert.equal(newest.before, local.id)
     assert.equal(newest.after, undefined)
     assert.equal(newest.total, 5)
     assert.equal(newest.matched, 2)
@@ -320,15 +311,20 @@ test('pages retain sender and acting role across activation and omit unrelated b
     assert.deepEqual(previous.messages, [patch])
     assert.equal(previous.before, undefined)
     assert.equal(previous.after, patch.id)
-    assert.deepEqual(page({ ...filter, after: previous.after }).messages, [covered])
-    assert.deepEqual(page({ sender: 'main', role: 'developer', kind: 'progress' }).messages, [covered])
+    assert.deepEqual(page({ ...filter, after: previous.after }).messages, [local])
+    assert.deepEqual(
+      page({ sender: api, role: 'developer', kind: 'progress', query: 'locally' }).messages,
+      [local],
+    )
     assert.deepEqual(page({ query: patch.id }).messages, [patch])
     assert.deepEqual(page({ sender: api, role: 'leader' }).messages, [])
     assert.deepEqual(
-      run.board.list('main', { role: 'developer', sender: 'main' }).messages.map((m) => m.id),
-      [covered.id],
+      run.board
+        .list('main', { role: 'developer', sender: api, query: 'locally' })
+        .messages.map((m) => m.id),
+      [local.id],
     )
-    assert.deepEqual(run.board.read('main', covered.id), covered)
+    assert.deepEqual(run.board.read('main', local.id), local)
     assert.equal(run.busy, false)
   } finally {
     run.close()

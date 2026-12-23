@@ -22,7 +22,6 @@ const operationTypes = {
   join: 'member.joined',
   resume: 'board.resumed',
   wake: 'member.received',
-  cover: 'main.cover',
   add: 'board.goal_added',
   complete: 'board.goal_completed',
   publish: 'board.published',
@@ -36,16 +35,7 @@ const operationTypes = {
 // @link docs/observation.md#reading-the-timeline
 function timelineEvents(events, board) {
   if (!board) return events
-  // Older cover records may have separate Board and journal timestamps.
-  const key = (e) =>
-    JSON.stringify([
-      e.activationId,
-      e.type === 'main.cover' ? null : e.time,
-      e.type,
-      e.role,
-      e.postId,
-      e.via,
-    ])
+  const key = (e) => JSON.stringify([e.activationId, e.time, e.type, e.role, e.postId, e.via])
   const recorded = Map.groupBy(events, key)
   const merged = new Map()
   const extra = []
@@ -57,7 +47,7 @@ function timelineEvents(events, board) {
       activationId: op.activationId,
       time: op.time,
       type,
-      role: op.action === 'cover' ? op.role : op.member,
+      role: op.member,
       ...(type === 'board.read' && {
         via: op.zone === 'messages' ? op.action : op.zone,
         postIds: op.detail?.postIds ?? [],
@@ -145,13 +135,11 @@ function group(playbook, board, runs, recorded) {
   }
 }
 
-// Coverage comes only from the merged timeline, which can include Board-only switches.
-function delegation(groups, timeline) {
+function delegation(groups) {
   const rows = new Map()
   function row(playbook, role) {
     const key = playbook + '/' + role
-    if (!rows.has(key))
-      rows.set(key, { playbook, role, assignments: 0, subscriptions: 0, covers: [], coverMs: 0 })
+    if (!rows.has(key)) rows.set(key, { playbook, role, assignments: 0, subscriptions: 0 })
     return rows.get(key)
   }
   for (const g of groups) {
@@ -162,12 +150,6 @@ function delegation(groups, timeline) {
         r.subscriptions += entry.subscriptions
       }
     }
-  }
-  for (const e of timeline) {
-    if (e.type !== 'main.cover' || e.role === 'leader') continue
-    const r = row(e.playbook, e.role)
-    r.covers.push(e)
-    r.coverMs += e.durationMs
   }
   return [...rows.values()]
 }
@@ -197,18 +179,5 @@ export function project({ boards, runs, events }, filter = '') {
   const batches = groups
     .flatMap((g) => g.batches.map((b) => ({ ...b, role: label(g, b.role) })))
     .sort((a, b) => a.started.localeCompare(b.started))
-  // Board-only activations and partial journals also have switches. Measure after merging both sources.
-  const ends = new Map()
-  for (let i = timeline.length - 1; i >= 0; i--) {
-    const e = timeline[i]
-    const time = Date.parse(e.time)
-    if (!ends.has(e.activationId)) ends.set(e.activationId, time)
-    if (e.type !== 'main.cover') continue
-    if (e.role !== 'leader') {
-      e.reason ??= e.operation?.detail?.reason
-      e.durationMs = ends.get(e.activationId) - time
-    }
-    ends.set(e.activationId, time)
-  }
-  return { groups, label, events: timeline, batches, delegation: delegation(groups, timeline) }
+  return { groups, label, events: timeline, batches, delegation: delegation(groups) }
 }

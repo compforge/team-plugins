@@ -33,7 +33,13 @@ export type {
   MemberStatus,
   ExecutionStatus,
 } from './runtime/member.js'
-export { RunnerRegistry, type RunnerFactory, type RunInput, type Runner } from './runtime/runner.js'
+export {
+  ExecutionUnconfirmed,
+  RunnerRegistry,
+  type RunnerFactory,
+  type RunInput,
+  type Runner,
+} from './runtime/runner.js'
 export { guidance, type Seat } from './runtime/guidance.js'
 export type {
   Observation,
