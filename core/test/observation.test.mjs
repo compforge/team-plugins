@@ -61,7 +61,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   const log = journal('codex', 'session', 'full')
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: log.record,
-    runners: new RunnerRegistry(({ member: { role } }) => ({
+    runners: new RunnerRegistry(({ role }) => ({
       async run() {
         run.received(role.id)
         return 'done'

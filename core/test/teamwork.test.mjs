@@ -35,8 +35,8 @@ async function setup(t, execute = async () => 'done', definition) {
     notices = []
   const playbook = definition ?? (await loadPlaybook(example))
   const run = new PlaybookRun(playbook, 'Goal', {
-    runners: new RunnerRegistry(({ member: { role, id }, input, signal }) => ({
-      run() {
+    runners: new RunnerRegistry(({ role, id }) => ({
+      run({ input, signal }) {
         calls.push({ id, input, signal })
         return execute(role, input, signal)
       },
@@ -62,8 +62,8 @@ test('named members reuse their declaration, serialize independently and retain 
     turns = []
   const playbook = await loadPlaybook(example)
   const run = new PlaybookRun(playbook, 'Goal', {
-    runners: new RunnerRegistry(({ member: { role, id }, input, signal, batchId }) => ({
-      run() {
+    runners: new RunnerRegistry(({ role, id }) => ({
+      run({ input, batchId }) {
         const turn = Promise.withResolvers()
         calls.push({ id, role, input, batchId })
         turns.push(turn)
@@ -793,8 +793,8 @@ test('a reply finds the matching publisher after reentry without replaying work'
   const host = {
     log() {},
     notify() {},
-    runners: new RunnerRegistry(({ input, member: { id } }) => ({
-      async run() {
+    runners: new RunnerRegistry(({ id }) => ({
+      async run({ input }) {
         run.received(id)
         calls.push({ id, input })
         return 'done'

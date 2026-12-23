@@ -81,7 +81,7 @@ class Activation {
     const host: Host = {
       cwd,
       observe: this.history.record,
-      runners: new RunnerRegistry((turn) => this.native!.createRunner(turn)),
+      runners: new RunnerRegistry((member) => this.native!.createRunner(member)),
       notify: (text, kind) => {
         if (kind === 'heartbeat') this.heartbeat = text
         else this.notices.push(text)
@@ -97,7 +97,7 @@ class Activation {
       host.runners,
       commands,
       run,
-      async ({ member: { id }, input, signal }, command, instructions) => {
+      async (id, { input, signal }, command, instructions) => {
         try {
           return await sessions.dispatch(run, id, command, cwd, input, instructions, signal)
         } catch (error) {

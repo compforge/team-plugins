@@ -1,7 +1,6 @@
 import type { Member } from './member.js'
 
-export interface MemberTurn {
-  readonly member: Member
+export interface RunInput {
   readonly batchId: string
   readonly input: string
   readonly signal: AbortSignal
@@ -9,10 +8,10 @@ export interface MemberTurn {
 
 /** One backend execution. Resolve only after this turn has finished. */
 export interface Runner {
-  run(): Promise<string>
+  run(turn: RunInput): Promise<string>
 }
 
-export type RunnerFactory = (turn: MemberTurn) => Runner
+export type RunnerFactory = (member: Member) => Runner
 
 /** @spec Bind backends per activation. Named members of a role share a factory, never a turn.
  * @link docs/architecture.md#dispatch
@@ -26,8 +25,8 @@ export class RunnerRegistry {
     this.byRole.set(roleId, factory)
   }
 
-  create(turn: MemberTurn): Runner {
-    const factory = this.byRole.get(turn.member.role.id) ?? this.native
-    return factory(turn)
+  create(member: Member): Runner {
+    const factory = this.byRole.get(member.role.id) ?? this.native
+    return factory(member)
   }
 }

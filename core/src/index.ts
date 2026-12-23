@@ -27,7 +27,7 @@ export { PlaybookError } from './errors.js'
 export { PlaybookRun, type Host } from './runtime/index.js'
 export { delegationDisabled } from './runtime/reconcile.js'
 export type { Member } from './runtime/member.js'
-export { RunnerRegistry, type RunnerFactory, type MemberTurn, type Runner } from './runtime/runner.js'
+export { RunnerRegistry, type RunnerFactory, type RunInput, type Runner } from './runtime/runner.js'
 export { guidance, type Seat } from './runtime/guidance.js'
 export type {
   Observation,

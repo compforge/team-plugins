@@ -242,8 +242,9 @@ role declaration. Its inbox, heartbeat and active batch live in `MemberState`.
 At activation, Codex or DSH supplies the default native factory to a
 [RunnerRegistry](../core/src/runtime/runner.ts). ACP registers a factory for each
 role with a resolved external command. Each activation has its own registry.
-The Reconciler asks the registry for a fresh `Runner` per batch and calls
-`run()` once. The backend applies the execution settings, attaches the tools and
+For each batch the Reconciler calls `runners.create(member)` and then
+`runner.run({ batchId, input, signal })` once. The backend applies the
+execution settings, attaches the tools and
 [reuses a session when possible](sessions.md#recovering-one-member).
 The Runner finishes with that turn. The next turn gets a new Runner even
 when it resumes the same session.

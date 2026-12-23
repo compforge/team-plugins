@@ -9,7 +9,7 @@ import {
   guidance,
   type PlaybookRun,
   type Seat,
-  type MemberTurn,
+  type RunInput,
   type RunnerRegistry,
 } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
@@ -25,12 +25,16 @@ export function registerAcpRunners(
   runners: RunnerRegistry,
   commands: ReadonlyMap<string, string[]>,
   playbookRun: PlaybookRun,
-  dispatch: (turn: MemberTurn, command: string[], instructions: string) => Promise<string>,
+  dispatch: (
+    memberId: string,
+    turn: RunInput,
+    command: string[],
+    instructions: string,
+  ) => Promise<string>,
 ) {
   for (const [roleId, command] of commands) {
-    runners.register(roleId, (turn) => ({
-      run() {
-        const { id, role } = turn.member
+    runners.register(roleId, ({ id, role }) => ({
+      run(turn) {
         const skills = role.skills.length
           ? 'Check your own skill catalog for ' +
             role.skills.join(', ') +
@@ -39,7 +43,7 @@ export function registerAcpRunners(
         const instructions =
           guidance({ run: playbookRun, id }, skills) +
           '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Playbook. Report denied permissions or missing tools.'
-        return dispatch(turn, command, instructions)
+        return dispatch(id, turn, command, instructions)
       },
     }))
   }

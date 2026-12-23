@@ -48,7 +48,7 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   const deliveries = []
   const runtime = {
     ...host,
-    runners: new RunnerRegistry(({ member: { id } }) => ({
+    runners: new RunnerRegistry(({ id }) => ({
       async run() {
         deliveries.push(id)
         run.received(id)
@@ -257,7 +257,7 @@ test('pages retain sender and acting role across activation and omit unrelated b
     'Check reports',
     {
       ...host,
-      runners: new RunnerRegistry(({ member: { id } }) => ({
+      runners: new RunnerRegistry(({ id }) => ({
         async run() {
           run.received(id)
           return 'ok'

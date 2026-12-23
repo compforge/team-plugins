@@ -356,8 +356,8 @@ export class Reconciler implements MessageRouter {
         queueIds: batch.map((item) => item.id),
       })
       this.host.log('dispatch', id + ' batch=' + batchId)
-      const runner = this.host.runners.create({ member, batchId, input, signal: this.signal })
-      const text = await runner.run()
+      const runner = this.host.runners.create(member)
+      const text = await runner.run({ batchId, input, signal: this.signal })
       if (!this.signal.aborted) {
         state.lastResult = text
         state.heartbeat.lastActiveAt = new Date().toISOString()

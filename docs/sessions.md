@@ -217,8 +217,9 @@ model read the message. After a disconnect, check the Board and any side
 effects before retrying.
 
 Register runner factories on `Host.runners` for this activation. A factory
-binds one execution to the member, batch ID, input and abort signal.
-The Reconciler calls `Runner.run()` once per batch. Its promise
+receives a `Member` and returns a fresh `Runner` bound to that member.
+The Reconciler passes the batch ID, input and abort signal to `run`
+as a single `RunInput` object. The returned promise
 settles when the backend finishes the member turn. Returning
 when a message is accepted would let the scheduler report idle or send the
 next batch while the first turn is still running. Tell the Leader when

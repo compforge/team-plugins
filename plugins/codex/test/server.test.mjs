@@ -428,7 +428,7 @@ test(
       }
     })
     const host = {
-      runners: new RunnerRegistry((turn) => native.createRunner(turn)),
+      runners: new RunnerRegistry((member) => native.createRunner(member)),
       notify() {},
       log() {},
       observe(e) {

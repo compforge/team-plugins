@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/client'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
-import type { PlaybookRun, Role, FaultReason, MemberTurn, Runner } from '@compforge/teamwork'
+import type { PlaybookRun, Role, FaultReason, Member, Runner } from '@compforge/teamwork'
 import { boardTools, type listenMcp, memberOutput, output } from '@compforge/teamwork-acp'
 
 const text = z.string().trim().min(1)
@@ -212,8 +212,8 @@ export function nativeMembers(
   }
   return {
     accept,
-    createRunner({ member: { id }, input, batchId }: MemberTurn): Runner {
-      return { run: () => inboxFor(id).dispatch(input, batchId) }
+    createRunner({ id }: Member): Runner {
+      return { run: ({ input, batchId }) => inboxFor(id).dispatch(input, batchId) }
     },
     releasable,
     /**

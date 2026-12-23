@@ -9,7 +9,8 @@ import {
   delegationDisabled,
   PlaybookRun,
   RunnerRegistry,
-  type MemberTurn,
+  type Member,
+  type RunInput,
   type Host,
   type Playbook,
   type Seat,
@@ -94,7 +95,7 @@ export function nativeSessions(ctx: Context) {
       owned.set(parent, ids)
       ids.add(id)
     }
-    async function runNative({ member: { role, id: memberId }, input, signal }: MemberTurn) {
+    async function runNative({ role, id: memberId }: Member, { input, signal }: RunInput) {
       signal.throwIfAborted()
       const saved = reusable && run.previousSession(memberId, 'dsh')
       if (saved) {
@@ -176,7 +177,7 @@ export function nativeSessions(ctx: Context) {
     const host: Host = {
       cwd: ctx.workingDirectory.get(parent.session),
       nativeModel: parent.model.current()?.model,
-      runners: new RunnerRegistry((turn) => ({ run: () => runNative(turn) })),
+      runners: new RunnerRegistry((member) => ({ run: (turn) => runNative(member, turn) })),
       notify(text, kind) {
         if (leaders.get(parent) !== run) return
         const message = createUserMessage({
@@ -199,12 +200,8 @@ export function nativeSessions(ctx: Context) {
       },
     }
     const run = new PlaybookRun(playbook, goal, host, { harness: 'dsh', session: parent.id })
-    registerAcpRunners(
-      host.runners,
-      commands,
-      run,
-      ({ member: { id }, input, signal }, command, instructions) =>
-        acp.dispatch(parent, run, id, command, input, instructions, signal),
+    registerAcpRunners(host.runners, commands, run, (id, { input, signal }, command, instructions) =>
+      acp.dispatch(parent, run, id, command, input, instructions, signal),
     )
     leaders.set(parent, run)
 

@@ -14,8 +14,8 @@ async function team(t, work = async () => 'ok', configure = () => {}) {
     notices = [],
     events = []
   const run = new PlaybookRun(playbook, 'ship', {
-    runners: new RunnerRegistry(({ member: { id }, input }) => ({
-      async run() {
+    runners: new RunnerRegistry(({ id }) => ({
+      async run({ input }) {
         calls.push({ id, input })
         run.received(id)
         return work(id, input)
@@ -240,6 +240,7 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
   })
   const role = playbook.roles.get('developer')
   const gate = Promise.withResolvers()
+  const members = []
   const turns = []
   const executions = []
   const runners = new RunnerRegistry(() => ({
@@ -248,12 +249,13 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
       return 'ok'
     },
   }))
-  runners.register('developer', (turn) => {
-    turns.push(turn)
+  runners.register('developer', (member) => {
+    members.push(member)
     return {
-      async run() {
+      async run(turn) {
+        turns.push(turn)
         executions.push(turn.batchId)
-        run.received(turn.member.id)
+        run.received(member.id)
         if (turn === turns[0]) await gate.promise
         return 'ok'
       },
@@ -266,19 +268,27 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
   })
   t.after(() => run.close())
   const send = (content) => run.sendMessage('main', { content, receivers: ['developer@api'] })
-  send('first')
+  const first = send('first')
   await tick()
   const second = send('second')
   await tick()
+  assert.equal(members.length, 1)
   assert.equal(turns.length, 1)
   gate.resolve()
   await tick()
   assert.equal(turns.length, 2)
   const [a, b] = turns
-  assert.equal(a.member, b.member)
-  assert.equal(a.member.identity, 'patch-review/developer/api')
-  assert.equal(a.member.role, role)
-  assert.ok(Object.isFrozen(a.member))
+  assert.equal(members.length, 2)
+  assert.equal(members[0], members[1])
+  assert.equal(members[0].identity, 'patch-review/developer/api')
+  assert.equal(members[0].role, role)
+  assert.ok(Object.isFrozen(members[0]))
+  assert.ok(a.input.includes(first.id))
+  assert.ok(!a.input.includes(second.id))
+  assert.ok(!b.input.includes(first.id))
+  assert.ok(a.signal instanceof AbortSignal)
+  assert.equal(b.signal.aborted, false)
+  assert.ok(!('member' in a))
   assert.notEqual(a.batchId, b.batchId)
   assert.ok(b.input.includes(second.id))
   run.sendMessage('main', { receivers: ['reviewer'], content: 'review' })
