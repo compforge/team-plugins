@@ -25,7 +25,11 @@ const heading = (board: BoardSnapshot) => [
   '',
 ]
 
-export function messagesMarkdown(board: BoardSnapshot, messages: Message[], includeCurrent = false) {
+export function messagesMarkdown(
+  board: BoardSnapshot,
+  messages: (Message & { playbook?: string })[],
+  includeCurrent = false,
+) {
   const lines = heading(board)
   if (includeCurrent) {
     lines.push('## Members', '')
@@ -47,7 +51,14 @@ export function messagesMarkdown(board: BoardSnapshot, messages: Message[], incl
   lines.push('## Messages', '')
   for (const e of messages) {
     lines.push(
-      '### ' + e.createdAt + ' · ' + e.sender + ' as ' + e.role + (e.topic ? ' · ' + e.topic : ''),
+      '### ' +
+        e.createdAt +
+        ' · ' +
+        (e.playbook && e.playbook !== board.playbook ? e.playbook + ' · ' : '') +
+        e.sender +
+        ' as ' +
+        e.role +
+        (e.topic ? ' · ' + e.topic : ''),
       '',
       'Post ' + e.id + ' · ' + e.kind,
       '',

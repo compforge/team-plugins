@@ -202,7 +202,7 @@ export function nativeMembers(
           ' Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
       })
     })
-    boardTools(mcp, seat, () => member().watchWork())
+    boardTools(mcp, run.playbook.name, seat, () => member().watchWork())
     return mcp
   }
   function ticket(m: Inbox) {

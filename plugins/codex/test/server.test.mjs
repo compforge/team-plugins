@@ -1645,10 +1645,32 @@ test('one Codex Leader directs two teams with identical roles and watches across
   await child.call('codex_inbox', { invitation: first.native[0].invitation })
   const job = await child.call('codex_inbox')
   assert.equal(JSON.parse(job.input).content, 'Inspect A')
+  const mainView = await call('read_members')
+  assert.deepEqual(mainView.members.map((m) => m.identity).sort(), [
+    playbook + '/developer/api',
+    playbook + '/leader/main',
+    other + '/leader/main',
+    other + '/reviewer/reviewer',
+  ])
+  const memberView = await child.call('read_members')
+  assert.deepEqual(memberView.members.map((m) => m.identity).sort(), [
+    playbook + '/developer/api',
+    playbook + '/leader/main',
+  ])
+  assert.deepEqual(memberView.roles.map((r) => r.id).sort(), ['developer', 'leader', 'reviewer'])
+  assert.equal(memberView.native, undefined)
   assert.deepEqual((await child.call('read_goals')).goals, [left.goal])
-  await assert.rejects(child.call('read_goals', { playbook: other }))
+  const scopeError = /bound to patch-review.*Omit playbook.*Leader.*second-review/
+  for (const tool of ['read_members', 'read_goals', 'read_messages'])
+    await assert.rejects(child.call(tool, { playbook: other }), scopeError)
+  await assert.rejects(child.call('post_message', { playbook: other, content: 'cross' }), scopeError)
   await assert.rejects(
-    child.call('post_message', { receivers: [other + '/developer'], content: 'cross' }),
+    child.call('post_message', { receivers: ['main', other + '/developer'], content: 'cross' }),
+    scopeError,
+  )
+  assert.deepEqual(
+    (await child.call('read_messages')).messages.map((m) => m.id),
+    [first.message.id],
   )
   await child.call('post_message', { receivers: ['main'], content: 'A ready' })
   await child.call('codex_inbox', { batch: job.batch, result: 'done' })

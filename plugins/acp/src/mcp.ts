@@ -18,15 +18,15 @@ export function memberOutput({ run, id }: Seat, value: object) {
 }
 export function boardTools(
   mcp: McpServer,
+  playbook: string,
   resolve: (ctx: ServerContext) => Seat,
   onProgress?: () => void,
 ) {
   for (const tool of messageTools) {
     if (tool.name === 'write_goal') continue
-    const { description, inputSchema } = tool
     mcp.registerTool(
       tool.name,
-      { description, inputSchema },
+      { description: tool.description, inputSchema: tool.memberSchema(playbook) },
       (args: Record<string, unknown>, ctx: ServerContext) => {
         const seat = resolve(ctx)
         const result = tool.call(seat, args)
@@ -38,7 +38,7 @@ export function boardTools(
 }
 function tools({ run, id }: Seat) {
   const mcp = new McpServer({ name: 'teamwork', version: '0.1.0' })
-  boardTools(mcp, () => ({ run, id }))
+  boardTools(mcp, run.playbook.name, () => ({ run, id }))
   return mcp
 }
 

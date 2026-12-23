@@ -1,9 +1,25 @@
-import { messageKinds, type Seat } from '@compforge/teamwork'
+import { messageKinds, resolveAddress, type Seat } from '@compforge/teamwork'
 import { z } from 'zod'
 
 const str = z.string().refine((value) => value.trim().length > 0, 'Expected non-empty text')
 const opt = str.optional()
 const kind = z.enum(messageKinds).optional()
+
+function scopeError(playbook: string, target: string) {
+  return `This member is bound to ${playbook}. Omit playbook and use local addresses for this Board. Ask the Leader to coordinate work on ${target}.`
+}
+
+function memberError(playbook: string): z.core.$ZodErrorMap {
+  return (issue) => {
+    if (issue.code === 'unrecognized_keys' && issue.keys.includes('playbook')) {
+      const target = (issue.input as { playbook?: unknown }).playbook
+      return scopeError(
+        playbook,
+        typeof target === 'string' && target !== playbook ? target : 'other Boards',
+      )
+    }
+  }
+}
 
 // One schema and handler per operation for MCP and DSH. Identity always comes from the binding.
 function tool<S extends z.ZodRawShape>(
@@ -17,8 +33,10 @@ function tool<S extends z.ZodRawShape>(
     name,
     description,
     inputSchema,
+    // MCP validates before the handler. Direct callers validate inside call.
+    memberSchema: (playbook: string) => z.strictObject(shape, { error: memberError(playbook) }),
     call: (seat: Seat, input: unknown) => {
-      return invoke(seat, inputSchema.parse(input))
+      return invoke(seat, inputSchema.parse(input, { error: memberError(seat.run.playbook.name) }))
     },
   }
 }
@@ -35,7 +53,14 @@ export const messageTools = [
       task: opt,
       replyTo: opt,
     },
-    ({ run, id }, args) => ({ message: run.sendMessage(id, args) }),
+    ({ run, id }, args) => {
+      for (const address of args.receivers ?? []) {
+        const target = resolveAddress(address).playbook
+        if (target && target !== run.playbook.name)
+          throw new Error(scopeError(run.playbook.name, target))
+      }
+      return { message: run.sendMessage(id, args) }
+    },
   ),
   tool(
     'read_messages',
@@ -63,13 +88,18 @@ export const messageTools = [
   ),
   tool(
     'read_members',
-    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Send to a role ID or an existing member ID. Members show current activity, including queued work. Main also receives results and faults.',
+    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Send to a role ID or an existing member ID. Members show current activity, including queued work. Members see only their own team. Main also receives results and faults.',
     {},
     ({ run, id }) => run.readMembers(id),
   ),
-  tool('read_goals', 'Read open goals in creation order.', {}, ({ run, id }) => ({
-    goals: run.board.goals(id),
-  })),
+  tool(
+    'read_goals',
+    'Read open goals in creation order. Members see only goals on their own Board.',
+    {},
+    ({ run, id }) => ({
+      goals: run.board.goals(id),
+    }),
+  ),
   tool(
     'write_goal',
     'Leader only. Add a goal or complete one by copying playbook, text and createdAt from read_goals. Neither wakes members.',

@@ -14,7 +14,7 @@ import {
   readBoard,
   summarize,
 } from '@compforge/teamwork'
-import { project, totals, playbooks } from '../web/session.js'
+import { project, totals, playbooks, sessionFeed } from '../web/session.js'
 import { activityLanes, timelineWindows, timing } from '../web/views.js'
 
 test('a message arriving during a turn links to the next batch', () => {
@@ -738,4 +738,97 @@ test('An unfinished batch stops at its own last observation across activations',
   ].map((e, i) => ({ id: String(i), activationId: 'a', time: start, playbook: 'patch-review', ...e }))
   const { batches } = project({ events, boards: [], runs: summarize(events) })
   assert.equal(timing(batches[0], batches[0].updated).work, 2000)
+})
+
+test('session feed merges uneven Board pages, including ties, without skipping older posts', async () => {
+  const names = ['alpha', 'beta']
+  const rows = Array.from({ length: 95 }, (_, i) => ({
+    id: 'm' + i,
+    playbook: i < 30 || i >= 71 ? 'alpha' : i % 2 ? 'beta' : 'alpha',
+    createdAt: new Date(1000 * Math.floor(i / 3)).toISOString(),
+  }))
+  const read = sessionFeed(names, {}, async (playbook, { before, limit }) => {
+    const local = rows.filter((m) => m.playbook === playbook)
+    const end = before ? local.findIndex((m) => m.id === before) : local.length
+    assert.ok(end > 0)
+    const messages = local.slice(Math.max(0, end - limit), end)
+    return {
+      playbook,
+      matched: local.length,
+      total: local.length,
+      messages,
+      before: end > limit ? messages[0].id : undefined,
+      members: [{ id: 'main' }],
+      goals: [{ text: 'Same goal', createdAt: rows[0].createdAt }],
+      roles: ['leader'],
+      senders: ['main', 'developer@api', 'reviewer'],
+      topics: [],
+    }
+  })
+  const latest = await read()
+  assert.equal(latest.matched, 95)
+  assert.deepEqual(
+    latest.goals.map((g) => g.playbook),
+    names,
+  )
+  assert.deepEqual(
+    latest.members.map((m) => m.playbook),
+    names,
+  )
+  assert.deepEqual(latest.senders.slice(0, 3), [
+    'alpha/leader/main',
+    'alpha/developer/api',
+    'alpha/reviewer/reviewer',
+  ])
+  assert.deepEqual(latest.roles, ['alpha/leader', 'beta/leader'])
+  const all = [...latest.messages]
+  let page = latest
+  while (page.before) {
+    page = await read(page.before)
+    assert.ok(page.messages.length > 0 && page.messages.length <= 20)
+    all.unshift(...page.messages)
+  }
+  assert.deepEqual(
+    all,
+    rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.playbook.localeCompare(b.playbook)),
+  )
+})
+
+test('qualified sender and role filters match only the chosen team and retain all rosters', async () => {
+  const names = ['alpha', 'beta']
+  for (const [address, local] of [
+    ['leader/main', 'main'],
+    ['developer/api', 'developer@api'],
+    ['reviewer/reviewer', 'reviewer'],
+  ]) {
+    const role = address.split('/')[0]
+    const read = sessionFeed(
+      names,
+      { sender: 'alpha/' + address, role: 'alpha/' + role, topic: 'checked' },
+      async (playbook, q) => {
+        assert.equal(q.topic, 'checked')
+        const matched = Number(q.sender === local && q.role === role)
+        return {
+          playbook,
+          matched,
+          total: 1,
+          messages: matched ? [{ id: 'one', createdAt: '2026' }] : [],
+          members: [{ id: local }],
+          goals: [],
+          roles: [role],
+          senders: [local],
+          topics: ['checked'],
+        }
+      },
+    )
+    const page = await read()
+    assert.deepEqual(
+      page.messages.map((m) => m.playbook),
+      ['alpha'],
+    )
+    assert.equal(page.matched, 1)
+    assert.equal(page.total, 2)
+    assert.equal(page.members.length, 2)
+    assert.equal(page.before, undefined)
+  }
 })

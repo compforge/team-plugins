@@ -56,6 +56,20 @@ function boardTime(value) {
   return time
 }
 
+function team(name) {
+  const link = button(
+    name,
+    () => {
+      const scope = $('#scope')
+      scope.value = name
+      scope.dispatchEvent(new Event('change'))
+    },
+    'team',
+  )
+  link.title = 'Open ' + name + ' Board'
+  return link
+}
+
 // @spec A Board spans activations. Filtering or exporting messages leaves members and open goals intact.
 // @link docs/observation.md#reading-the-board
 export function current({ board, path, read, controls, openTime, conversation }) {
@@ -65,13 +79,20 @@ export function current({ board, path, read, controls, openTime, conversation })
       ? table(
           ['Member', 'State', 'Joined / Last wake', 'Active / Reminder', 'Last progress'],
           board.members.map((m) => [
-            el(
-              'div',
-              '',
-              button(m.id, () => openTime(board, '', m.id)),
-              el('br', ''),
-              small(m.identity),
-            ),
+            board.multi
+              ? el(
+                  'div',
+                  'row member-address',
+                  team(m.playbook),
+                  button(m.role + '/' + m.name, () => openTime(m, '', m.id)),
+                )
+              : el(
+                  'div',
+                  '',
+                  button(m.id, () => openTime(board, '', m.id)),
+                  el('br', ''),
+                  small(m.identity),
+                ),
             el(
               'span',
               'badge ' + (m.phase === 'idle' ? 'quiet' : ''),
@@ -93,7 +114,14 @@ export function current({ board, path, read, controls, openTime, conversation })
       el(
         'ol',
         '',
-        ...board.goals.map((goal) => el('li', '', boardTime(goal.createdAt), el('br', ''), goal.text)),
+        ...board.goals.map((goal) =>
+          el(
+            'li',
+            '',
+            el('div', 'row', ...(board.multi ? [team(goal.playbook)] : []), boardTime(goal.createdAt)),
+            goal.text,
+          ),
+        ),
       ),
     )
   const count = board.matched === board.total ? board.total : board.matched + ' of ' + board.total
@@ -132,7 +160,7 @@ function senderColor(sender) {
 // @spec Only explicit receivers belong in the address line. Topic subscriptions can change over time.
 function messageHeader(post, toggle) {
   const sender = el('strong', '', post.sender)
-  const header = el('div', 'row post-head', sender)
+  const header = el('div', 'row post-head', ...(post.playbook ? [team(post.playbook)] : []), sender)
   if (post.receivers.length) header.append(el('span', 'muted', '→ ' + post.receivers.join(', ')))
   if (post.topic) {
     const topic = button(
@@ -206,7 +234,10 @@ function message(board, post, openTime) {
   const avatar = el('span', 'avatar', post.sender[0].toUpperCase())
   avatar.setAttribute('aria-hidden', 'true')
   const article = el('article', '', avatar, content)
-  article.style.setProperty('--sender', senderColor(post.sender))
+  article.style.setProperty(
+    '--sender',
+    senderColor(post.playbook ? post.playbook + '/' + post.sender : post.sender),
+  )
   article.id = 'post-' + post.id
   article.tabIndex = -1
   overflow.observe(body)
@@ -229,9 +260,13 @@ function feed(path, read, openTime) {
     displayed = 0
 
   function insert(page, entries, prepend) {
-    const { harness, session, playbook } = page
-    const board = { harness, session, playbook }
-    const articles = entries.map((post) => message(board, post, openTime))
+    const articles = entries.map((post) =>
+      message(
+        { harness: page.harness, session: page.session, playbook: post.playbook ?? page.playbook },
+        post,
+        openTime,
+      ),
+    )
     if (prepend) older.after(...articles)
     else list.append(...articles)
     updateExpansion(articles.map((article) => article.querySelector('.post-body')))
@@ -265,7 +300,12 @@ function feed(path, read, openTime) {
   function follow() {
     const added = latest.matched - displayed
     // A burst can exceed a page. Restart at the latest page instead of stitching over a gap.
-    if (!displayed || added > latest.messages.length) {
+    const overlap = latest.messages.at(-added - 1)
+    if (
+      !displayed ||
+      added > latest.messages.length ||
+      (added && latest.multi && (!overlap || list.lastElementChild?.id !== 'post-' + overlap.id))
+    ) {
       list.replaceChildren(older)
       before = latest.before
       older.hidden = !before
@@ -293,7 +333,8 @@ function feed(path, read, openTime) {
     resize() {
       if (!pinned || !list.isConnected) return
       list.scrollTop = list.scrollHeight
-      if (!$('#tools').contains(document.activeElement)) panel.scrollIntoView({ block: 'nearest' })
+      if (!latest.multi && !$('#tools').contains(document.activeElement))
+        panel.scrollIntoView({ block: 'nearest' })
     },
     update(page) {
       latest = page
