@@ -149,10 +149,11 @@ export function nativeMembers(
   leader: string,
   instructions: (id: string, role: Role) => string,
   requestChild: () => void,
+  claimed = new Map<string, string>(),
 ) {
   const members = new Map<string, Inbox>()
   // A retired thread can rejoin only its own member with a new invitation.
-  const claimed = new Set<string>()
+
   function accept(socket: Socket) {
     const mcp = new McpServer({ name: 'teamwork-member', version: '0.20.0' })
     let bound: Inbox | undefined
@@ -176,11 +177,12 @@ export function nativeMembers(
         typeof id !== 'string' ||
         !id ||
         id === leader ||
-        (claimed.has(id) && inbox.resumeThread !== id) ||
+        (claimed.has(id) &&
+          (inbox.resumeThread !== id || claimed.get(id) !== run.playbook.name + '/' + inbox.id)) ||
         !run.canBindSession(inbox.id, 'codex', id)
       )
         throw new Error('Invalid or already claimed invitation')
-      claimed.add(id)
+      claimed.set(id, run.playbook.name + '/' + inbox.id)
       bound = inbox
       inbox.thread = id
       inbox.socket = socket
@@ -200,7 +202,7 @@ export function nativeMembers(
           ' Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
       })
     })
-    boardTools(mcp, seat, undefined, () => member().watchWork())
+    boardTools(mcp, seat, () => member().watchWork())
     return mcp
   }
   function ticket(m: Inbox) {

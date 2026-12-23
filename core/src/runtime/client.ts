@@ -34,7 +34,7 @@ export type ClientFactory = (member: Member) => Client
 export class ClientRegistry {
   private readonly byRole = new Map<string, ClientFactory>()
 
-  constructor(private readonly native: ClientFactory) {}
+  constructor(private readonly native?: ClientFactory) {}
 
   register(roleId: string, factory: ClientFactory) {
     this.byRole.set(roleId, factory)
@@ -42,6 +42,7 @@ export class ClientRegistry {
 
   create(member: Member): Client {
     const factory = this.byRole.get(member.spec.role.identity) ?? this.native
+    if (!factory) throw new Error('No client for ' + member.spec.role.identity)
     return factory(member)
   }
 }

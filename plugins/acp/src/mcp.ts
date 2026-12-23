@@ -3,9 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { McpServer, type ServerContext, type CallToolResult } from '@modelcontextprotocol/server'
+import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { z } from 'zod'
 import { messageTools } from './messages.js'
 import type { Seat } from '@compforge/teamwork'
 
@@ -17,54 +16,29 @@ export function memberOutput({ run, id }: Seat, value: object) {
   if (id === 'main') return output(value)
   return output({ ...value, reminder: run.takeReminder(id) })
 }
-type Forward = (tool: string, args: Record<string, unknown>) => Promise<CallToolResult>
 export function boardTools(
   mcp: McpServer,
-  resolve: (ctx: ServerContext) => Seat | Forward,
-  bound?: Seat,
+  resolve: (ctx: ServerContext) => Seat,
   onProgress?: () => void,
-  bindings?: (ctx: ServerContext) => unknown,
-  leaderDetails?: (ctx: ServerContext, includeInstructions: boolean) => object,
 ) {
   for (const tool of messageTools) {
-    if (bound && bound.id !== 'main' && tool.name === 'write_goal') continue
+    if (tool.name === 'write_goal') continue
     const { description, inputSchema } = tool
-    if (tool.name === 'read_members' && leaderDetails) {
-      mcp.registerTool(
-        tool.name,
-        {
-          description:
-            description +
-            ' Main can inspect native bindings. Set includeInstructions to recover the current role instructions.',
-          inputSchema: z.strictObject({ includeInstructions: z.boolean().optional() }),
-        },
-        ({ includeInstructions }, ctx) => {
-          const seat = resolve(ctx)
-          if (typeof seat === 'function') return seat(tool.name, {})
-          const result = tool.call(seat, {})
-          if (seat.id !== 'main') return memberOutput(seat, result)
-          return output({ ...leaderDetails(ctx, !!includeInstructions), ...result })
-        },
-      )
-      continue
-    }
-    mcp.registerTool(tool.name, { description, inputSchema }, async (args, ctx) => {
-      const seat = resolve(ctx)
-      if (typeof seat === 'function') return seat(tool.name, args)
-      const result = tool.call(seat, args)
-      if (tool.name === 'post_message') {
-        if ('kind' in args && args.kind === 'progress') onProgress?.()
-        // Let the queued Controller dispatch before reading the Leader's native actions.
-        if (bindings) await Promise.resolve()
-        return memberOutput(seat, { ...result, native: bindings?.(ctx) })
-      }
-      return memberOutput(seat, result)
-    })
+    mcp.registerTool(
+      tool.name,
+      { description, inputSchema },
+      (args: Record<string, unknown>, ctx: ServerContext) => {
+        const seat = resolve(ctx)
+        const result = tool.call(seat, args)
+        if (tool.name === 'post_message' && 'kind' in args && args.kind === 'progress') onProgress?.()
+        return memberOutput(seat, result)
+      },
+    )
   }
 }
 function tools({ run, id }: Seat) {
   const mcp = new McpServer({ name: 'teamwork', version: '0.1.0' })
-  boardTools(mcp, () => ({ run, id }), { run, id })
+  boardTools(mcp, () => ({ run, id }))
   return mcp
 }
 

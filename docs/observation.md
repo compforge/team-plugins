@@ -198,10 +198,11 @@ these events. Sharing an instruction with members requires a separate action.
 
 The hook forwards the submitted text or an action and temporary target over
 a local Unix socket. Only a live Leader writes events to its journal.
-Recording starts after activation and ends at Playbook exit or process shutdown.
-The prompt that caused activation usually precedes the listener and is not
-backfilled. An active Playbook may also see unrelated follow-ups in the same
-thread. The plugin does not read the Codex transcript, record subagent
+One listener serves the Main Session from the first Board write until shutdown.
+User input is recorded once under the first binding in that process. It can
+concern any team or unrelated work in the same thread. Child actions use
+the matching member's Board. The initial prompt usually precedes the
+listener and is never backfilled. The plugin does not read the Codex transcript, record subagent
 prompts, or copy the hook envelope, tool arguments, results or paths.
 Missing hook trust, unsupported tools, oversized hook payloads and unavailable
 sockets can leave gaps.

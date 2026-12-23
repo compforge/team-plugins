@@ -24,7 +24,7 @@ export {
 } from './board/message.js'
 export type { BoardMember } from './board/index.js'
 export { PlaybookError } from './errors.js'
-export { Teamwork, BoardManager, resolvePost } from './runtime/teamwork.js'
+export { Teamwork, BoardManager, resolveAddress, resolvePost } from './runtime/teamwork.js'
 export { MemberManager } from './runtime/manager.js'
 export { BoardBinding, type Host } from './runtime/index.js'
 export { delegationDisabled } from './runtime/manager.js'
@@ -42,7 +42,7 @@ export {
   type RunInput,
   type Client,
 } from './runtime/client.js'
-export { guidance, type Seat } from './runtime/guidance.js'
+export { guidance, roleInstructions, type Seat } from './runtime/guidance.js'
 export type {
   Observation,
   FaultReason,
@@ -56,6 +56,7 @@ export type { Goal } from './board/index.js'
 export {
   readBoard,
   readBoardCounts,
+  readStoredMessages,
   readBoardActivity,
   readBoardPage,
   type BoardPage,

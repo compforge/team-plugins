@@ -594,7 +594,7 @@ test('equal goal text within a clock tick still identifies one entry after compl
   assert.deepEqual(board.goals('main').slice(1), [first, next])
 })
 
-test('goals are private to one activation and only the Leader can add or complete them', async (t) => {
+test('goals are scoped to a Board and only the Leader can add or complete them', async (t) => {
   const { run, calls, notices, assign } = await setup(t)
   await assign('developer', 'reviewer')
   const { board } = run
@@ -602,7 +602,7 @@ test('goals are private to one activation and only the Leader can add or complet
   const [initial] = board.goals('reviewer')
   assert.equal(initial.text, run.goal)
   assert.equal(new Date(initial.createdAt).toISOString(), initial.createdAt)
-  assert.deepEqual(Object.keys(initial).sort(), ['createdAt', 'text'])
+  assert.deepEqual(Object.keys(initial).sort(), ['createdAt', 'playbook', 'text'])
   assert.throws(() => board.members('unknown'), /Unknown/)
   assert.throws(() => board.goals('unknown'), /Unknown/)
   assert.throws(() => board.addGoal('developer', 'edit'), /Leader/)

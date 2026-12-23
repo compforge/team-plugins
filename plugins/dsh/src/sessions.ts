@@ -7,7 +7,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import {
   delegationDisabled,
-  BoardBinding,
+  Teamwork,
+  type ClientFactory,
   ClientRegistry,
   type Member,
   type RunInput,
@@ -36,32 +37,38 @@ interface Child extends Seat {
  */
 export function nativeSessions(ctx: Context) {
   const acp = acpProvider(ctx)
-  const leaders = new Map<Agent, BoardBinding>()
+  const leaders = new Map<Agent, Teamwork>()
   const children = new Map<SessionId, Child>()
   const settling = new WeakSet<Agent>()
   const owned = new WeakMap<Agent, Set<SessionId>>()
   function seat(agent: Agent): Seat | undefined {
-    const run = leaders.get(agent)
-    if (run) return { run, id: 'main' }
     return children.get(agent.id)
+  }
+  function session(agent: Agent) {
+    let team = leaders.get(agent)
+    if (!team) {
+      team = new Teamwork(new ClientRegistry(), { harness: 'dsh', session: agent.id })
+      leaders.set(agent, team)
+    }
+    return team
   }
 
   const closing = new Set<Promise<void>>()
   function close(parent: Agent) {
-    const run = leaders.get(parent)
-    if (!run) return
+    const team = leaders.get(parent)
+    if (!team) return
     leaders.delete(parent)
-    const task = run.close()
+    const task = team.close()
     closing.add(task)
     void task.finally(() => closing.delete(task))
-    ctx.logger.info('teamwork exit %s', run.id)
+    ctx.logger.info('teamwork closed %s', parent.id)
     return task
   }
 
-  async function activate(parent: Agent, playbook: Playbook, goal: string, signal: AbortSignal) {
+  async function open(parent: Agent, team: Teamwork, playbook: Playbook, signal: AbortSignal) {
     const commands = await resolveHarnesses(playbook, 'dsh')
     signal.throwIfAborted()
-    if (seat(parent)) throw new Error('Exit the current Playbook before activating another')
+    if (leaders.get(parent) !== team) throw new Error('Inactive Playbook binding')
     const spawn = ctx.subagents.getProvider('spawn')
     const reusable = Boolean(ctx.get('sessionPersistence') && ctx.get('sessionQuery'))
     for (const role of playbook.roles.values()) {
@@ -100,6 +107,8 @@ export function nativeSessions(ctx: Context) {
         const restoring = !children.has(previous)
         if (restoring) bind(previous, memberId)
         const child = children.get(previous)!
+        if (child.run !== run || child.id !== memberId)
+          throw new Error('DSH session already bound to another member')
         const pending = Promise.withResolvers<SubagentRunEndInfo>()
         child.pending = pending
         try {
@@ -175,47 +184,49 @@ export function nativeSessions(ctx: Context) {
           children.delete(childId)
       }
     }
+    const createClient: ClientFactory = (member) => {
+      let current: Child | undefined
+      return {
+        async run(turn) {
+          try {
+            return await runNative(member, turn, (child) => {
+              current = child
+            })
+          } finally {
+            // No next pre-step. Decline before settling so the queue can drain.
+            if (current) {
+              current.steer?.resolve(false)
+              current.steer = undefined
+              current = undefined
+            }
+          }
+        },
+        async close() {
+          for (const [id, child] of children) {
+            if (child.run !== run || child.id !== member.metadata.id) continue
+            children.delete(id)
+            child.steer?.resolve(false)
+            child.pending?.reject(new Error('Teamwork session closed'))
+            ctx.subagents.interrupt(id, { kind: 'ancestor', agent: parent })
+          }
+        },
+        async steer(input) {
+          if (!current) return false
+          const { promise, resolve } = Promise.withResolvers<boolean>()
+          current.steer = { input, resolve }
+          return promise
+        },
+      }
+    }
+    for (const role of playbook.roles.values()) team.clients.register(role.identity, createClient)
     const host: Host = {
       cwd: ctx.workingDirectory.get(parent.session),
       nativeModel: parent.model.current()?.model,
-      clients: new ClientRegistry((member) => {
-        let current: Child | undefined
-        return {
-          async run(turn) {
-            try {
-              return await runNative(member, turn, (child) => {
-                current = child
-              })
-            } finally {
-              // No next pre-step. Decline before settling so the queue can drain.
-              if (current) {
-                current.steer?.resolve(false)
-                current.steer = undefined
-                current = undefined
-              }
-            }
-          },
-          async close() {
-            for (const [id, child] of children) {
-              if (child.run !== run || child.id !== member.metadata.id) continue
-              children.delete(id)
-              child.steer?.resolve(false)
-              child.pending?.reject(new Error('Playbook exited'))
-              ctx.subagents.interrupt(id, { kind: 'ancestor', agent: parent })
-            }
-          },
-          async steer(input) {
-            if (!current) return false
-            const { promise, resolve } = Promise.withResolvers<boolean>()
-            current.steer = { input, resolve }
-            return promise
-          },
-        }
-      }),
+      clients: team.clients,
       notify(text, kind) {
-        if (leaders.get(parent) !== run) return
+        if (leaders.get(parent) !== team) return
         const message = createUserMessage({
-          content: [{ type: 'text', text: 'Teamwork: ' + text }],
+          content: [{ type: 'text', text: 'Teamwork [' + playbook.name + '] ' + text }],
           source: { kind: 'teamwork', activation: run.id, heartbeat: kind === 'heartbeat' },
         })
         // DSH parks new steering when an empty initial step ends. Wake after that boundary.
@@ -223,7 +234,7 @@ export function nativeSessions(ctx: Context) {
           void parent
             .whenIdle()
             .then(() => {
-              if (leaders.get(parent) === run) parent.steer(message)
+              if (leaders.get(parent) === team) parent.steer(message)
             })
             .catch((error) => ctx.logger.warn('teamwork Leader wake failed: %o', error))
         } else parent.steer(message)
@@ -233,7 +244,7 @@ export function nativeSessions(ctx: Context) {
         else ctx.logger.info('teamwork %s %s %s', run.id, event, detail)
       },
     }
-    const run = new BoardBinding(playbook, goal, host, { harness: 'dsh', session: parent.id })
+    const run = team.open(playbook, host)
     registerAcpClients(
       host.clients,
       commands,
@@ -241,9 +252,8 @@ export function nativeSessions(ctx: Context) {
       (error) => ctx.logger.warn('teamwork ACP: %o', error),
       (turn, execute) => acp(parent, turn, execute),
     )
-    leaders.set(parent, run)
 
-    ctx.logger.info('teamwork activated %s %s', playbook.name, run.id)
+    ctx.logger.info('teamwork opened %s %s', playbook.name, run.id)
     return run
   }
 
@@ -267,15 +277,16 @@ export function nativeSessions(ctx: Context) {
     if (decision.kind === 'reject' || signal.aborted) return decision
     const sessions = owned.get(agent)
 
-    const run = leaders.get(agent)
-    let heartbeat = false
+    const team = leaders.get(agent)
+    const heartbeats = new Set<string>()
     const messages = decision.messages.filter(({ source }) => {
       if (source.kind === 'subagent-settled') return !sessions?.has(source.senderSessionId)
       if (source.kind !== 'teamwork') return true
-      if (!run || source.activation !== run.id) return false
+      const run = team && Array.from(team.boards.values()).find((b) => b.id === source.activation)
+      if (!run) return false
       if (!source.heartbeat) return true
-      if (heartbeat || !run.mainReminderDue) return false
-      heartbeat = true
+      if (heartbeats.has(run.id) || !run.mainReminderDue) return false
+      heartbeats.add(run.id)
       return true
     })
     // Attach context only to the current batch's next model step. Steering could start a new turn.
@@ -302,5 +313,5 @@ export function nativeSessions(ctx: Context) {
     await Promise.all(closing)
   })
 
-  return { seat, activate, close }
+  return { seat, session, open }
 }

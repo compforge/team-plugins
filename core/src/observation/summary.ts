@@ -53,7 +53,7 @@ export function summarize(events: PlaybookEvent[]) {
     }
     const hasMain = activation?.roles[0]?.id === 'main'
     if (hasMain) membership.set('main', { joinedAt: activation.time, lastActiveAt: activation.time })
-    const goals: { text?: string; createdAt: string }[] = []
+    const goals: { playbook?: string; text?: string; createdAt: string }[] = []
     const pending = new Map<string, Queued>()
     const byId = new Map<string, Batch>()
     const faults = new Map<string, FaultReason>()
@@ -85,7 +85,7 @@ export function summarize(events: PlaybookEvent[]) {
           goals.splice(e.index, 1)
           break
         case 'board.goal_added':
-          goals.push({ text: e.input, createdAt: e.time })
+          goals.push({ playbook: activation?.playbook, text: e.input, createdAt: e.time })
           break
         case 'user.input':
           coordination.inputs++

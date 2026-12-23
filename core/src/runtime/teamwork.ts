@@ -20,7 +20,7 @@ export class BoardManager {
     return [...new Set([...this.live.keys(), ...saved.map((b) => b.playbook)])]
   }
   snapshot(name: string) {
-    if (this.scope && this.names().includes(name)) return readBoardState(this.scope, name)
+    if (this.scope) return readBoardState(this.scope, name)
   }
   add(binding: BoardBinding) {
     this.live.set(binding.playbook.name, binding)
@@ -63,18 +63,29 @@ export class Teamwork {
   }
 }
 
-// Keep Board-local addresses on the wire to members. Resolve the whole envelope
-// before opening a writer, so mixed destinations cannot partially publish.
+export function resolveAddress(address: string, playbook?: string) {
+  if (!address.includes('/')) return { playbook, local: address }
+  const [name, role, member, ...extra] = address.split('/')
+  if (!name || !role || extra.length || member === '' || role.includes('@') || member?.includes('@'))
+    throw new Error('Expected playbook/role or playbook/role/member')
+  if (playbook && playbook !== name) throw new Error('All addresses must belong to one Board')
+  const local =
+    role === 'leader' && (!member || member === 'main')
+      ? 'main'
+      : member && member !== role
+        ? role + '@' + member
+        : role
+  return { playbook: name, local, role, member }
+}
+
+// Keep Board-local addresses on the wire. A qualified default member must
+// bypass task routing, which only applies when the caller addressed a role.
 export function resolvePost(input: MessageInput, playbook?: string) {
   const receivers = input.receivers?.map((address) => {
-    if (!address.includes('/')) return address
-    const [name, role, member, ...extra] = address.split('/')
-    if (!name || !role || extra.length || member === '' || role.includes('@') || member?.includes('@'))
-      throw new Error('Expected playbook/role or playbook/role/member')
-    if (playbook && playbook !== name) throw new Error('All receivers must belong to one Board')
-    playbook = name
-    if (role === 'leader' && (!member || member === 'main')) return 'main'
-    return member ? role + '@' + member : role
+    const target = resolveAddress(address, playbook)
+    playbook = target.playbook
+    if (target.member && target.member === target.role) return target.role + '@' + target.member
+    return target.local
   })
   return { playbook, input: { ...input, receivers } }
 }

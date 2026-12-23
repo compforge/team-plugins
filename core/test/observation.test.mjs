@@ -275,7 +275,9 @@ test('goal history replays creation times and completion without disclosing omit
     /shared initial goal|updated goal|shared progress|"input"/,
   )
   const [summary] = summarize(omitted)
-  assert.deepEqual(JSON.parse(JSON.stringify(summary.goals)), [{ createdAt: entry.createdAt }])
+  assert.deepEqual(JSON.parse(JSON.stringify(summary.goals)), [
+    { playbook: entry.playbook, createdAt: entry.createdAt },
+  ])
   assert.equal(summary.posts, 1)
   assert.equal(summary.roster[0].latestProgress, undefined)
   assert.equal(summary.roster[0].lastProgressAt, post.createdAt)
