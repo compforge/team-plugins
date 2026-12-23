@@ -2100,6 +2100,16 @@ var BoardStore = class {
     const latest = this.db.prepare("SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind)").all();
     return { ...board, lastGoalTime, latest };
   }
+  /** Resolve replies from this Board's original posts, including those before reentry. */
+  publisher(role, task, revision) {
+    const authors = this.db.prepare(`SELECT DISTINCT sender FROM posts JOIN operations USING(seq)
+         WHERE role=? AND kind='collaboration' AND sender!='main'
+           AND json_extract(payload,'$.detail.input.task')=?
+           AND (? IS NULL OR json_extract(payload,'$.detail.input.revision')=?)
+         LIMIT 2`).all(role, task, revision ?? null, revision ?? null);
+    if (authors.length === 1)
+      return String(authors[0].sender);
+  }
   read(id) {
     return readPost(this.db, id);
   }
@@ -2239,7 +2249,7 @@ var Board = class {
     this.reserveSubscribers(roles.filter((role2) => !this.subscriber(role2)));
     const recipients = /* @__PURE__ */ new Map();
     for (const target of roles) {
-      const recipient = this.subscriber(target) ?? "main";
+      const recipient = this.subscriber(target, post) ?? "main";
       if (recipient === id && target === role)
         continue;
       const matches = recipients.get(recipient) ?? [];
@@ -2322,9 +2332,12 @@ var Board = class {
 function delegationDisabled(playbook, role) {
   return role !== playbook.leader && (playbook.config.maxMembers === 0 || role.config.maxMembers === 0);
 }
-function taskOf(input) {
-  if (input && typeof input === "object" && "task" in input && typeof input.task === "string" && input.task.trim())
-    return input.task;
+function reference(input, key) {
+  if (!input || typeof input !== "object")
+    return;
+  const value = input[key];
+  if (typeof value === "string" && value.trim())
+    return value;
 }
 var PlaybookRun = class {
   playbook;
@@ -2371,12 +2384,19 @@ var PlaybookRun = class {
     this.main.heartbeat.lastActiveAt = joinedAt;
     this.members.set(this.main.id, this.main);
     this.store = new BoardStore(scope, playbook.name, this.id);
-    this.board = new Board(playbook, this.store, (id) => this.role(id), () => this.roster(), (role) => {
+    this.board = new Board(playbook, this.store, (id) => this.role(id), () => this.roster(), (role, post) => {
       if (role === playbook.leader)
         return "main";
-      const first = this.assigned.get(role)?.[0];
-      if (first)
-        return first;
+      const assigned = this.assigned.get(role);
+      if (assigned?.length) {
+        const task = reference(post?.input, "task");
+        if (task && assigned.length > 1) {
+          const sender = this.store.publisher(role.id, task, reference(post?.input, "revision"));
+          if (sender && assigned.includes(sender))
+            return sender;
+        }
+        return assigned[0];
+      }
       if (role === this.covering || delegationDisabled(playbook, role))
         return "main";
     }, (missing) => {
@@ -2399,8 +2419,12 @@ var PlaybookRun = class {
           topic: post.topic
         };
         const trace = this.loops.follow(this.member(post.sender).trace, id, trigger, hint);
-        if (trace)
-          this.enqueue(id, hint, trigger, { trace, task: taskOf(post.input) });
+        if (!trace)
+          return;
+        const task = reference(post.input, "task");
+        const member = this.member(id);
+        const updateFor = task && !reference(post.input, "revision") && member.tasks?.has(task) ? member.batchId : void 0;
+        this.enqueue(id, hint, trigger, { trace, task, updateFor });
       }
     }, (event, time = (/* @__PURE__ */ new Date()).toISOString(), detail) => {
       const m2 = this.member(event.role);
@@ -2414,7 +2438,7 @@ var PlaybookRun = class {
           heartbeat.pending = false;
         } else {
           m2.latestCollaboration = event.postId;
-          const task = taskOf(event.input);
+          const task = reference(event.input, "task");
           if (task)
             m2.tasks?.add(task);
         }
@@ -2606,7 +2630,7 @@ var PlaybookRun = class {
     }).message;
   }
   /**
-   * @spec The first assignment owns subscriptions. Queued, idle and faulted members retain their slots for this activation.
+   * @spec The first assignment is the default subscriber. Queued, idle and faulted members retain their slots for this activation.
    * @case id=queued-limit,desc=`two names before dispatch with maxMembers=1`,expect=`only the first enters the queue`
    * @link docs/architecture.md#from-an-inbox-to-a-turn
    */
@@ -2939,8 +2963,7 @@ Resolve it or ask the user, then call playbook_answer with this ID.`);
   enqueue(id, input, trigger, delivery = {}) {
     const m2 = this.member(id);
     const queueId = randomUUID3();
-    const updateFor = delivery.task && m2.tasks?.has(delivery.task) ? m2.batchId : delivery.updateFor;
-    m2.queue.push({ id: queueId, text: input, ...delivery, updateFor });
+    m2.queue.push({ id: queueId, text: input, ...delivery });
     if (m2.joinedAt && !m2.running)
       this.store.save(this.roster());
     this.record({ type: "member.queued", role: id, queueId, trigger });
@@ -3053,7 +3076,7 @@ function guidance({ run, id }, skills, waiting = "When only waiting remains, end
       "Only main holds the implicit Leader role. Own the goal, coordinate members and judge their results. On heartbeat, inspect goals, members and progress. Intervene only when needed. For a held subscription use playbook_resolve_loop({id,action}) to resume it once or stop it after checking the post.",
       maxMembers === 0 ? 'No members can be started. Cover eligible work one role at a time with reason "Playbook maxMembers=0".' : "Delegate specialist work by default, including simple edits. Use playbook_delegate with role, name and task. Check playbook_status and reuse a suitable member, queuing work when busy. Start another for independent work within capacity. Joined members retain their slots when this Board reopens.",
       'Use playbook_cover({role,reason}) only when delegation is unavailable, such as a zero limit, no usable member and no free slot, or an unavailable backend. Convenience is insufficient. Give a brief non-sensitive reason for Board history. Restore with playbook_cover({role:"leader"}) when done. Preserve human approvals and independent checks. Report blocked checks.',
-      maxMembers !== 0 && "Subscriptions wake the first assigned member or start one named after the role. If new subscribers would exceed capacity, you receive their notice and decide how to proceed.",
+      maxMembers !== 0 && "Replies with a matching task and revision wake the unique publisher in the subscribed role. Other notices default to the first member or start one named after the role. If new subscribers would exceed capacity, you receive their notice and decide how to proceed.",
       "Check playbook_status for results and questions. Answer with playbook_answer, asking the user only when needed. Keep independent work moving.",
       `Use board_add_goal({text}) for shared goals (maxGoals=${run.board.maxGoals}). At capacity, finish existing work first. Use board_complete_goal({text,createdAt}) only after completion. Goal updates do not wake members.`,
       waiting,
