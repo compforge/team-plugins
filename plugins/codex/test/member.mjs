@@ -49,7 +49,7 @@ async function handle(method, params) {
   assert.equal(method, 'session/prompt')
   const raw = JSON.stringify(params.prompt)
   const id = [...raw.matchAll(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/g)].at(-1)[0]
-  const [message] = (await call('read_msgs', { ids: [id] })).messages
+  const [message] = (await call('read_messages', { ids: [id] })).messages
   const input = raw + ' ' + message.content
   if (!role) {
     role = input.match(/You are (developer|reviewer)/)?.[1]
@@ -59,7 +59,7 @@ async function handle(method, params) {
       'post_message',
       'read_goals',
       'read_members',
-      'read_msgs',
+      'read_messages',
     ])
     if (process.argv.includes('--expect-quick')) {
       assert.match(input, /You are developer@api\./)
@@ -102,7 +102,7 @@ async function handle(method, params) {
     await call('post_message', { topic: 'changes.ready', content: 'patch ' + ++revision })
   } else {
     assert.match(input, /changes.ready/)
-    const changes = await call('read_msgs', { topic: 'changes.ready', role: 'developer', limit: 1 })
+    const changes = await call('read_messages', { topic: 'changes.ready', role: 'developer', limit: 1 })
     assert.equal(message.content, 'patch ' + ++revision)
     assert.equal(changes.messages[0].id, id)
     await call('post_message', {

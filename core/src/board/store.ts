@@ -96,13 +96,18 @@ function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
   // Session references share the roster commit but never enter public Board views.
   const stored: (BoardMember & { sessionRef?: MemberSession })[] = JSON.parse(meta.members)
   const sessions = new Map<string, MemberSession>()
-  const members = stored.map(({ sessionRef, ...member }) => {
-    if (sessionRef) sessions.set(member.identity, sessionRef)
-    return member
-  })
-  if (!active(meta.owner))
+  const live = active(meta.owner)
+  const members = stored
+    .filter((m) => live || m.joinedAt)
+    .map(({ sessionRef, ...member }) => {
+      if (sessionRef) sessions.set(member.identity, sessionRef)
+      return member
+    })
+  if (!live)
     for (const member of members) {
-      member.state = 'idle'
+      member.phase = 'idle'
+      member.pending = 0
+      delete member.current
       if (member.id === 'main') member.role = 'leader'
     }
   const goals: Goal[] = []

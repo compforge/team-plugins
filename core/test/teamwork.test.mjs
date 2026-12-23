@@ -35,7 +35,7 @@ async function setup(t, execute = async () => 'done', definition) {
     notices = []
   const playbook = definition ?? (await loadPlaybook(example))
   const run = new PlaybookRun(playbook, 'Goal', {
-    runners: new RunnerRegistry(({ role, id }) => ({
+    runners: new RunnerRegistry(({ metadata: { id }, spec: { role } }) => ({
       run({ input, signal }) {
         calls.push({ id, input, signal })
         return execute(role, input, signal)
@@ -62,7 +62,7 @@ test('named members reuse their declaration, serialize independently and retain 
     turns = []
   const playbook = await loadPlaybook(example)
   const run = new PlaybookRun(playbook, 'Goal', {
-    runners: new RunnerRegistry(({ role, id }) => ({
+    runners: new RunnerRegistry(({ metadata: { id }, spec: { role } }) => ({
       run({ input, batchId }) {
         const turn = Promise.withResolvers()
         calls.push({ id, role, input, batchId })
@@ -223,24 +223,24 @@ test('one slot lasts from enqueue through idle, fault, answer and session replac
       (error) =>
         error instanceof PlaybookError &&
         error.code === 'MEMBER_QUOTA_EXCEEDED' &&
-        /reviewer@api.*Playbook maxMembers=1.*playbook_status/.test(error.message),
+        /reviewer@api.*Playbook maxMembers=1.*read_members/.test(error.message),
     )
     assert.deepEqual(run.status(), before)
     assert.equal(events.length, count)
   }
   rejectExtra()
-  assert.equal(run.status().members[1].state, 'queued')
+  assert.equal(run.status().members[1].phase, 'queued')
   assert.equal(run.status().members[1].name, 'api')
   assert.deepEqual(
     run.board.members('main').map((m) => m.id),
-    ['main'],
+    ['main', api],
   )
   assert.equal(
     run.sendMessage('main', { content: 'next', receivers: ['developer@api'] }).receivers[0],
     api,
   )
   await tick()
-  assert.equal(run.status().members[1].state, 'idle')
+  assert.equal(run.status().members[1].phase, 'idle')
   rejectExtra()
   run.bound(api, 'test', 'original')
   const question = run.sendMessage(api, { receivers: ['main'], content: 'How?' })
@@ -345,7 +345,10 @@ test('a post reaches existing subscribers and leaves scarce slots for the Leader
     await tick()
     assert.equal(full.run.status().members.length, 5)
     assert.deepEqual(
-      full.calls.filter((c) => c.input.includes(post.id)).map((c) => c.id),
+      full.calls
+        .filter((c) => c.input.includes(post.id))
+        .map((c) => c.id)
+        .sort(),
       ['existing', 'reviewer', 'verifier'],
     )
     assert.ok(full.notices.some((notice) => notice.includes(post.id)))
@@ -793,7 +796,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
   const host = {
     log() {},
     notify() {},
-    runners: new RunnerRegistry(({ id }) => ({
+    runners: new RunnerRegistry(({ metadata: { id } }) => ({
       async run({ input }) {
         run.received(id)
         calls.push({ id, input })
@@ -839,7 +842,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
   })
   await tick()
   const blocked = run.status().members.find((m) => m.id === ui)
-  assert.equal(blocked.queued, 1)
+  assert.equal(blocked.pending, 1)
   assert.ok(!calls.some((c) => c.input.includes(failure.id)))
   run.recover(ui, blocked.fault.id)
   await tick()
@@ -882,7 +885,7 @@ test('replacement sessions get only the latest Board references for their own me
   assert.ok(prompt.includes(report.id) && prompt.includes(change.id))
   assert.ok(!prompt.includes(older.id) && !prompt.includes(other.id))
   assert.doesNotMatch(prompt, /private task|patch body|report/)
-  assert.match(prompt, /read_goals.*\n.*read_msgs.*\n.*read_msgs.*\ncontinue$/)
+  assert.match(prompt, /read_goals.*\n.*read_messages.*\n.*read_messages.*\ncontinue$/)
   assert.equal(run.newSessionPrompt(ui, 'first'), 'first')
   await tick()
 })
@@ -912,7 +915,7 @@ test('a self-subscribed role excludes only the author and reads never wake membe
   const second = run.sendMessage('main', { content: 'check UI', receivers: ['reviewer@ui'] })
     .receivers[0]
   await tick()
-  const states = () => run.status().members.map(({ id, state }) => [id, state])
+  const states = () => run.status().members.map(({ id, phase }) => [id, phase])
   const idle = states()
   const own = run.sendMessage(first, { topic: 'reviews.approved', content: 'first' })
   run.board.read('main', own.id)
@@ -999,7 +1002,7 @@ test('progress is shared without wakeups, liveness and Board reads never replace
   const { run, events, calls } = await setup(t, () => work.promise)
   const id = run.sendMessage('main', { content: 'write', receivers: ['developer@api'] }).receivers[0]
   await tick()
-  const batch = run.status().members[1].batchId
+  const batch = run.status().members[1].current.batchId
   assert.throws(() => run.progress(id, batch, 'before pickup'), /received/)
   run.received(id)
   t.mock.timers.tick(9 * 60_000)

@@ -1,13 +1,12 @@
-import { randomUUID } from 'node:crypto'
 import type { MessageRouter } from '../board/index.js'
 import type { Message } from '../board/message.js'
 import type { BoardStore } from '../board/store.js'
 import { PlaybookError } from '../errors.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
-import type { Observation, Trigger, MessageTrigger } from '../observation/events.js'
-import { reviewReminder } from './heartbeat.js'
-import { LoopGuard, ancestry } from './loop-guard.js'
-import { MemberState, defineMember, type Delivery } from './member.js'
+import type { Observation, MessageTrigger } from '../observation/events.js'
+import { Controller, type ControllerContext } from './controller.js'
+import { LoopGuard } from './loop-guard.js'
+import { metadata } from './member.js'
 import type { Host } from './index.js'
 
 export function delegationDisabled(playbook: Playbook, role: Role) {
@@ -18,20 +17,40 @@ export function delegationDisabled(playbook: Playbook, role: Role) {
  * @case id=overlap,desc=the same member is addressed and watching,expect=one queued reference
  * @link docs/architecture.md#who-wakes-on-a-post
  */
-export class Reconciler implements MessageRouter {
-  readonly members = new Map<string, MemberState>()
+export class MemberManager implements MessageRouter {
+  private readonly controllers = new Map<string, Controller>()
+  readonly main: Controller
+  private readonly context: ControllerContext
+  private readonly abort = new AbortController()
+  private get signal() {
+    return this.abort.signal
+  }
   private readonly assigned = new Map<Role, string[]>()
   private readonly watches = new Map<string, Role[]>()
   constructor(
     private playbook: Playbook,
-    private main: MemberState,
+    joinedAt: string,
     private store: BoardStore,
     private host: Host,
-    private signal: AbortSignal,
     private record: (event: Observation, time?: string) => void,
-    private save: () => void,
+    save: () => void,
+    membership: ControllerContext['membership'],
   ) {
-    this.members.set(main.member.id, main)
+    this.context = {
+      host,
+      signal: this.signal,
+      record,
+      save,
+      membership,
+      notice: (text) => this.notice(text),
+      changed: () => {
+        this.dirty = true
+        this.flushSoon()
+      },
+    }
+    const main = metadata(playbook.name, playbook.leader, 'main')
+    this.main = new Controller(main, playbook.leader, this.context, joinedAt)
+    this.controllers.set(main.id, this.main)
     for (const role of [playbook.leader, ...playbook.roles.values()]) {
       for (const topic of role.watch) {
         const watchers = this.watches.get(topic) ?? []
@@ -83,7 +102,7 @@ export class Reconciler implements MessageRouter {
     if (role === this.covering || delegationDisabled(this.playbook, role)) return 'main'
   }
   subscriptions(id: string) {
-    const role = this.member(id).role
+    const role = this.get(id).role
     if (id !== 'main') return this.subscriber(role) === id ? [...role.watch] : []
     const topics = []
     for (const [topic, roles] of this.watches)
@@ -100,7 +119,7 @@ export class Reconciler implements MessageRouter {
     const recipients = new Map<string, string[]>()
     for (const id of receivers) if (id !== sender) recipients.set(id, [])
     for (const role of roles) {
-      if (receivers.some((id) => this.member(id).role === role)) continue
+      if (receivers.some((id) => this.get(id).role === role)) continue
       const id = this.subscriber(role, task) ?? 'main'
       // A missing specialist still needs a capacity notice on a Main-authored message.
       if (id === sender && (id !== 'main' || role === this.main.role || role === this.playbook.leader))
@@ -123,7 +142,7 @@ export class Reconciler implements MessageRouter {
       author +
       ' sent a message' +
       (post.topic ? ' [' + post.topic + ']' : '') +
-      '. Use read_msgs({"ids":["' +
+      '. Use read_messages({"ids":["' +
       post.id +
       '"]}).'
     if (id === 'main') {
@@ -137,19 +156,13 @@ export class Reconciler implements MessageRouter {
         by: post.sender,
         topic: post.topic,
       }
-      const trace = this.loops.follow(this.member(post.sender).trace, id, trigger, hint)
+      const trace = this.loops.follow(this.get(post.sender).trace, id, trigger, hint)
       if (!trace) return
-      this.enqueue(id, hint, trigger, { trace, task: post.task })
+      this.get(id).wake(hint, trigger, { trace, task: post.task })
     }
   }
   get mainReminderDue() {
-    const { lastHeartbeatAt, reviewedAt } = this.main.heartbeat
-    return (
-      !this.closed &&
-      !!lastHeartbeatAt &&
-      (!reviewedAt || lastHeartbeatAt > reviewedAt) &&
-      this.needsReview
-    )
+    return !this.closed && this.main.reviewDue && this.needsReview
   }
   /**
    * @spec Main reviews outstanding coordination even while covering a role.
@@ -159,37 +172,51 @@ export class Reconciler implements MessageRouter {
   private get needsReview() {
     return this.busy || this.loops.pending().length > 0
   }
+
   private tick() {
     if (this.closed) return
     const now = Date.now()
-    for (const m of this.members.values()) {
-      const main = m === this.main
-      // One idle catch-up for unopened references. Never replay failed work.
-      const missed = !main && !m.running && !m.queue.length && !!m.unread?.size
-      const since = main ? m.joinedAt : missed ? m.lastWakeAt : m.receivedAt
-      if (!since || m.fault || !m.heartbeat.due(since, now, main)) continue
-      if (main ? !this.needsReview : !missed && !m.current?.batchId) continue
-      const time = new Date(now).toISOString()
-      m.heartbeat.lastHeartbeatAt = time
-      this.save()
-      this.record({ type: 'member.heartbeat', role: m.member.id, batchId: m.current?.batchId }, time)
+    for (const m of this.controllers.values()) {
+      if (m === this.main && !this.needsReview) continue
       try {
-        if (main) this.host.notify(reviewReminder, 'heartbeat')
-        else if (missed) {
-          const postIds = [...m.unread!]
-          m.unread = undefined
-          this.enqueue(
-            m.member.id,
-            'Heartbeat: check unread references with read_msgs. Verify prior effects. Do not repeat completed work. ' +
-              JSON.stringify(postIds),
-            { kind: 'heartbeat', postIds },
-            { trace: m.trace },
-          )
-        } else m.heartbeat.pending = true
+        m.heartbeat(now)
       } catch (error) {
-        this.host.log('heartbeat delivery failed', m.member.id + ' ' + String(error))
+        this.host.log('heartbeat delivery failed', m.id + ' ' + String(error))
       }
     }
+  }
+  close() {
+    this.abort.abort()
+  }
+
+  list() {
+    return Array.from(this.controllers.values(), (m) => m.snapshot())
+  }
+  diagnostics() {
+    return Array.from(this.controllers.values(), (m) => m.diagnostics())
+  }
+  roles() {
+    return [this.playbook.leader, ...this.playbook.roles.values()].map((role) => {
+      const leader = role === this.playbook.leader
+      const assigned = leader ? 1 : (this.assigned.get(role)?.length ?? 0)
+      const maxMembers = leader ? 1 : role.config.maxMembers
+      return { id: role.id, assigned, maxMembers }
+    })
+  }
+  find(id: string) {
+    return this.controllers.get(id)
+  }
+  restore(saved: NonNullable<ReturnType<BoardStore['restore']>>, now: string) {
+    for (const previous of saved.members) {
+      if (!previous.joinedAt) continue
+      if (previous.id === 'main') {
+        this.main.restore(previous, now)
+        continue
+      }
+      const role = this.playbook.roles.get(previous.role)
+      if (role) this.restoreMember(role, previous.name)?.restore(previous, now)
+    }
+    for (const post of saved.latest) this.find(post.sender)?.remember(post)
   }
   pendingLoops() {
     return this.loops.pending()
@@ -198,16 +225,16 @@ export class Reconciler implements MessageRouter {
     this.signal.throwIfAborted()
     const held = this.loops.resolve(id, action)
     if (held)
-      this.enqueue(held.loop.to, held.hint, held.trigger, {
+      this.get(held.loop.to).wake(held.hint, held.trigger, {
         task: this.store.read(held.loop.postId).task,
       })
   }
   private freeSlots() {
-    return (this.playbook.config.maxMembers ?? Infinity) - (this.members.size - 1)
+    return (this.playbook.config.maxMembers ?? Infinity) - (this.controllers.size - 1)
   }
   private playbookLimit() {
     const max = this.playbook.config.maxMembers
-    return max === undefined ? undefined : { max, used: this.members.size - 1 }
+    return max === undefined ? undefined : { max, used: this.controllers.size - 1 }
   }
   private quota(roles: string[]) {
     const disabled = roles.filter((id) => this.playbook.roles.get(id)?.config.maxMembers === 0)
@@ -222,9 +249,9 @@ export class Reconciler implements MessageRouter {
    * @link docs/architecture.md#from-an-inbox-to-a-turn
    */
   private reserve(role: Role, name: string) {
-    const member = defineMember(this.playbook.name, role, name)
+    const member = metadata(this.playbook.name, role, name)
     const { id } = member
-    if (this.members.has(id)) return id
+    if (this.controllers.has(id)) return id
     const assigned = this.assigned.get(role) ?? []
     const { maxMembers } = role.config
     const roleFull = maxMembers !== undefined && assigned.length >= maxMembers
@@ -239,7 +266,7 @@ export class Reconciler implements MessageRouter {
       )
     assigned.push(id)
     this.assigned.set(role, assigned)
-    this.members.set(id, new MemberState(member))
+    this.controllers.set(id, new Controller(member, role, this.context))
     this.record({
       type: 'member.created',
       role: id,
@@ -253,7 +280,7 @@ export class Reconciler implements MessageRouter {
     const addresses: { role: Role; name: string }[] = []
     const counts = new Map<Role, number>()
     for (const receiver of receivers) {
-      if (this.members.has(receiver)) continue
+      if (this.controllers.has(receiver)) continue
       const [roleId, name = roleId, ...extra] = required(receiver, 'receiver').split('@')
       const role = this.playbook.roles.get(roleId!)
       if (
@@ -287,127 +314,45 @@ export class Reconciler implements MessageRouter {
     for (const { role, name } of addresses) this.reserve(role, name)
   }
 
-  restore(role: Role, name: string) {
+  private restoreMember(role: Role, name: string) {
     if (
       delegationDisabled(this.playbook, role) ||
       this.freeSlots() <= 0 ||
       (this.assigned.get(role)?.length ?? 0) >= (role.config.maxMembers ?? Infinity)
     )
       return
-    return this.member(this.reserve(role, name))
-  }
-  recovered(m: MemberState) {
-    if (m.queue.length) this.dirty = true
-    this.reconcile()
+    return this.get(this.reserve(role, name))
   }
   get busy() {
-    return [...this.members.values()].some((m) => m.running || (!m.fault && m.queue.length))
+    return [...this.controllers.values()].some((m) => m.busy)
   }
   get closed() {
     return this.signal.aborted
   }
-  private member(id: string) {
+  get(id: string) {
     this.signal.throwIfAborted()
-    const member = this.members.get(id)
+    const member = this.controllers.get(id)
     if (!member) throw PlaybookError.unknownMember(id)
     return member
   }
   notice(text: string) {
     this.pendingNotices.push(text)
-    this.reconcile()
-  }
-  private enqueue(
-    id: string,
-    input: string,
-    trigger: Trigger,
-    delivery: Pick<Delivery, 'trace' | 'task'> = {},
-  ) {
-    const m = this.member(id)
-    const queueId = randomUUID()
-    const message = 'postId' in trigger ? trigger.postId : undefined
-    m.queue.push({ id: queueId, text: input, message, ...delivery })
-    if (m.joinedAt && !m.running) this.save()
-    this.record({ type: 'member.queued', role: id, queueId, trigger })
-    this.dirty = true
-    this.reconcile()
-  }
-  /** @spec A runner consumes one batch. Later messages stay in the member's inbox.
-   * @case id=busy,desc=more references arrive during a turn,expect=a new runner receives them after settlement
-   * @link docs/architecture.md#dispatch
-   */
-  private async dispatch(state: MemberState) {
-    const { member } = state
-    const batch = state.queue.splice(0)
-    const batchId = randomUUID()
-    state.current = { batchId, tasks: new Set(batch.flatMap((item) => (item.task ? [item.task] : []))) }
-    const { id } = member
-    state.trace = ancestry(state.unread?.size ? [state, ...batch] : batch)
-    state.unread ??= new Set()
-    for (const item of batch) if (item.message) state.unread.add(item.message)
-    const input = batch.map((item) => item.text).join('\n')
-    state.failure = undefined
-    state.lastResult = undefined
-    try {
-      if (state.joinedAt) this.save()
-      this.record({
-        type: 'member.dispatched',
-        role: id,
-        batchId,
-        queueIds: batch.map((item) => item.id),
-      })
-      this.host.log('dispatch', id + ' batch=' + batchId)
-      const runner = this.host.runners.create(member)
-      const text = await runner.run({ batchId, input, signal: this.signal })
-      if (!this.signal.aborted) {
-        state.lastResult = text
-        state.heartbeat.lastActiveAt = new Date().toISOString()
-        this.record(
-          { type: 'member.completed', role: id, batchId, detail: text },
-          state.heartbeat.lastActiveAt,
-        )
-      }
-    } catch (error) {
-      if (this.signal.aborted) return
-      state.unread = undefined
-      state.failure = String(error)
-      state.heartbeat.lastActiveAt = new Date().toISOString()
-      this.record(
-        { type: 'member.failed', role: id, batchId, detail: state.failure },
-        state.heartbeat.lastActiveAt,
-      )
-      this.host.log('failed', id + ' ' + state.failure)
-      this.notice(`${id} failed: ${state.failure}. Inspect playbook_status before continuing.`)
-    } finally {
-      if (!state.unread?.size) state.trace = undefined
-      state.heartbeat.pending = false
-      state.current = undefined
-      if (!this.signal.aborted) {
-        this.save()
-        this.host.log('settled', id)
-        this.reconcile()
-      }
-    }
+    this.flushSoon()
   }
 
-  // Coalesce wakeups by member. Only dispatch takes items off the queue.
-  // Writes during a turn stay dirty until settlement, even after Board reads.
-  private reconcile() {
+  private flushSoon() {
     if (this.scheduled || this.closed) return
     this.scheduled = true
     queueMicrotask(() => {
       this.scheduled = false
       if (this.closed) return
-      for (const m of this.members.values()) {
-        if (m.fault || m.running || !m.queue.length) continue
-        void this.dispatch(m)
-      }
       if (this.dirty && !this.busy) {
         this.dirty = false
         if (!this.pendingNotices.length)
           this.pendingNotices.push(
-            [...this.members.values()].some((m) => m.fault)
-              ? 'No runnable work remains. Inspect faulted members in playbook_status before recovery.'
-              : 'All members are idle. Check playbook_status and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
+            [...this.controllers.values()].some((m) => m.faulted)
+              ? 'No runnable work remains. Inspect faulted members in read_members before recovery.'
+              : 'All members are idle. Check read_members and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
           )
       }
       if (this.pendingNotices.length) {

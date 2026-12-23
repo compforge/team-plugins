@@ -398,7 +398,8 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       role: 'editor',
       identity: 'gallery/editor/' + id.split('@')[1],
       name: id.split('@')[1],
-      state: 'idle',
+      phase: 'idle',
+      pending: 0,
       joinedAt: second.time,
     })),
   )

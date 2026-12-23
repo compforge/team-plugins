@@ -95,7 +95,10 @@ export function nativeSessions(ctx: Context) {
       owned.set(parent, ids)
       ids.add(id)
     }
-    async function runNative({ role, id: memberId }: Member, { input, signal }: RunInput) {
+    async function runNative(
+      { spec: { role }, metadata: { id: memberId } }: Member,
+      { input, signal, batchId }: RunInput,
+    ) {
       signal.throwIfAborted()
       const saved = reusable && run.previousSession(memberId, 'dsh')
       if (saved) {
@@ -111,7 +114,7 @@ export function nativeSessions(ctx: Context) {
               .sendMessage(parent, previous, [{ type: 'text', text: input }], { signal })
               .then(() => {
                 if (restoring) run.bound(memberId, 'dsh', previous)
-                run.received(memberId)
+                run.received(memberId, batchId)
               }),
             pending.promise,
           ])
@@ -161,7 +164,7 @@ export function nativeSessions(ctx: Context) {
           maxDepth: ctx.subagents.resolveMaxDepth(),
         })
         run.bound(memberId, 'dsh', childId)
-        run.received(memberId)
+        run.received(memberId, batchId)
         const result = await activation.result
         if (result.stopReason !== 'completed')
           throw new Error(memberId + ' stopped: ' + result.stopReason)
@@ -200,8 +203,8 @@ export function nativeSessions(ctx: Context) {
       },
     }
     const run = new PlaybookRun(playbook, goal, host, { harness: 'dsh', session: parent.id })
-    registerAcpRunners(host.runners, commands, run, (id, { input, signal }, command, instructions) =>
-      acp.dispatch(parent, run, id, command, input, instructions, signal),
+    registerAcpRunners(host.runners, commands, run, (id, turn, command, instructions) =>
+      acp.dispatch(parent, run, id, command, turn, instructions),
     )
     leaders.set(parent, run)
 

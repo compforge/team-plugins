@@ -88,7 +88,7 @@ export function apply(ctx: Context) {
       registry.set(agent, delegationDepthOf(agent) === 0 ? ['playbook_list', 'playbook_activate'] : [])
       return
     }
-    const lifecycle = ['playbook_exit', 'playbook_status', 'playbook_resolve_loop', 'playbook_cover']
+    const lifecycle = ['playbook_exit', 'playbook_resolve_loop', 'playbook_cover']
     const tools = messageTools
       .filter((tool) => s.id === 'main' || tool.name !== 'write_goal')
       .map((tool): ToolDefinition => ({
@@ -174,12 +174,9 @@ export function apply(ctx: Context) {
       return 'Playbook exited'
     },
   )
-  tool('playbook_status', 'Check member results and held message loops.', {}, (agent) =>
-    leader(agent).status(),
-  )
   tool(
     'playbook_resolve_loop',
-    'Resume or stop one held subscription chain by its ID from playbook_status.loops.',
+    'Resume or stop one held subscription chain by its ID from read_members.loops.',
     { id: str, action: { type: 'string', enum: ['resume', 'stop'], required: true } },
     (agent, { id, action }) => {
       const run = leader(agent)

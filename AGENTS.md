@@ -16,8 +16,9 @@ activations. Never share messages, grants or wakeups across Boards. Codex uses n
 core/src/
   loader/                 Discovery, roles, authority and message watches
   runtime/index.ts        PlaybookRun, activation and session bindings
-  runtime/member.ts       Stable Member and live MemberState
-  runtime/reconcile.ts    Direct delivery, topic watches, heartbeat and scheduling
+  runtime/member.ts       Member metadata, spec and status
+  runtime/manager.ts      MemberManager, capacity, routing and heartbeat timer
+  runtime/controller.ts   One member's inbox, status and serial execution
   runtime/runner.ts       Single-turn Runner interface and backend registry
   board/                  Roster, goals, message definitions and storage
   observation/            Event contract, session journals and batch summaries
@@ -41,7 +42,7 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   a patch and what counts as evidence, in the Playbook. Keep the core independent
   of role names, delivery stages and harness SDKs.
 - Activation binds one validated Playbook and shared goal to a live conversation.
-  The Reconciler queues message references and heartbeat checks by member.
+  MemberManager routes references. Each Controller reconciles one member's inbox.
   Hosts register factories in a per-activation `RunnerRegistry`. Backends
   supply a fresh `Runner` per turn and manage reusable sessions and tools.
   Keep ordering, permissions and routing in core so both hosts behave consistently.

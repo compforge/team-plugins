@@ -36,7 +36,8 @@ definitions that can share the existing goals and messages.
 
 Exiting or restarting the plugin ends the live activation. Reopening the
 Playbook restores open goals, posts and joined members allowed by the
-current definition. Check `read_goals` for outstanding work. Each new
+current definition. An assignment that never joined frees its slot on
+reopen. Check `read_goals` for outstanding work. Each new
 goal needs a free slot. Review past posts before continuing because the
 new activation starts with empty queues and no pending wakeups.
 Restoring posts never wakes subscribers. The Board persists even with
@@ -114,7 +115,7 @@ Exiting a Playbook revokes access. The Leader closes its children in Codex.
 ### Releasing an idle child
 
 Keep idle children for reuse when possible. If Codex needs a slot, choose a
-child from `playbook_status.releasable` whose private context can be dropped.
+child from `read_members.releasable` whose private context can be dropped.
 The Leader calls `playbook_release({member, thread})` with that exact pair.
 Teamwork checks the binding again and rejects release if the child has a
 fault or active or queued work. On rejection leave
@@ -141,7 +142,7 @@ and alerts the Leader. An active batch fails once. Later inputs remain
 queued for that member while others continue. A reported task failure
 alone leaves the connection usable.
 
-1. Inspect `members[].fault` and the affected address in `playbook_status`.
+1. Inspect `members[].fault` and the affected address in `read_members`.
    Stop the old Codex child if one started. Check files, Board posts and
    external side effects. The plugin cannot stop other tools or verify these
    checks. If uncertain, keep the member blocked.
@@ -174,14 +175,15 @@ side effects and ask for any missing context. A failed assignment is never
 replayed. First assignments and turns that reuse a session get no extra
 instructions. Recovery of a fault is scoped to the live activation.
 
-All participants can check `read_members` and `read_goals`. The Leader
+All participants can check role capacity and member activity in `read_members`
+and open goals in `read_goals`. The Leader
 can add or complete goals with `write_goal`. Call `bound` on successful
 binding and `received` when the member receives the batch. A new binding
 alone leaves the last wake time unchanged.
 
 ### Progress and heartbeat reminders
 
-Send `kind: "progress"` using the bound message tool. Use `read_msgs`
+Send `kind: "progress"` using the bound message tool. Use `read_messages`
 with `kind` and optionally `sender` or `role`. See [message cursors](architecture.md#reading-messages)
 and [heartbeat](architecture.md#heartbeat) for the timing of active
 reminders and the one-time idle check for unopened references.
@@ -195,7 +197,7 @@ covering a role. Waiting alone leaves the review due.
 
 ### Resolving a held subscription
 
-When a subscription chain repeats or gets too deep, inspect `playbook_status.loops`
+When a subscription chain repeats or gets too deep, inspect `read_members.loops`
 and read the post identified by `postId`. Other chains continue independently.
 Only the Leader can call `playbook_resolve_loop` with the loop `id` and an `action` of
 `resume` or `stop`. Resuming releases that handoff once. In Codex, check
@@ -218,7 +220,7 @@ effects before retrying.
 
 Register runner factories on `Host.runners` for this activation. A factory
 receives a `Member` and returns a fresh `Runner` bound to that member.
-The Reconciler passes the batch ID, input and abort signal to `run`
+The member's Controller passes the batch ID, input and abort signal to `run`
 as a single `RunInput` object. The returned promise
 settles when the backend finishes the member turn. Returning
 when a message is accepted would let the scheduler report idle or send the
@@ -259,7 +261,7 @@ Codex, DSH and ACP use the same [Board operations](architecture.md#board-contrac
 
 ```js
 post_message({ receivers: ["developer@api"], task: "export", content: "Check the date filter" })
-read_msgs({ ids: [messageId] })
+read_messages({ ids: [messageId] })
 post_message({ topic: "changes.ready", task: "export", content: "Patch A passes the date tests" })
 post_message({ replyTo: messageId, content: "Ready for review" })
 ```

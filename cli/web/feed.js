@@ -74,7 +74,13 @@ export function current({ board, path, read, controls, openTime, conversation })
               el('br', ''),
               small(m.identity),
             ),
-            el('span', 'badge ' + (m.state === 'idle' ? 'quiet' : ''), m.state),
+            el(
+              'span',
+              'badge ' + (m.phase === 'idle' ? 'quiet' : ''),
+              [m.phase, m.current?.phase, m.pending ? m.pending + ' pending' : '']
+                .filter(Boolean)
+                .join(' · '),
+            ),
             el('div', '', boardTime(m.joinedAt), el('br', ''), small(boardTime(m.lastWakeAt))),
             el('div', '', boardTime(m.lastActiveAt), el('br', ''), small(boardTime(m.lastHeartbeatAt))),
             boardTime(m.lastProgressAt),

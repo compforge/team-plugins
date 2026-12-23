@@ -26,11 +26,11 @@ export function guidance(
     covering &&
       `You are covering ${role.id} in the original conversation. Respect the role’s responsibilities. Return with playbook_cover({role:"leader"}) when done.`,
     [
-      'Spec 0.4. Use read_goals, read_members and read_msgs. Search by task, sender, receiver, topic or query. Read originals with read_msgs({ids:[...]}). Verify prior effects on reentry.',
+      'Spec 0.4. Use read_goals, read_members and read_messages. Search by task, sender, receiver, topic or query. Read originals with read_messages({ids:[...]}). Verify prior effects on reentry.',
       'Use post_message({content,receivers,task,topic,replyTo}) for shared work. Only content is required for a normal message. Set kind to question for questions or answer with replyTo for answers. A reply defaults to the original sender. A watched topic also notifies the matching roles. All members can read all messages. For a quiet update use kind progress without topic, receivers or replyTo.',
       'Read each referenced message, check current context, share results and finish. On a heartbeat, check for missed work without repeating completed effects. Preserve task labels.',
       leader
-        ? 'Delegate specialist work by default, including simple edits. Use post_message with receivers such as ["developer@api"]. Only main can start named members. Reuse suitable members within limits. Use write_goal with action add or complete and check playbook_status for results. Use playbook_cover only when delegation is unavailable. Preserve approvals and independent checks. Check blocked watches and held loops. ' +
+        ? 'Delegate specialist work by default, including simple edits. Use post_message with receivers such as ["developer@api"]. Only main can start named members. Reuse suitable members within limits. Use write_goal with action add or complete and check read_members for results. Use playbook_cover only when delegation is unavailable. Preserve approvals and independent checks. Check blocked watches and held loops. ' +
           waiting
         : 'Address questions and results to main or reply to the requester. Yield when blocked. Do not poll.',
       ...(leader ? summary : []),

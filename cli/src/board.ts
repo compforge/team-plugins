@@ -36,8 +36,8 @@ export function messagesMarkdown(board: BoardSnapshot, messages: Message[], incl
             m.identity,
             m.id,
             m.role,
-            m.state,
-            'Joined ' + m.joinedAt,
+            m.phase,
+            m.joinedAt ? 'Joined ' + m.joinedAt : 'Not joined yet',
             'Last wake ' + (m.lastWakeAt ?? '—'),
           ].join(' · '),
       )

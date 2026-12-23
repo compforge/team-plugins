@@ -50,7 +50,7 @@ export const reviewScript = ({ turn, text, call, messages }) => {
     if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Add dates' })
     if (turn === 2)
       return call('post_message', { receivers: ['developer'], content: 'Implement date filter' })
-    if (turn === 4) return call('playbook_status', {})
+    if (turn === 4) return call('read_members', {})
     if (messages.at(-1).source?.kind === 'user' && text.includes('Exit playbook'))
       return call('playbook_exit', {})
     if (text.includes('All members are idle')) return { type: 'text', text: 'Returned to Leader' }
@@ -61,7 +61,7 @@ export const reviewScript = ({ turn, text, call, messages }) => {
         content: turn === 1 ? 'patch A' : 'patch B',
       })
   } else if (text.includes('You are reviewer')) {
-    if (turn === 1 || turn === 4) return call('read_msgs', { topic: 'changes.ready' })
+    if (turn === 1 || turn === 4) return call('read_messages', { topic: 'changes.ready' })
     if (turn === 2)
       return call('post_message', { topic: 'reviews.changes_requested', content: 'Missing case' })
     if (turn === 5)

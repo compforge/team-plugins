@@ -61,7 +61,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   const log = journal('codex', 'session', 'full')
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: log.record,
-    runners: new RunnerRegistry(({ role }) => ({
+    runners: new RunnerRegistry(({ spec: { role } }) => ({
       async run() {
         run.received(role.id)
         return 'done'
@@ -133,12 +133,18 @@ test('live and recorded rosters follow actual membership across receipts and rec
   const api = run.sendMessage('main', { content: 'test', receivers: ['developer@api'] }).receivers[0]
   run.sendMessage('main', { content: 'review', receivers: ['developer'] }).receivers[0]
   await tick()
-  assert.deepEqual(check(), [])
+  assert.deepEqual(
+    check().map((m) => [m.id, m.phase, m.current.phase, m.joinedAt]),
+    [
+      [api, 'running', 'dispatched', undefined],
+      ['developer', 'running', 'dispatched', undefined],
+    ],
+  )
   run.bound(api, 'test', 'first')
   const [joined] = check()
   assert.equal(joined.id, api)
   assert.equal(joined.role, 'developer')
-  assert.equal(joined.state, 'dispatched')
+  assert.equal(joined.current.phase, 'dispatched')
   assert.equal(joined.lastWakeAt, undefined)
   t.mock.timers.tick(10)
   run.received(api)
@@ -146,20 +152,21 @@ test('live and recorded rosters follow actual membership across receipts and rec
   const [apiMember, developer] = check()
   assert.equal(developer.id, 'developer')
   assert.equal(developer.lastWakeAt, developer.joinedAt)
-  assert.equal(apiMember.state, 'working')
+  assert.equal(apiMember.current.phase, 'working')
   assert.ok(apiMember.lastWakeAt > joined.joinedAt)
   t.mock.timers.tick(10)
   run.received(api)
   run.fault(api, 'disconnected')
   turn.resolve('done')
   await tick()
-  assert.equal(check()[0].state, 'faulted')
+  assert.equal(check()[0].phase, 'faulted')
   run.recover(api, run.status().members.find((m) => m.id === api).fault.id)
   run.bound(api, 'test', 'replacement')
-  assert.deepEqual(check()[0], { ...apiMember, state: 'idle', lastActiveAt: new Date().toISOString() })
+  const { current, ...prior } = apiMember
+  assert.deepEqual(check()[0], { ...prior, phase: 'idle', lastActiveAt: new Date().toISOString() })
   turn = Promise.withResolvers()
   run.sendMessage('main', { content: 'follow-up', receivers: ['developer@api'] }).receivers[0]
-  assert.equal(check()[0].state, 'queued')
+  assert.equal(check()[0].phase, 'queued')
   await tick()
   assert.equal(check()[0].lastWakeAt, apiMember.lastWakeAt)
   run.received(api)
@@ -168,7 +175,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
   const final = check()[0]
   assert.equal(final.joinedAt, joined.joinedAt)
   assert.ok(final.lastWakeAt > apiMember.lastWakeAt)
-  assert.equal(final.state, 'idle')
+  assert.equal(final.phase, 'idle')
   assert.deepEqual(run.board.members(api).slice(1), check())
 })
 
@@ -191,7 +198,7 @@ test('activity, published progress and reminders have independent clocks', async
   const id = run.sendMessage('main', { content: 'test', receivers: ['developer@api'] }).receivers[0]
   await tick()
   run.received(id)
-  const batch = run.status().members[1].batchId
+  const batch = run.status().members[1].current.batchId
   const report = run.progress(id, batch, 'Running tests')
   t.mock.timers.tick(1000)
   run.progress(id, batch)

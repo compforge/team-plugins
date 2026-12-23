@@ -33,7 +33,7 @@ export function registerAcpRunners(
   ) => Promise<string>,
 ) {
   for (const [roleId, command] of commands) {
-    runners.register(roleId, ({ id, role }) => ({
+    runners.register(roleId, ({ metadata: { id }, spec: { role } }) => ({
       run(turn) {
         const skills = role.skills.length
           ? 'Check your own skill catalog for ' +
@@ -116,9 +116,9 @@ async function connect(
         session,
         resumed: !!resumeSessionId && session === resumeSessionId,
         close,
-        async invoke(text: string, signal: AbortSignal) {
+        async invoke(text: string, signal: AbortSignal, batchId: string) {
           signal.throwIfAborted()
-          seat.run.received(seat.id)
+          seat.run.received(seat.id, batchId)
           const turn = acp.startTurn({
             handle,
             text,
@@ -194,9 +194,8 @@ export function memberSessions(onError: (error: unknown) => void) {
       memberId: string,
       command: string[],
       cwd: string,
-      input: string,
+      { input, signal: active, batchId }: RunInput,
       instructions: string,
-      active: AbortSignal,
     ) {
       active.throwIfAborted()
       let group = clients.get(run)
@@ -222,7 +221,7 @@ export function memberSessions(onError: (error: unknown) => void) {
           prompt = instructions + '\n\n' + input
           if (!client.resumed) prompt = run.newSessionPrompt(memberId, prompt)
         }
-        return await client.invoke(prompt, active)
+        return await client.invoke(prompt, active, batchId)
       } catch (error) {
         // The adapter may already have acted. Only a later batch may reconnect.
         if (clients.has(run)) {

@@ -48,7 +48,7 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   const deliveries = []
   const runtime = {
     ...host,
-    runners: new RunnerRegistry(({ id }) => ({
+    runners: new RunnerRegistry(({ metadata: { id } }) => ({
       async run() {
         deliveries.push(id)
         run.received(id)
@@ -89,7 +89,7 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     assert.equal(api.identity, 'patch-review/developer/api')
     assert.deepEqual(snapshot().members[1], previous.members[1])
     assert.ok(api.lastWakeAt)
-    assert.match(run.newSessionPrompt(developer, 'Continue'), /read_msgs/)
+    assert.match(run.newSessionPrompt(developer, 'Continue'), /read_messages/)
     assert.deepEqual(
       run.board.goals('main').map((g) => g.text),
       ['Check offsets'],
@@ -257,7 +257,7 @@ test('pages retain sender and acting role across activation and omit unrelated b
     'Check reports',
     {
       ...host,
-      runners: new RunnerRegistry(({ id }) => ({
+      runners: new RunnerRegistry(({ metadata: { id } }) => ({
         async run() {
           run.received(id)
           return 'ok'
@@ -408,4 +408,32 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
   assert.equal(run.previousSession(id, 'acp'), 'replacement')
   assert.equal(run.previousSession('developer@ui', 'acp'), 'private-ui')
   run.close()
+})
+
+test('a reserved member is visible immediately but never restored before joining', async () => {
+  const run = new PlaybookRun(playbook, 'assign', host, scope)
+  const post = run.sendMessage('main', { content: 'not started', receivers: ['developer@api'] })
+  const live = snapshot().members[1]
+  assert.equal(live.id, 'developer@api')
+  assert.equal(live.phase, 'queued')
+  assert.equal(live.joinedAt, undefined)
+  run.close()
+  assert.deepEqual(
+    snapshot().members.map((m) => m.id),
+    ['main'],
+  )
+  const next = new PlaybookRun(playbook, 'assign', host, scope)
+  try {
+    const view = next.readMembers('main')
+    assert.deepEqual(
+      view.members.map((m) => m.id),
+      ['main'],
+    )
+    assert.equal(view.roles.find((r) => r.id === 'developer').assigned, 0)
+    assert.equal(next.readMessage('main', post.id).content, 'not started')
+    await tick()
+    assert.equal(next.busy, false)
+  } finally {
+    next.close()
+  }
 })

@@ -109,20 +109,27 @@ uses the address `developer@api`. Main keeps `patch-review/leader/main`
 through coverage. Each Board tracks membership, limits and operations
 independently. Every member can read three zones.
 
-- `read_members` lists joined members, roles and current state.
+- `read_members` returns `roles` and `members` in one snapshot. Each role
+  lists its `id`, `assigned` count and optional `maxMembers`. For example,
+  `{"id":"developer","assigned":0,"maxMembers":3}` means no developer
+  has been assigned. A zero limit disables delegation. An omitted limit
+  leaves capacity subject to the Board's top-level `maxMembers`, which
+  excludes the Leader. Each assigned member has one entry in `members`,
+  including during first dispatch. Only Main gets results, failure details,
+  fault IDs and held loops.
 - `read_goals` lists open goals in creation order. Only Main uses
   `write_goal({action:"add",text})` or `write_goal({action:"complete",text,createdAt})`.
   Goal changes do not wake members.
-- `read_msgs` and `post_message` share evidence and coordinate work.
+- `read_messages` and `post_message` share evidence and coordinate work.
   Codex, DSH and ACP use the same names and arguments.
 
 ### Reading messages
 
-Use `read_msgs({task:"csv",receiver:"developer@api"})` for previews.
+Use `read_messages({task:"csv",receiver:"developer@api"})` for previews.
 Filters include explicit receiver, sender, role at publication, task, topic,
 kind and substring query. A watcher need not appear in receivers.
 Reuse filters with `before` or `after` for chronological pages (default 20,
-maximum 50). Read full messages with `read_msgs({ids:[...]})`.
+maximum 50). Read full messages with `read_messages({ids:[...]})`.
 Reads leave every member's pending work intact.
 
 ### Publishing messages
@@ -140,7 +147,7 @@ Message topics carry no authority. Verify sender, scope and evidence.
 
 ### Who wakes on a post
 
-The [Reconciler](../core/src/runtime/reconcile.ts) checks recipients before
+The [MemberManager](../core/src/runtime/manager.ts) checks recipients before
 publication. Once the Board has stored the message, it delivers references.
 
 1. Direct addresses work without watches. Main can start a new member
@@ -215,8 +222,8 @@ The same conversation takes on
 one role’s instructions at a time. Switching leaves
 member assignments intact and has no effect on future routing after
 returning. Human approvals and independent checks still apply. Check
-`playbook_status` for assigned names, including queued work, and `read_members`
-for the members who have joined. To direct a post to another member, include
+`read_members` for assigned addresses. A member's `joinedAt` appears once
+it joins the Board. To direct a post to another member, include
 its ID when assigning work to that member.
 
 ### Runtime errors
@@ -230,19 +237,28 @@ same code in brackets so text-only hosts preserve it.
 | `GOAL_QUOTA_EXCEEDED` | Finish an existing goal before adding another. |
 | `UNKNOWN_GOAL` | Read the exact open entry from `read_goals`. |
 | `MEMBER_QUOTA_EXCEEDED` | Check the limit and queue work for an existing member. Cover only if delegation is unavailable. |
-| `SUSPECTED_LOOP` | Read the cited post and check `playbook_status.loops` for held notifications. |
+| `SUSPECTED_LOOP` | Read the cited post and check `read_members.loops` for held notifications. |
 | `UNKNOWN_LOOP` | Refresh the list before resolving a hold. |
 | `UNKNOWN_ROLE` | Choose a role declared by the active Playbook. |
-| `UNKNOWN_MEMBER` | Look up the assigned address with `playbook_status`. |
+| `UNKNOWN_MEMBER` | Look up the assigned address with `read_members`. |
 
 ### Dispatch
 
-A [Member](../core/src/runtime/member.ts) holds the address, identity and
-role declaration. Its inbox, heartbeat and active batch live in `MemberState`.
+A [Member](../core/src/runtime/member.ts) has stable `metadata` (address,
+name and identity), a `spec` referencing its role and a live `status`.
+MemberManager keeps one [Controller](../core/src/runtime/controller.ts) per
+member. The Controller owns the inbox, heartbeat and execution state.
+The host drives Main's turns.
+
+`read_members` reports each member's `phase` (`idle`, `queued`, `running`
+or `faulted`) and `pending` count. During a turn, `current.phase` changes
+from `dispatched` to `working` on receipt. A running member can already
+have pending work. A binding fault blocks subsequent turns until recovery.
+
 At activation, Codex or DSH supplies the default native factory to a
 [RunnerRegistry](../core/src/runtime/runner.ts). ACP registers a factory for each
 role with a resolved external command. Each activation has its own registry.
-For each batch the Reconciler calls `runners.create(member)` and then
+For each batch the member's Controller calls `runners.create(member)` and then
 `runner.run({ batchId, input, signal })` once. The backend applies the
 execution settings, attaches the tools and
 [reuses a session when possible](sessions.md#recovering-one-member).
@@ -255,7 +271,7 @@ A message arriving during a turn remains queued for the next turn,
 even when a member reads it before finishing. A blocked member can send
 a question to Main and yield. A reply starts another turn when needed.
 
-A failed turn records a failure and alerts the Leader. Inspect `playbook_status`
+A failed turn records a failure and alerts the Leader. Inspect `read_members`
 and any side effects before retrying. The failed batch is never replayed
 automatically.
 
@@ -297,7 +313,7 @@ requests do not add up to a cycle.
 The third occurrence warns the Leader. The fifth occurrence or hop 20
 holds that notification before dispatch. This is a heuristic. The Leader
 judges progress from the original posts. Other recipients and independent
-assignments continue. Inspect `playbook_status.loops` and call `playbook_resolve_loop`
+assignments continue. Inspect `read_members.loops` and call `playbook_resolve_loop`
 with the hold ID and action `resume` to enqueue it once with a fresh trace,
 or `stop` to discard just the notification. The Board retains the post.
 
@@ -320,12 +336,12 @@ the turn open for required work. Call `playbook_wait` without arguments.
 It returns on a notice, child request, idle state or timeout
 (default 45 seconds). Repeat after a timeout while required work remains.
 The server buffers notices until a live wait collects them. After an interrupted
-wait, inspect `playbook_status`.
+wait, inspect `read_members`.
 
 The first wait, status changes and new notices return full status. When status
 is unchanged and no notices arrived, `unchanged: true` omits the roster and
 joined children. The reply still includes `busy`, held loops and
-native requests to spawn, resume or inspect a fault. Use `playbook_status`
+native requests to spawn, resume or inspect a fault. Use `read_members`
 for all details, including [releasable children](sessions.md#releasing-an-idle-child).
 
 For advisory work, start the assigned child and continue the conversation.

@@ -119,7 +119,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   const goal = { name: 'patch-review', goal: 'Review changes' }
   const first = await invoke(leader, 'playbook_activate', goal)
   {
-    const { properties } = ctx.tools.get('read_msgs', leader).parameters
+    const { properties } = ctx.tools.get('read_messages', leader).parameters
     for (const key of ['sender', 'role', 'topic', 'before', 'after', 'limit']) assert.ok(properties[key])
     assert.ok(!properties.member)
     assert.ok(!properties.key)
@@ -128,7 +128,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   }
   await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer' }), /reason/)
   await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer', reason: ' ' }), /reason/)
-  assert.equal((await invoke(leader, 'playbook_status')).covering, undefined)
+  assert.equal((await invoke(leader, 'read_members')).covering, undefined)
   await invoke(leader, 'playbook_cover', { role: 'developer', reason: '  Backend unavailable  ' })
   const { message: post } = await invoke(leader, 'post_message', {
     kind: 'progress',
@@ -136,14 +136,14 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   })
   await invoke(leader, 'playbook_exit')
   await invoke(other, 'playbook_activate', goal)
-  assert.deepEqual((await invoke(other, 'read_msgs')).messages, [])
+  assert.deepEqual((await invoke(other, 'read_messages')).messages, [])
   const reopened = await invoke(leader, 'playbook_activate', goal)
   assert.notEqual(reopened.activation, first.activation)
   assert.deepEqual(
-    (await invoke(leader, 'read_msgs')).messages.map((m) => m.id),
+    (await invoke(leader, 'read_messages')).messages.map((m) => m.id),
     [post.id],
   )
-  assert.deepEqual((await invoke(leader, 'read_msgs', { ids: [post.id] })).messages[0], post)
+  assert.deepEqual((await invoke(leader, 'read_messages', { ids: [post.id] })).messages[0], post)
   const [main] = (await invoke(leader, 'read_members')).members
   assert.equal(main.identity, 'patch-review/leader/main')
   assert.equal(main.role, 'leader')
@@ -195,7 +195,7 @@ test(
     assert.ok(!member.tools.some((tool) => tool.name === 'playbook_cover'))
     const response = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
     assert.match(JSON.stringify(response.messages.at(-1)), /patch-review\/leader\/main/)
-    for (const name of ['read_members', 'read_goals', 'read_msgs'])
+    for (const name of ['read_members', 'read_goals', 'read_messages'])
       assert.ok(member.tools.some((tool) => tool.name === name))
     assert.ok(!member.tools.some((tool) => ['write_goal', 'playbook_resolve_loop'].includes(tool.name)))
     assert.equal(member.model, 'small')
@@ -279,18 +279,18 @@ for (const scope of ['Playbook', 'role']) {
       assert.equal(update.sender, 'main')
       assert.equal(update.role, 'developer')
       const filters = { kind: 'progress', sender: 'main', role: 'developer' }
-      const { messages } = await invoke('read_msgs', filters)
+      const { messages } = await invoke('read_messages', filters)
       assert.equal(messages.length, 1)
       assert.equal(messages[0].id, update.id)
       assert.match(messages[0].preview, /Reviewing candidate/)
       assert.ok(!('content' in messages[0]))
       assert.deepEqual(
-        (await invoke('read_msgs', { ...filters, query: 'candidate' })).messages,
+        (await invoke('read_messages', { ...filters, query: 'candidate' })).messages,
         messages,
       )
-      assert.deepEqual((await invoke('read_msgs', { role: 'leader' })).messages, [])
+      assert.deepEqual((await invoke('read_messages', { role: 'leader' })).messages, [])
       const previous = ctx.tools.get('post_message', leader)
-      assert.equal((await invoke('playbook_status', {})).covering, 'developer')
+      assert.equal((await invoke('read_members', {})).covering, 'developer')
       await invoke('playbook_cover', { role: 'reviewer', reason: 'maxMembers=0' })
       await assert.rejects(previous.execute({ content: 'late' }, exec), /Inactive Playbook binding/)
       const { message: post } = await invoke('post_message', {
@@ -300,19 +300,19 @@ for (const scope of ['Playbook', 'role']) {
       assert.equal(post.topic, 'reviews.ready')
       assert.equal(post.role, 'reviewer')
       const page = { sender: 'main', limit: 1 }
-      const latest = await invoke('read_msgs', page)
+      const latest = await invoke('read_messages', page)
       assert.deepEqual(
         latest.messages.map((m) => m.id),
         [post.id],
       )
-      const older = await invoke('read_msgs', { ...page, before: latest.before })
+      const older = await invoke('read_messages', { ...page, before: latest.before })
       assert.deepEqual(older.messages, messages)
       assert.equal(older.after, update.id)
-      const newer = await invoke('read_msgs', { ...page, after: older.after })
+      const newer = await invoke('read_messages', { ...page, after: older.after })
       assert.deepEqual(newer.messages, latest.messages)
-      assert.deepEqual((await invoke('read_msgs', { ids: [update.id] })).messages[0], update)
+      assert.deepEqual((await invoke('read_messages', { ids: [update.id] })).messages[0], update)
       await invoke('playbook_cover', { role: 'leader' })
-      assert.equal((await invoke('playbook_status', {})).covering, undefined)
+      assert.equal((await invoke('read_members', {})).covering, undefined)
       assert.ok(tools().includes('post_message'))
       const { sections } = await ctx.systemPrompt.assemble({ agent: leader, scope: leader })
       const restored = sections.find((section) => section.name === 'teamwork').text
@@ -354,7 +354,7 @@ test(
     assert.equal(reminders(model.requests.filter((r) => r.sessionId === 'leader').at(-1)).length, 1)
     const exec = { agent: leader, signal: new AbortController().signal }
     const result = JSON.parse(
-      await ctx.tools.get('read_msgs', leader).execute({ kind: 'progress' }, exec),
+      await ctx.tools.get('read_messages', leader).execute({ kind: 'progress' }, exec),
     )
     assert.equal(result.messages.length, 1)
     assert.equal(result.messages[0].sender, 'developer@api')
@@ -376,7 +376,7 @@ test('DSH queues a reply once when the member is busy', async (t) => {
       const exec = { agent: leader, signal }
       const {
         messages: [q],
-      } = JSON.parse(await ctx.tools.get('read_msgs', leader).execute({ receiver: 'main' }, exec))
+      } = JSON.parse(await ctx.tools.get('read_messages', leader).execute({ receiver: 'main' }, exec))
       reply = JSON.parse(
         await ctx.tools.get('post_message', leader).execute({ replyTo: q.id, content: 'Use UTC' }, exec),
       ).message
@@ -407,7 +407,7 @@ test('The DSH Leader can resume one held handoff exactly once', { timeout: 15000
   const exec = { agent: leader, signal: new AbortController().signal }
   const invoke = async (name, args = {}) =>
     JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
-  const [loop] = (await invoke('playbook_status')).loops
+  const [loop] = (await invoke('read_members')).loops
   assert.equal(loop.topic, 'changes.ready')
   assert.equal(ids.length, 9)
   const resume = () => invoke('playbook_resolve_loop', { id: loop.id, action: 'resume' })
@@ -464,7 +464,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
           (text.includes('main sent a message') && text.match(/main sent a message/g).length > 1) ||
           text.includes('Fresh session for')
         ) {
-          if (!text.includes('Use UTC')) return call('read_msgs', { receiver: 'developer@api' })
+          if (!text.includes('Use UTC')) return call('read_messages', { receiver: 'developer@api' })
         } else {
           if (turn === 1) return call('read_members', {})
           if (turn === 2) return call('read_goals', {})
@@ -528,7 +528,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
         /Inactive Playbook binding/,
       )
       assert.match(answer, /Fresh session for developer@api/)
-      assert.match(answer, /read_msgs/)
+      assert.match(answer, /read_messages/)
       assert.doesNotMatch(answer, /Checked date formats/)
       assert.doesNotMatch(
         JSON.stringify(model.requests.find((r) => r.sessionId === ids[1]).messages),
@@ -577,12 +577,12 @@ test('DSH runs two independent review rounds with no Leader relay', { timeout: 1
     /patch B/,
   )
   assert.ok(tools().includes('post_message'))
-  assert.ok(tools().includes('read_msgs'))
+  assert.ok(tools().includes('read_messages'))
   prompt(leader, 'Exit playbook')
   await leader.whenIdle()
   assert.ok(tools().includes('playbook_activate'))
   assert.ok(!tools().includes('post_message'))
-  assert.ok(!tools().includes('read_msgs'))
+  assert.ok(!tools().includes('read_messages'))
 })
 test(
   'a user decision returns to the original developer session without a continue prompt',
@@ -605,7 +605,7 @@ test(
           }
         } else if (turn === 1)
           return call('post_message', { receivers: ['main'], content: 'Which time zone?' })
-        else if (turn === 3) return call('read_msgs', { receiver: 'developer' })
+        else if (turn === 3) return call('read_messages', { receiver: 'developer' })
       },
     )
     prompt(leader, 'Use patch-review')
@@ -736,8 +736,11 @@ test('DSH 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t) =
   })
   await new Promise((resolve) => setImmediate(resolve))
   await settle()
-  const { messages } = await invoke('read_msgs', { receiver: 'main', kind: 'answer' })
-  assert.equal(messages[0]?.preview, 'checked', JSON.stringify(await invoke('playbook_status')))
-  assert.equal((await invoke('read_msgs', { ids: [messages[0].id] })).messages[0].replyTo, message.id)
+  const { messages } = await invoke('read_messages', { receiver: 'main', kind: 'answer' })
+  assert.equal(messages[0]?.preview, 'checked', JSON.stringify(await invoke('read_members')))
+  assert.equal(
+    (await invoke('read_messages', { ids: [messages[0].id] })).messages[0].replyTo,
+    message.id,
+  )
   await invoke('playbook_exit')
 })

@@ -56,7 +56,8 @@ Playbook 配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个�
 
 宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色覆盖模型或 Harness。
 [配置示例](docs/sessions.md#role-harnesses) 展示了如何指定不同版本。启动命令只写在宿主配置中。
-成员通过 `post_message` 和 `read_msgs` [共享消息](docs/sessions.md#board-messages)。
+成员通过 `post_message` 和 `read_messages` [共享消息](docs/sessions.md#board-messages)。
+用 `read_members` 一次查看各角色的名额和已分配人数（`roles`），以及具体成员和执行状态（`members`）。
 原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
 ## Codex 插件

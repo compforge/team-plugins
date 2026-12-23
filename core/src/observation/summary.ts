@@ -1,11 +1,14 @@
-import { memberState, type BoardMember } from '../board/index.js'
-import { identity } from '../runtime/member.js'
+import type { BoardMember } from '../board/index.js'
+import { memberActivity, identity } from '../runtime/member.js'
 import type { FaultReason, Observation, PlaybookEvent, Trigger } from './events.js'
 
 type Queued = Extract<PlaybookEvent, { type: 'member.queued' }>
 type Loop = Omit<Extract<Observation, { loopId: string }>, 'type' | 'loopId'> & { id: string }
 type RecordedMember = BoardMember & { latestProgress?: string }
-type Membership = Omit<RecordedMember, 'id' | 'name' | 'role' | 'state' | 'identity'>
+type Membership = Omit<
+  RecordedMember,
+  'id' | 'name' | 'role' | 'phase' | 'pending' | 'current' | 'identity'
+>
 
 interface Batch {
   role: string
@@ -75,7 +78,8 @@ export function summarize(events: PlaybookEvent[]) {
       closed: string | undefined
     for (const e of group) {
       if (e.type === 'member.bound' || e.type === 'member.received') {
-        const member = membership.get(e.role) ?? { joinedAt: e.time }
+        const member = membership.get(e.role) ?? {}
+        member.joinedAt ??= e.time
         if (e.type === 'member.received') {
           member.lastWakeAt = e.time
           member.lastActiveAt = e.time
@@ -113,6 +117,7 @@ export function summarize(events: PlaybookEvent[]) {
           if (e.action === 'interrupt') coordination.interrupts++
           break
         case 'member.created': {
+          membership.set(e.role, {})
           const definition = definitions.get(e.definition)
           if (e.first) participants.delete(e.definition)
           participants.set(e.role, {
@@ -242,7 +247,15 @@ export function summarize(events: PlaybookEvent[]) {
           lastProgressAt: member.lastProgressAt,
           lastHeartbeatAt: member.lastHeartbeatAt,
           ...(member.latestProgress !== undefined && { latestProgress: member.latestProgress }),
-          state: memberState({ fault, running: !!active, receivedAt: active?.received, queue }),
+          ...memberActivity(
+            queue.length,
+            !!fault,
+            active && {
+              batchId: active.batchId,
+              receivedAt: active.received,
+              progressAt: active.progressAt,
+            },
+          ),
         })
       }
       return {

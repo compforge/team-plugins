@@ -38,8 +38,9 @@ appear. Missing data is marked in the relevant view.
 
 The Board shows three zones even when observation is off.
 
-- **Members** shows local addresses, global identities, states and activity
-  times. Select a member to see their operations in Timeline. The Leader
+- **Members** shows local addresses, global identities, phases and activity
+  times. A queued member may still be waiting to join. During a turn,
+  the batch shows whether the member has received the work. Select a member to see their operations in Timeline. The Leader
   keeps the address `main` and identity `<playbook>/leader/main` while
   covering another role.
 - **Goals** lists open goals in creation order. Completed goals remain

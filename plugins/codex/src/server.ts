@@ -93,18 +93,13 @@ class Activation {
     }
     const run = new PlaybookRun(playbook, goal, host, { harness: 'codex', session: threadId })
     this.run = run
-    registerAcpRunners(
-      host.runners,
-      commands,
-      run,
-      async (id, { input, signal }, command, instructions) => {
-        try {
-          return await sessions.dispatch(run, id, command, cwd, input, instructions, signal)
-        } catch (error) {
-          throw new Error(diagnostic(error), { cause: error })
-        }
-      },
-    )
+    registerAcpRunners(host.runners, commands, run, async (id, turn, command, instructions) => {
+      try {
+        return await sessions.dispatch(run, id, command, cwd, turn, instructions)
+      } catch (error) {
+        throw new Error(diagnostic(error), { cause: error })
+      }
+    })
   }
 
   /** @spec Recover guidance for the current role, including temporary coverage, without reactivating. */
@@ -113,7 +108,7 @@ class Activation {
       { run: this.run, id: 'main' },
       skills(this.run.role('main')),
       (this.native
-        ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after messages and playbook_wait. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from playbook_status before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
+        ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after messages and playbook_wait. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from read_members before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
         : '') +
         'Inspect native bindings after post_message. ' +
         'For required work call playbook_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
@@ -300,7 +295,7 @@ server.registerTool(
   'playbook_release',
   {
     description:
-      'Leader only. When Codex needs a slot, copy a releasable member and thread from playbook_status. Close that child in Codex only after success. Board membership and subscriptions persist.',
+      'Leader only. When Codex needs a slot, copy a releasable member and thread from read_members. Close that child in Codex only after success. Board membership and subscriptions persist.',
     inputSchema: z.strictObject({ member: str, thread: str }),
   },
   ({ member, thread }, ctx) => {
@@ -314,7 +309,7 @@ server.registerTool(
   'playbook_recover',
   {
     description:
-      'Leader only. After stopping the old child and checking side effects, release one faulted native member by full ID (role or role@name). Only queued work continues. Use the current members[].fault.id from playbook_status.',
+      'Leader only. After stopping the old child and checking side effects, release one faulted native member by full ID (role or role@name). Only queued work continues. Use the current members[].fault.id from read_members.',
     inputSchema: z.strictObject({
       member: str,
       faultId: str,
@@ -333,7 +328,7 @@ server.registerTool(
   'playbook_resolve_loop',
   {
     description:
-      'Leader only. Resume or stop one held subscription chain by its ID from playbook_status.loops.',
+      'Leader only. Resume or stop one held subscription chain by its ID from read_members.loops.',
     inputSchema: z.strictObject({ id: str, action: z.enum(['resume', 'stop']) }),
   },
   ({ id, action }, ctx) => {
@@ -342,23 +337,6 @@ server.registerTool(
     return output(seat.status())
   },
 )
-server.registerTool(
-  'playbook_status',
-  {
-    description:
-      'Inspect assignments, held loops, results, native bindings and releasable idle children. Set includeInstructions to recover the current role’s full instructions after context loss.',
-    annotations: { readOnlyHint: true },
-    inputSchema: z.object({ includeInstructions: z.boolean().optional() }),
-  },
-  ({ includeInstructions }, ctx) => {
-    const seat = active(ctx)
-    return output({
-      instructions: includeInstructions ? seat.instructions() : undefined,
-      ...seat.status(),
-    })
-  },
-)
-
 server.registerTool(
   'playbook_wait',
   {
@@ -390,6 +368,14 @@ boardTools(
   undefined,
   undefined,
   (ctx) => active(ctx).native?.bindings(),
+  (ctx, includeInstructions) => {
+    const seat = active(ctx)
+    return {
+      instructions: includeInstructions ? seat.instructions() : undefined,
+      native: seat.native?.bindings(),
+      releasable: seat.native?.releasable(),
+    }
+  },
 )
 
 async function shutdown() {

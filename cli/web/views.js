@@ -100,7 +100,7 @@ export function overview({ groups, label, events, batches, delegation, openTime,
         written ? button(String(written), () => openBoard(g, '', p.id), 'count') : 0,
         g.posts.filter((e) => e.readers.includes(p.id)).length,
         work.length ? duration(work.reduce((a, b) => a + b.workMs, 0)) : '—',
-        p.state ??
+        p.phase ??
           active?.fault ??
           (active?.inFlight ? 'Unfinished' : p.dispatched ? 'Recorded' : 'Declared'),
       ]

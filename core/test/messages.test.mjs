@@ -14,7 +14,7 @@ async function team(t, work = async () => 'ok', configure = () => {}) {
     notices = [],
     events = []
   const run = new PlaybookRun(playbook, 'ship', {
-    runners: new RunnerRegistry(({ id }) => ({
+    runners: new RunnerRegistry(({ metadata: { id } }) => ({
       async run({ input }) {
         calls.push({ id, input })
         run.received(id)
@@ -79,14 +79,14 @@ test('busy members keep every new reference despite a concurrent read, then retu
   const second = run.sendMessage('main', { content: 'next', topic: 'changes.ready', task: 'one' })
   const third = run.sendMessage('main', { content: 'also', receivers: ['reviewer'], kind: 'progress' })
   run.readMessage('reviewer', second.id)
-  assert.equal(run.status().members[1].queued, 2)
+  assert.equal(run.status().members[1].pending, 2)
   assert.equal(calls.length, 1)
   gate.resolve('done')
   await tick()
   assert.equal(calls.length, 2)
   assert.ok(calls[0].input.includes(first.id))
   for (const m of [second, third]) assert.ok(calls[1].input.includes(m.id))
-  assert.equal(run.board.members('main')[1].state, 'idle')
+  assert.equal(run.board.members('main')[1].phase, 'idle')
 })
 
 test('invalid fanout is atomic and feedback follows the named task owner', async (t) => {
@@ -260,7 +260,7 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
       async run(turn) {
         turns.push(turn)
         executions.push(turn.batchId)
-        run.received(member.id)
+        run.received(member.metadata.id, turn.batchId)
         if (turn === turns[0]) await gate.promise
         return 'ok'
       },
@@ -285,8 +285,8 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
   const [a, b] = turns
   assert.equal(members.length, 2)
   assert.equal(members[0], members[1])
-  assert.equal(members[0].identity, 'patch-review/developer/api')
-  assert.equal(members[0].role, role)
+  assert.equal(members[0].metadata.identity, 'patch-review/developer/api')
+  assert.equal(members[0].spec.role, role)
   assert.ok(Object.isFrozen(members[0]))
   assert.ok(a.input.includes(first.id))
   assert.ok(!a.input.includes(second.id))
@@ -300,4 +300,89 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
   await tick()
   assert.deepEqual(executions, [a.batchId, b.batchId, 'native'])
   assert.equal(run.busy, false)
+})
+
+test('read_members separates role capacity from assigned identities and private diagnostics', async (t) => {
+  const { run } = await team(
+    t,
+    async () => 'private result',
+    (p) => {
+      p.config.maxMembers = 2
+      p.roles.get('developer').config.maxMembers = 3
+      p.roles.get('reviewer').config.maxMembers = 0
+    },
+  )
+  const before = run.readMembers('main')
+  assert.equal(before.maxMembers, 2)
+  assert.deepEqual(
+    before.members.map((m) => m.id),
+    ['main'],
+  )
+  assert.deepEqual(
+    before.roles.find((r) => r.id === 'developer'),
+    { id: 'developer', assigned: 0, maxMembers: 3 },
+  )
+  assert.deepEqual(
+    before.roles.find((r) => r.id === 'reviewer'),
+    { id: 'reviewer', assigned: 0, maxMembers: 0 },
+  )
+  const api = 'developer@api'
+  run.sendMessage('main', { receivers: [api], content: 'begin' })
+  const queued = run.readMembers('main')
+  assert.equal(queued.roles.find((r) => r.id === 'developer').assigned, 1)
+  assert.equal(queued.members[1].phase, 'queued')
+  assert.equal(queued.members[1].joinedAt, undefined)
+  assert.equal(queued.members[1].pending, 1)
+  await tick()
+  run.cover('developer', 'No more available capacity')
+  const view = run.readMembers(api)
+  assert.deepEqual(view.roles, queued.roles)
+  assert.equal(view.members[0].role, 'developer')
+  assert.equal(view.members[1].phase, 'idle')
+  assert.ok(view.members[1].joinedAt)
+  assert.equal(view.members[1].pending, 0)
+  assert.equal(run.readMembers('main').members[1].lastResult, 'private result')
+  assert.ok(!('lastResult' in view.members[1]))
+  assert.ok(!('config' in view.members[1]))
+  assert.ok(!('loops' in view))
+})
+
+test('late receipts cannot move the next execution to working', async (t) => {
+  const p = await loadPlaybook({
+    name: 'patch-review',
+    source: 'project',
+    directory: 'examples/patch-review',
+  })
+  const turns = []
+  const run = new PlaybookRun(p, 'receipts', {
+    log() {},
+    notify() {},
+    runners: new RunnerRegistry((member) => ({
+      run(input) {
+        const gate = Promise.withResolvers()
+        turns.push({ member, input, gate })
+        return gate.promise
+      },
+    })),
+  })
+  t.after(() => run.close())
+  const post = () => run.sendMessage('main', { content: 'check', receivers: ['developer'] })
+  post()
+  await tick()
+  post()
+  assert.equal(turns[0].member.status.pending, 1)
+  turns[0].gate.resolve('done')
+  await tick()
+  const { member, input, gate } = turns[1]
+  run.received('developer', turns[0].input.batchId)
+  assert.equal(member.status.current.phase, 'dispatched')
+  assert.equal(member.status.joinedAt, undefined)
+  run.received('developer', input.batchId)
+  const snapshot = member.status
+  assert.equal(snapshot.current.phase, 'working')
+  assert.equal(snapshot.phase, 'running')
+  gate.resolve('done')
+  await tick()
+  assert.equal(member.status.phase, 'idle')
+  assert.equal(snapshot.phase, 'running')
 })

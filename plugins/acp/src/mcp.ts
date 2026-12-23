@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { McpServer, type ServerContext, type CallToolResult } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
+import { z } from 'zod'
 import { messageTools } from './messages.js'
 import type { Seat } from '@compforge/teamwork'
 
@@ -23,10 +24,30 @@ export function boardTools(
   bound?: Seat,
   onProgress?: () => void,
   bindings?: (ctx: ServerContext) => unknown,
+  leaderDetails?: (ctx: ServerContext, includeInstructions: boolean) => object,
 ) {
   for (const tool of messageTools) {
     if (bound && bound.id !== 'main' && tool.name === 'write_goal') continue
     const { description, inputSchema } = tool
+    if (tool.name === 'read_members' && leaderDetails) {
+      mcp.registerTool(
+        tool.name,
+        {
+          description:
+            description +
+            ' Main can inspect native bindings and releasable children. Set includeInstructions to recover the current role instructions.',
+          inputSchema: z.strictObject({ includeInstructions: z.boolean().optional() }),
+        },
+        ({ includeInstructions }, ctx) => {
+          const seat = resolve(ctx)
+          if (typeof seat === 'function') return seat(tool.name, {})
+          const result = tool.call(seat, {})
+          if (seat.id !== 'main') return memberOutput(seat, result)
+          return output({ ...leaderDetails(ctx, !!includeInstructions), ...result })
+        },
+      )
+      continue
+    }
     mcp.registerTool(tool.name, { description, inputSchema }, (args, ctx) => {
       const seat = resolve(ctx)
       if (typeof seat === 'function') return seat(tool.name, args)

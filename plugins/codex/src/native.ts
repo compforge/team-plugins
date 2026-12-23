@@ -105,7 +105,7 @@ class Inbox {
       }
       this.parked = false
       if (!this.batch.received) {
-        this.run.received(this.id)
+        this.run.received(this.id, this.batch.id)
         this.batch.received = true
         this.watchWork()
       }
@@ -144,9 +144,9 @@ export function nativeMembers(
   // A retired thread can rejoin only its own member with a new invitation.
   const claimed = new Set<string>()
   function releasable(status = run.status()) {
-    return status.members.flatMap(({ id, state }) => {
+    return status.members.flatMap(({ id, phase }) => {
       const inbox = members.get(id)
-      if (state !== 'idle' || !inbox?.parked || !inbox.thread || inbox.lost) return []
+      if (phase !== 'idle' || !inbox?.parked || !inbox.thread || inbox.lost) return []
       return [{ member: id, thread: inbox.thread }]
     })
   }
@@ -212,7 +212,7 @@ export function nativeMembers(
   }
   return {
     accept,
-    createRunner({ id }: Member): Runner {
+    createRunner({ metadata: { id } }: Member): Runner {
       return { run: ({ input, batchId }) => inboxFor(id).dispatch(input, batchId) }
     },
     releasable,
@@ -223,7 +223,7 @@ export function nativeMembers(
      */
     release(member: string, thread: string) {
       if (!releasable().some((m) => m.member === member && m.thread === thread))
-        throw new Error('Expected a current releasable member and thread from playbook_status')
+        throw new Error('Expected a current releasable member and thread from read_members')
       retire(members.get(member)!, thread)
     },
     recover(role: string, faultId: string) {
@@ -240,7 +240,7 @@ export function nativeMembers(
     bindings(status = run.status()) {
       // Subscriptions live on the Board. Only actual work needs a Codex turn.
       return status.members
-        .filter((m) => m.id !== 'main' && !external.has(m.role) && (m.fault || m.running || m.queued))
+        .filter((m) => m.id !== 'main' && !external.has(m.role) && m.phase !== 'idle')
         .map(({ id: role }) => {
           const m = inboxFor(role)
           if (m.lost) return { role, thread: m.thread, taskName: m.taskName, state: 'faulted' }

@@ -45,7 +45,7 @@ export class PlaybookError extends Error {
     const reuse = existing.length ? ` Reuse ${existing.join(', ')} and queue work if busy.` : ''
     return new PlaybookError(
       'MEMBER_QUOTA_EXCEEDED',
-      `Cannot assign ${target}. ${reasons.join('. ')}.${reuse} Check playbook_status. Only if delegation is unavailable, use playbook_cover with a brief non-sensitive reason.`,
+      `Cannot assign ${target}. ${reasons.join('. ')}.${reuse} Check read_members. Only if delegation is unavailable, use playbook_cover with a brief non-sensitive reason.`,
     )
   }
 
@@ -56,7 +56,7 @@ export class PlaybookError extends Error {
   static unknownLoop(id: string) {
     return new PlaybookError(
       'UNKNOWN_LOOP',
-      `No pending loop ${id}. Check playbook_status for held notifications.`,
+      `No pending loop ${id}. Check read_members for held notifications.`,
     )
   }
 
@@ -70,7 +70,7 @@ export class PlaybookError extends Error {
   static unknownMember(id: string) {
     return new PlaybookError(
       'UNKNOWN_MEMBER',
-      `Unknown member ${id}. Check playbook_status for assigned names.`,
+      `Unknown member ${id}. Check read_members for assigned names.`,
     )
   }
 }

@@ -5,28 +5,10 @@ import type { BoardStore } from './store.js'
 import type { BoardQuery } from './messages.js'
 import type { Observation } from '../observation/events.js'
 
-export function memberState(member: {
-  fault?: unknown
-  running: boolean
-  receivedAt?: string
-  queue: readonly unknown[]
-}) {
-  if (member.fault) return 'faulted'
-  if (member.running) return member.receivedAt ? 'working' : 'dispatched'
-  return member.queue.length ? 'queued' : 'idle'
-}
+import type { MemberMetadata, MemberStatus } from '../runtime/member.js'
 
-export interface BoardMember {
-  identity: string
-  id: string
-  name: string
+export interface BoardMember extends MemberMetadata, Omit<MemberStatus, 'fault'> {
   role: string
-  state: ReturnType<typeof memberState>
-  joinedAt: string
-  lastWakeAt?: string
-  lastActiveAt?: string
-  lastProgressAt?: string
-  lastHeartbeatAt?: string
 }
 
 export interface Goal {
@@ -66,9 +48,12 @@ export class Board {
     this.maxGoals = playbook.config.maxGoals ?? 5
   }
 
-  members(id: string) {
+  reviewMembers(id: string) {
     this.role(id)
     this.record({ type: 'board.read', role: id, via: 'members', postIds: [] })
+  }
+  members(id: string) {
+    this.reviewMembers(id)
     return this.roster()
   }
 

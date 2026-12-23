@@ -30,7 +30,7 @@ async function handle(method, params) {
       'post_message',
       'read_goals',
       'read_members',
-      'read_msgs',
+      'read_messages',
     ])
     const call = async (name, args) => {
       const result = await client.callTool({ name, arguments: args })
@@ -39,7 +39,7 @@ async function handle(method, params) {
     }
     const raw = JSON.stringify(params.prompt)
     const id = [...raw.matchAll(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/g)].at(-1)[0]
-    const [message] = (await call('read_msgs', { ids: [id] })).messages
+    const [message] = (await call('read_messages', { ids: [id] })).messages
     const input = raw + ' ' + message.content
     if (message.content === 'inspect') {
       assert.equal(message.kind, 'question')

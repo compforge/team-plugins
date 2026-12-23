@@ -38,7 +38,7 @@ export const messageTools = [
     ({ run, id }, args) => ({ message: run.sendMessage(id, args) }),
   ),
   tool(
-    'read_msgs',
+    'read_messages',
     'Read full shared messages by ids, or list chronological previews with optional filters and substring query. Use before or after for another page. Reads never consume work.',
     {
       ids: z.array(str).min(1).max(50).optional(),
@@ -61,9 +61,12 @@ export const messageTools = [
       return run.board.list(id, filters)
     },
   ),
-  tool('read_members', 'List members who have joined this Board.', {}, ({ run, id }) => ({
-    members: run.board.members(id),
-  })),
+  tool(
+    'read_members',
+    'Read role capacity and all registered members, including queued work. Main also receives results, faults and held loops.',
+    {},
+    ({ run, id }) => run.readMembers(id),
+  ),
   tool('read_goals', 'Read open goals in creation order.', {}, ({ run, id }) => ({
     goals: run.board.goals(id),
   })),

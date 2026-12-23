@@ -26,7 +26,7 @@ export class RunnerRegistry {
   }
 
   create(member: Member): Runner {
-    const factory = this.byRole.get(member.role.id) ?? this.native
+    const factory = this.byRole.get(member.spec.role.id) ?? this.native
     return factory(member)
   }
 }
