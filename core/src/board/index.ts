@@ -12,6 +12,7 @@ export interface BoardMember extends MemberMetadata, Omit<MemberStatus, 'fault'>
 }
 
 export interface Goal {
+  playbook: string
   text: string
   createdAt: string
 }
@@ -31,7 +32,7 @@ export class Board {
   private readonly openGoals: Goal[] = []
   private lastGoalTime = -1
   constructor(
-    playbook: Playbook,
+    private playbook: Playbook,
     private store: BoardStore,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
@@ -62,6 +63,9 @@ export class Board {
     this.lastGoalTime = saved.lastGoalTime
   }
 
+  get currentGoal() {
+    return this.openGoals[0]?.text
+  }
   goals(id: string) {
     this.role(id)
     this.record({ type: 'board.read', role: id, via: 'goals', postIds: [] })
@@ -77,9 +81,13 @@ export class Board {
     if (id !== 'main') throw new Error('Only the Leader can add Board goals')
     required(text, 'goal')
     if (this.openGoals.length >= this.maxGoals) throw PlaybookError.goalQuota(this.maxGoals)
-    // A completion references text and createdAt. Never reuse a timestamp, even after removal.
+    // A completion references playbook, text and createdAt. Never reuse a timestamp, even after removal.
     this.lastGoalTime = Math.max(Date.now(), this.lastGoalTime + 1)
-    const goal = { text, createdAt: new Date(this.lastGoalTime).toISOString() }
+    const goal = {
+      playbook: this.playbook.name,
+      text,
+      createdAt: new Date(this.lastGoalTime).toISOString(),
+    }
     this.record({ type: 'board.goal_added', role: id, input: goal.text }, goal.createdAt)
     this.openGoals.push(goal)
     return { ...goal }
@@ -88,6 +96,7 @@ export class Board {
   completeGoal(id: string, goal: Goal) {
     this.role(id)
     if (id !== 'main') throw new Error('Only the Leader can complete Board goals')
+    if (goal.playbook !== this.playbook.name) throw PlaybookError.unknownGoal()
     const index = this.openGoals.findIndex((g) => g.createdAt === goal.createdAt && g.text === goal.text)
     if (index < 0) throw PlaybookError.unknownGoal()
     const completed = this.openGoals[index]!

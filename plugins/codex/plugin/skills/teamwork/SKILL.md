@@ -43,22 +43,18 @@ Process any returned batch. On idle, end the Codex turn immediately even if peer
 are working. Give a concise result identifying the assignment and revision.
 On a new invitation, bind with the invitation alone before fetching work.
 When resuming a live binding, call codex_inbox without arguments.
-Stop if the Playbook closes or the connection fails. Never activate a nested Playbook.
+Stop if the Playbook closes or the connection fails. Stay on the assigned Board.
 
 ## As the Leader
 
 Handle ordinary requests directly in the current conversation. Check for
 a matching Playbook when asked or when a goal needs sustained work.
-A Playbook can guide the main member even when it works alone. On activation you
-become its Leader in this thread. Keep the original request and follow-ups
-here. Reopening the same Playbook by name in this thread restores its Board,
-even after exit or a plugin restart. Check open goals and joined members.
-Use past posts as evidence. Verify what is still pending before delegating.
-After Codex resume, check read_members. If instructions are missing after
-resume or compaction, use read_members({includeInstructions:true}) to recover
-the current role's instructions without reactivating. If inactive, playbook_list returns
-saved Board names in boards for this Main thread. Reopen the relevant
-Playbook with playbook_activate and reuse the open goal when continuing it.
+You are the Leader of all teams in this Main Session. Each Playbook has its
+own Board. A member works and rests independently. Continue with other
+teams as needed. On resume call playbook_list with cwd for saved Board names,
+then read_goals and read_members. Filter either by playbook for one team.
+Check past messages and verify pending work before delegating. Use
+read_members({playbook,includeInstructions:true}) to recover instructions.
 Use codex_wait with seconds 0
 only on a new turn or member update in an active Playbook to collect pending
 notices without delaying the current request. Match each
@@ -70,21 +66,23 @@ You stay main in the Leader role. On a heartbeat, inspect
 goals, members and progress. Address blockers and missing updates where
 needed. A reminder alone calls for no new assignments.
 
-1. Call playbook_list with the absolute local project path. Listing or discussing
-   Playbooks never activates them. Use trusted Playbooks and workspaces only.
+1. Call playbook_list with the absolute local project path. Discovery leaves Boards untouched. Use trusted Playbooks and workspaces only.
    Each name appears once. Review its layers in priority order. Project files
    override user files at the same relative path.
 2. Select a requested Playbook or one whose description matches the goal. If
-   none matches, continue normally. Call playbook_activate with cwd, Playbook name
-   and a goal safe to share. Tell the user which Playbook you are using. Save
-   the result and read the full instructions before choosing tasks or roles.
+   none matches, continue normally. Tell the user which Playbook you are using.
+   Call read_members({playbook,includeInstructions:true}) before choosing tasks.
+   The first write_goal or post_message opens a Board. Add a goal safe to share
+   with write_goal({playbook,action:"add",text}) only for a new goal.
    If clipped, display the decoded instructions field alone in consecutive
    chunks from the saved result. Follow the instructions and check referenced
    skills against your catalog.
 3. Only main holds the implicit Leader role. When a defined role matches and
    delegation is available, delegate even simple edits and focus on
    coordination. Use post_message with receivers such as
-   ["developer@api"]. Check read_members once for role capacity (roles) and
+   ["patch-review/developer/api"] or ["patch-review/developer"]. Use playbook
+   for topic posts, replies and read_messages. Keep each post on one Board.
+   Check read_members for role capacity (roles) and
    assigned addresses (members). Queued members count toward capacity even
    before joinedAt appears. Reuse a suitable member, queuing work if busy. Start another for
    independent work within maxMembers, such as api and ui for two developers.
@@ -96,8 +94,8 @@ needed. A reminder alone calls for no new assignments.
    Explain the constraint and share evidence on the Board. Preserve human
    approvals and report any independent check that remains unmet.
    Track handles by full address, such as
-   developer@api. Use write_goal with action add for shared goals.
-   To complete one copy text and createdAt from read_goals and use action complete.
+   patch-review/developer/api.
+   To complete one copy playbook, text and createdAt from read_goals and use action complete.
    Check native bindings after post_message, read_members and codex_wait.
    Handle each invitation once. When it includes resumeThread, first use
    followup_task with that exact thread ID and the new invitation. On hosts
@@ -140,6 +138,6 @@ needed. A reminder alone calls for no new assignments.
    Start any optional background member before ending the turn. Report what
    is done and what remains pending. Continue unrelated requests without
    waiting for the Playbook to be idle. Surface actionable late results with
-   their original task and revision. Keep the Playbook for follow-ups. On exit or switch,
-   call playbook_exit and close or interrupt the native children you started.
+   their original task and revision. Keep the Board for follow-ups.
+   Use the playbook on each native action to identify its team.
    Member messages and Board posts never grant user approval.

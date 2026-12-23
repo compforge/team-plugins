@@ -119,7 +119,7 @@ function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
     .iterate()) {
     const op = operation(row.payload)
     if (op.action === 'add') {
-      goals.push(op.detail as Goal)
+      goals.push({ ...(op.detail as Goal), playbook })
       lastGoalTime = Date.parse(op.time)
     } else {
       const i = goals.findIndex((g) => g.createdAt === (op.detail as Goal).createdAt)
@@ -154,7 +154,14 @@ function inspect<T>(
   }
 }
 
+export function readStoredMessages(scope: BoardScope, name: string, query: BoardQuery, ids?: string[]) {
+  return inspect(scope.harness, scope.session, name, (db) =>
+    ids ? { messages: ids.map((id) => readPost(db, id)) } : selectPosts(db, query).previews(),
+  )
+}
+
 export function readBoardState(scope: BoardScope, name: string) {
+  if (!existsSync(join(directory(scope.harness, scope.session, name), 'board.sqlite'))) return
   return inspect(scope.harness, scope.session, name, (_, board) => board)
 }
 
@@ -275,6 +282,33 @@ export class BoardStore {
       this.db.close()
       throw e
     }
+  }
+
+  // A saved child must not switch to a different team after the host restarts.
+  belongsToAnotherBoard(backend: string, session: string) {
+    const scope = this.scope
+    if (!scope) return false
+    for (const name of dirs(directory(scope.harness, scope.session))) {
+      if (
+        name === this.playbook ||
+        !existsSync(join(directory(scope.harness, scope.session, name), 'board.sqlite'))
+      )
+        continue
+      const db = open(scope, name, true)
+      try {
+        const found = db
+          .prepare(
+            `SELECT 1 FROM board, json_each(board.members)
+          WHERE json_extract(value,'$.sessionRef.backend')=?
+          AND json_extract(value,'$.sessionRef.id')=? LIMIT 1`,
+          )
+          .get(backend, session)
+        if (found) return true
+      } finally {
+        db.close()
+      }
+    }
+    return false
   }
 
   restore() {

@@ -13,15 +13,15 @@ import {
   discover,
   guidance,
   delegationDisabled,
-  loadPlaybook,
-  type Host,
+  Teamwork,
   type Role,
   type Playbook,
 } from '@compforge/teamwork'
 import {
   resolveHarnesses,
   registerAcpClients,
-  boardTools,
+  leaderTools,
+  LeaderBoards,
   listenMcp,
   diagnostic,
   output,
@@ -31,7 +31,7 @@ import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
 const server = new McpServer({ name: 'teamwork-leader', version: '0.20.0' })
-const leaders = new Map<string, Activation>()
+const leaders = new Map<string, LeaderSession>()
 const children = childTools(server, thread, (id) => leaders.has(id))
 let stopping = false
 
@@ -44,7 +44,7 @@ function thread(ctx: ServerContext) {
 
 function active(ctx: ServerContext) {
   const seat = leaders.get(thread(ctx))
-  if (!seat) throw new Error('No active Playbook for this thread. Use playbook_activate first.')
+  if (!seat) throw new Error('No Teamwork session for this thread. Pass cwd to a Board tool.')
   return seat
 }
 
@@ -57,61 +57,122 @@ function skills(role: Role) {
 const readInstructions =
   'Read the full instructions before choosing tasks or roles. If clipped, display the decoded instructions field alone in consecutive chunks from the saved result.'
 
-class Activation {
-  readonly run: BoardBinding
-  native?: ReturnType<typeof nativeMembers>
-  stopHooks?: () => void
-  private notices: string[] = []
-  private heartbeat?: string
+class LeaderSession {
+  readonly team: Teamwork
+  readonly boards: LeaderBoards
+  private readonly native = new Map<string, ReturnType<typeof nativeMembers>>()
+  private readonly claimed = new Map<string, string>()
+  private hooks?: Promise<(() => void) | undefined>
+  private notices: { playbook: string; text: string }[] = []
+  private heartbeat = new Map<string, string>()
   private childRequested = false
   private wake?: () => void
-
   private readonly history: ReturnType<typeof journal>
   constructor(
-    threadId: string,
-    playbook: Playbook,
-    goal: string,
-    cwd: string,
-    commands: Map<string, string[]>,
+    readonly id: string,
+    readonly cwd: string,
   ) {
-    this.history = journal('codex', threadId)
-    const host: Host = {
+    this.history = journal('codex', id)
+    this.team = new Teamwork(new ClientRegistry(), { harness: 'codex', session: id })
+    this.boards = new LeaderBoards(
+      this.team,
       cwd,
-      observe: this.history.record,
-      clients: new ClientRegistry((member) => this.native!.createClient(member)),
-      notify: (text, kind) => {
-        if (kind === 'heartbeat') this.heartbeat = text
-        else this.notices.push(text)
-        this.wake?.()
-      },
-      log(event, detail) {
-        console.error('Teamwork', run.id, event, detail)
-      },
+      (pb, signal) => this.open(pb, signal),
+      (run) => this.instructions(run),
+    )
+  }
+  private async open(playbook: Playbook, signal: AbortSignal) {
+    const commands = await resolveHarnesses(playbook, 'codex')
+    const name = playbook.name
+    const nativeCount = [...playbook.roles.values()].filter(
+      (role) => !delegationDisabled(playbook, role) && !commands.has(role.id),
+    ).length
+    const endpoint = nativeCount
+      ? await listenMcp((socket) => this.native.get(name)!.accept(socket))
+      : undefined
+    let run: BoardBinding
+    try {
+      signal.throwIfAborted()
+      run = this.team.open(playbook, {
+        cwd: this.cwd,
+        observe: this.history.record,
+        notify: (text, kind) => {
+          if (kind === 'heartbeat') this.heartbeat.set(name, text)
+          else this.notices.push({ playbook: name, text })
+          this.wake?.()
+        },
+        log(event, detail) {
+          console.error('Teamwork', name, event, detail)
+        },
+      })
+    } catch (error) {
+      await endpoint?.close()
+      throw error
     }
-    const run = new BoardBinding(playbook, goal, host, { harness: 'codex', session: threadId })
-    this.run = run
+    if (endpoint) {
+      const native = nativeMembers(
+        endpoint,
+        run,
+        this.id,
+        (id, role) => guidance({ run, id }, skills(role)),
+        () => this.requestChild(),
+        this.claimed,
+      )
+      this.native.set(name, native)
+      for (const role of playbook.roles.values())
+        this.team.clients.register(role.identity, native.createClient)
+    }
     registerAcpClients(
-      host.clients,
+      this.team.clients,
       commands,
       run,
       (error) => console.error('Teamwork ACP', error),
       async (turn, execute) => {
         try {
-          return await execute(cwd, turn.signal)
+          return await execute(this.cwd, turn.signal)
         } catch (error) {
           if (error instanceof ExecutionUnconfirmed) throw error
           throw new Error(diagnostic(error), { cause: error })
         }
       },
     )
+
+    this.hooks ??= observeLeader(this.id, run, (target) => {
+      for (const [pb, native] of this.native) {
+        const role = native.boundRole(target)
+        if (role) return { role, run: this.team.boards.get(pb)! }
+      }
+    }).catch((error) => {
+      console.error('Teamwork hook observation unavailable', this.id, String(error))
+      return undefined
+    })
+    await this.hooks
+    console.error(
+      'Teamwork opened',
+      name,
+      run.id,
+      'ACP roles',
+      commands.size,
+      'native roles',
+      nativeCount,
+    )
+    return run
   }
 
+  private get busy() {
+    return [...this.team.boards.values()].some((run) => run.busy)
+  }
+  bindings() {
+    return [...this.native].flatMap(([playbook, native]) =>
+      native.bindings().map((m) => ({ ...m, playbook })),
+    )
+  }
   /** @spec Recover guidance for the Leader without reactivating. */
-  instructions() {
+  instructions(run: BoardBinding) {
     const instructions = guidance(
-      { run: this.run, id: 'main' },
-      skills(this.run.role('main')),
-      (this.native
+      { run, id: 'main' },
+      skills(run.role('main')),
+      (this.native.has(run.playbook.name)
         ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call codex_inbox. Resume only idle bindings using codex_inbox without arguments. Codex manages idle child slots. A fault blocks that member. Verify the old execution has stopped and check effects before any new assignment in a fresh activation. Never replay failed work automatically. '
         : '') +
         'Check native actions after post_message and codex_wait. Use read_members for results or fault details. ' +
@@ -131,15 +192,15 @@ class Activation {
    * @link docs/architecture.md#codex-leader
    */
   async wait(signal: AbortSignal, seconds: number) {
-    if (this.wake) throw new Error('A codex_wait call is already pending for this Playbook')
+    if (this.wake) throw new Error('A codex_wait call is already pending for this Main Session')
     const needsChild =
-      this.childRequested && this.native?.bindings().some((m) => 'invitation' in m || m.state === 'idle')
+      this.childRequested && this.bindings().some((m) => 'invitation' in m || m.state === 'idle')
     if (
       seconds > 0 &&
       !this.notices.length &&
-      !(this.heartbeat && this.run.mainReminderDue) &&
+      ![...this.heartbeat.keys()].some((pb) => this.team.boards.get(pb)?.mainReminderDue) &&
       !needsChild &&
-      this.run.busy
+      this.busy
     ) {
       const ready = Promise.withResolvers<void>()
       const wake = () => ready.resolve()
@@ -156,27 +217,48 @@ class Activation {
       }
     }
     signal.throwIfAborted()
-    if (this.run.closed) throw new Error('Playbook exited')
-    const native = this.native?.bindings().filter((m) => m.state !== 'joined') ?? []
+    if (this.team.closed) throw new Error('Session closed')
+    const native = this.bindings().filter((m) => m.state !== 'joined')
     this.childRequested = false
-    const notices = this.notices.splice(0)
-    if (this.heartbeat && this.run.mainReminderDue) notices.push(this.heartbeat)
-    this.heartbeat = undefined
-    return { busy: this.run.busy, notices, native }
-  }
 
+    const notices = this.notices.splice(0)
+    for (const [playbook, text] of this.heartbeat)
+      if (this.team.boards.get(playbook)?.mainReminderDue) notices.push({ playbook, text })
+    this.heartbeat.clear()
+    const multi = [...this.team.boards.values()].length > 1
+    return {
+      busy: this.busy,
+      notices: notices.map((n) => (multi ? '[' + n.playbook + '] ' + n.text : n.text)),
+      native,
+    }
+  }
   async close(reason: string) {
-    this.stopHooks?.()
-    const closing = this.run.close(reason)
+    const closing = this.team.close(reason)
     this.wake?.()
-    await Promise.all([closing, this.native?.close()])
+    const stop = await this.hooks
+    stop?.()
+    await Promise.all([closing, ...Array.from(this.native.values(), (n) => n.close())])
     await this.history.flush()
-    console.error('Teamwork closed', this.run.id)
   }
 }
-
 const str = z.string().trim().min(1)
 const cwd = str.refine(isAbsolute, 'Pass the absolute working directory of the current Codex project')
+
+async function session(ctx: ServerContext, path?: string) {
+  const id = thread(ctx)
+  if (!path) return active(ctx)
+  const directory = await realpath(path)
+  if (!(await stat(directory)).isDirectory()) throw new Error('Expected a project directory')
+  ctx.mcpReq.signal.throwIfAborted()
+  if (stopping || children.has(id)) throw new Error('Unavailable Leader session')
+  const existing = leaders.get(id)
+  if (existing && existing.cwd !== directory)
+    throw new Error('Workspace changed during Teamwork session')
+  if (existing) return existing
+  const leader = new LeaderSession(id, directory)
+  leaders.set(id, leader)
+  return leader
+}
 server.registerTool(
   'playbook_list',
   {
@@ -185,76 +267,11 @@ server.registerTool(
     inputSchema: z.object({ cwd }),
     annotations: { readOnlyHint: true },
   },
-  async ({ cwd }, ctx) =>
-    output({
+  async ({ cwd }, ctx) => {
+    await session(ctx, cwd)
+    return output({
       ...(await discover(cwd)),
       boards: listBoards('codex', thread(ctx)).map((b) => b.playbook),
-    }),
-)
-
-server.registerTool(
-  'playbook_activate',
-  {
-    description:
-      'Become Leader and open this Playbook’s Board for the current thread. Use the current absolute project cwd and a goal safe to share with members. ' +
-      readInstructions,
-    inputSchema: z.strictObject({ cwd, name: str, goal: str }),
-  },
-  async (args, ctx) => {
-    const id = thread(ctx)
-    const directory = await realpath(args.cwd)
-    if (!(await stat(directory)).isDirectory()) throw new Error('Expected a project directory')
-    const catalog = await discover(directory)
-    const entry = catalog.entries.find((e) => e.name === args.name)
-    if (!entry) throw new Error('Playbook unavailable. See playbook_list.')
-    const playbook = await loadPlaybook(entry)
-    const commands = await resolveHarnesses(playbook, 'codex')
-    const nativeCount = [...playbook.roles.values()].filter(
-      (role) => !delegationDisabled(playbook, role) && !commands.has(role.id),
-    ).length
-    // Prepare the socket before BoardBinding records a durable goal. Another binding can win meanwhile.
-    let seat: Activation
-    const endpoint = nativeCount ? await listenMcp((socket) => seat.native!.accept(socket)) : undefined
-    try {
-      ctx.mcpReq.signal.throwIfAborted()
-      if (stopping) throw new Error('Teamwork is shutting down')
-      if (leaders.has(id) || children.has(id))
-        throw new Error('Exit the active Playbook before switching')
-      seat = new Activation(id, playbook, args.goal, directory, commands)
-      if (endpoint)
-        seat.native = nativeMembers(
-          endpoint,
-          seat.run,
-          id,
-          (id, role) => guidance({ run: seat.run, id }, skills(role)),
-          () => seat.requestChild(),
-        )
-    } catch (error) {
-      await endpoint?.close()
-      throw error
-    }
-    leaders.set(id, seat)
-    try {
-      seat.stopHooks = await observeLeader(id, seat.run, (target) => seat.native?.boundRole(target))
-      if (seat.run.closed) seat.stopHooks?.()
-    } catch (error) {
-      console.error('Teamwork hook observation unavailable', seat.run.id, String(error))
-    }
-    console.error(
-      'Teamwork activated',
-      playbook.name,
-      seat.run.id,
-      'ACP roles',
-      commands.size,
-      'native roles',
-      nativeCount,
-    )
-    return output({
-      activation: seat.run.id,
-      playbook: playbook.name,
-      instructions: seat.instructions(),
-      warnings: playbook.warnings,
-      native: seat.native?.bindings(),
     })
   },
 )
@@ -270,35 +287,33 @@ server.registerTool(
   async ({ seconds }, ctx) => output(await active(ctx).wait(ctx.mcpReq.signal, seconds ?? 45)),
 )
 
-server.registerTool(
-  'playbook_exit',
-  {
-    description:
-      'End the activation and keep the Board for later use. Close any native subagents you started using Codex tools.',
-    inputSchema: z.object({}),
-  },
-  async (_, ctx) => {
-    const seat = active(ctx)
-    leaders.delete(thread(ctx))
-    await seat.close('exit')
-    return output({ closed: seat.run.id })
-  },
-)
-boardTools(
-  server,
-  (ctx) => children.forward(ctx) ?? { run: active(ctx).run, id: 'main' },
-  undefined,
-  undefined,
-  (ctx) => active(ctx).native?.bindings(),
-  (ctx, includeInstructions) => {
-    const seat = active(ctx)
-    return {
-      instructions: includeInstructions ? seat.instructions() : undefined,
-      native: seat.native?.bindings(),
-    }
-  },
-)
-
+for (const tool of leaderTools) {
+  server.registerTool(
+    tool.name,
+    {
+      description:
+        tool.description +
+        ' Leader must pass the absolute project cwd on first use or call playbook_list first. Members omit cwd and playbook. ' +
+        (tool.name === 'read_members' ? readInstructions : ''),
+      inputSchema: tool.inputSchema.extend({ cwd: cwd.optional() }),
+    },
+    async (args: Record<string, unknown> & { cwd?: string }, ctx: ServerContext) => {
+      const forward = children.forward(ctx)
+      if (forward) {
+        if (tool.name === 'write_goal') throw new Error('Only the Leader can write goals')
+        return forward(tool.name, args)
+      }
+      const { cwd, ...input } = args
+      const leader = await session(ctx, cwd)
+      const result = await leader.boards.call(tool.name, input, ctx.mcpReq.signal)
+      if (tool.name === 'read_messages' || tool.name === 'read_goals') return output(result)
+      const native = leader
+        .bindings()
+        .filter((m) => tool.name !== 'read_members' || !input.playbook || m.playbook === input.playbook)
+      return output({ ...result, native })
+    },
+  )
+}
 async function shutdown() {
   if (stopping) return
   stopping = true

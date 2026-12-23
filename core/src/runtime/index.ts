@@ -32,6 +32,9 @@ export class BoardBinding {
   private get main() {
     return this.roster.main
   }
+  get goal() {
+    return this.board.currentGoal
+  }
   get busy() {
     return this.roster.busy
   }
@@ -44,7 +47,7 @@ export class BoardBinding {
   private readonly store: BoardStore
   constructor(
     readonly playbook: Playbook,
-    readonly goal: string | undefined,
+    goal: string | undefined,
     private host: Host,
     scope?: BoardScope,
     directory = new MemberManager(),
@@ -75,7 +78,13 @@ export class BoardBinding {
         m.onBoard(event, time)
         switch (event.type) {
           case 'board.goal_added':
-            this.operation(m, 'goals', 'add', { text: event.input, createdAt: time }, time)
+            this.operation(
+              m,
+              'goals',
+              'add',
+              { playbook: this.playbook.name, text: event.input, createdAt: time },
+              time,
+            )
             break
           case 'board.goal_completed':
             this.operation(m, 'goals', 'complete', detail, time)
@@ -184,6 +193,7 @@ export class BoardBinding {
 
   /** A returning child must never claim a different member's invitation. */
   canBindSession(id: string, backend: string, session: string) {
+    if (this.store.belongsToAnotherBoard(backend, session)) return false
     for (const ref of this.store.sessions.values()) {
       if (ref.id === session && ref.backend === backend)
         return this.previousSession(id, backend) === session

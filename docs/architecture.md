@@ -27,11 +27,12 @@ Ordinary requests stay with the current agent. The agent can match the
 request against Playbook descriptions even when it can do the work alone.
 [Discovery](../core/src/loader/index.ts) lists one entry per name using the
 effective `PLAYBOOK.md`. Listing creates neither a BoardBinding nor a Board.
-Activation loads the selected Playbook and all declared roles,
-validates their configuration and watches and binds a new [BoardBinding](../core/src/runtime/index.ts)
-to the conversation. A definition can serve many conversations. Each activation
-opens the Board for the harness, Main Session ID and Playbook name. It
-owns its queues, timers and live subscriptions. Two conversations
+The Main Agent leads all teams in one [Teamwork](../core/src/runtime/teamwork.ts)
+session. BoardManager indexes Boards by Playbook name. MemberManager indexes
+roles by `playbook/role` and Controllers by `playbook/role/name`. ClientRegistry
+selects backends by qualified role. These three indexes are peers.
+The first write binds the validated Playbook to its [Board](../core/src/runtime/index.ts).
+Each roster handles local aliases, watches, queues and capacity independently. Two conversations
 using the same Playbook in the same checkout have independent Boards. A post in
 one conversation cannot wake a subscriber in the other.
 
@@ -41,9 +42,8 @@ the goal and its own incoming work. Its harness resolves referenced skills.
 A [session binding](sessions.md) lets the host preserve private working
 context when possible. The member's address survives a session replacement.
 
-Use `playbook_list` to discover a definition, `playbook_activate` to start a run
-by name and `playbook_exit` to end it. Coordination uses the five Board tools
-below. Native Codex requires [two private bridges](sessions.md#codex-conversation-and-subagents)
+Use `playbook_list` to discover definitions and the five Board tools below
+to coordinate work. Native Codex requires [two private bridges](sessions.md#codex-conversation-and-subagents)
 for child delivery and Leader waits. Status and observation identify the
 definition by `playbook` and the journal distinguishes runs by `activationId`.
 
@@ -106,6 +106,14 @@ It consumes no member slots. A member's global identity combines the Playbook,
 role and member names. For example, `patch-review/developer/api` uses the
 address `developer@api`. Main keeps `patch-review/leader/main`. Each Board
 tracks membership, limits and operations independently.
+Main can inspect roles before opening any Board. For Main, `read_members`
+and `read_goals` span teams unless scoped by `playbook`. Use `identity` from
+the directory as a receiver, e.g. `patch-review/developer` for automatic
+assignment or `patch-review/developer/api` for a specific member. Use
+`playbook` for unqualified calls, including topic posts and message reads.
+A single existing Board is implicit. Mixed Board destinations fail before
+delivery. Other members use local addresses on their own Board.
+
 Every member can read three zones.
 
 - `read_members` returns `roles` and `members` in one snapshot. Each role
@@ -120,10 +128,13 @@ Every member can read three zones.
   including during first dispatch. Only Main gets results, failure details,
   fault details.
 - `read_goals` lists open goals in creation order. Only Main uses
-  `write_goal({action:"add",text})` or `write_goal({action:"complete",text,createdAt})`.
+  `write_goal({playbook,action:"add",text})` or `write_goal({playbook,action:"complete",text,createdAt})`.
+  Each goal belongs to its original Board. Copy all three fields from the returned goal to complete it.
   Goal changes do not wake members.
 - `read_messages` and `post_message` share evidence and coordinate work.
-  Codex, DSH and ACP use the same names and arguments.
+  Codex, DSH and ACP members use the same names and arguments.
+  A Codex Leader supplies the absolute project `cwd` on first use, either
+  to `playbook_list` or directly to a Board tool. DSH uses its root workspace.
 
 ### Reading messages
 
@@ -273,14 +284,14 @@ or `faulted`) and `pending` count. During a turn, `current.phase` changes
 from `dispatched` to `working` on receipt. A running member can already
 have pending work. An unconfirmed execution blocks that member for this activation.
 
-At activation, Codex or DSH supplies the default native factory to a
+Codex or DSH supplies native factories to the session's
 [ClientRegistry](../core/src/runtime/client.ts). ACP registers a factory for each
-role with a resolved external command. Each activation has its own registry.
+role with a resolved external command. Role identities include the Playbook name.
 On first dispatch the Controller calls `clients.create(member)`. It reuses that
 Client for each serial `client.run({ batchId, input, signal })`. The backend
 applies execution settings, attaches tools and
 [reuses a session when possible](sessions.md#recovering-one-member).
-A replacement session keeps the same Client. On exit, Teamwork cancels
+A replacement session keeps the same Client. On host shutdown, Teamwork cancels
 active turns and awaits `client.close()` for every initialized member.
 Reopening the Board creates fresh Clients on demand.
 
@@ -381,12 +392,11 @@ identify the original assignment. A finished Codex turn needs new input to
 run the Leader again. A post to a new or parked subscriber queues the full message
 and wakes a waiting Leader to start or resume that child.
 
-### Ending an activation
+### Host shutdown
 
-Delivering a result leaves the Playbook available for follow-ups. `playbook_exit`
-cancels routing and releases the Board writer. The Leader also closes or
-interrupts native Codex children through Codex. Switch by exiting first.
-Returning after exit or a host restart opens the same Board with a new
+Members finish turns independently. The Leader can work with another team
+while the first team is busy or idle. Host shutdown releases live clients
+and Board writers. A later write reopens the same Board with a new
 activation ID. Main returns as Leader. The runtime restores shared evidence
 and private session references without replaying work, subscription
 notifications or approvals. On the next assignment or wakeup,

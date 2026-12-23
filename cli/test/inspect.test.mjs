@@ -364,9 +364,9 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.ok(!JSON.stringify(summaries).includes('Check lighting'))
   const [legacy, omitted] = (await current()).runs
   assert.deepEqual(legacy.goals, [])
-  assert.deepEqual(omitted.goals, [{ createdAt: goals.time }])
+  assert.deepEqual(omitted.goals, [{ playbook: 'gallery', createdAt: goals.time }])
   const recorded = async () => (await (await get('events/reading')).json()).runs[0]
-  const open = [{ text: goals.input, createdAt: goals.time }]
+  const open = [{ playbook: 'gallery', text: goals.input, createdAt: goals.time }]
   assert.deepEqual((await recorded()).goals, open)
   assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, open)
   assert.equal(run('board', 'reading').status, 1) // Event logs alone never create a Board.
@@ -529,6 +529,13 @@ test(
     assert.match(run('thread').stderr, /--playbook/)
     assert.equal(json().length, 2)
     assert.deepEqual(json('thread', '--playbook', 'patch-review'), current)
+    assert.deepEqual(json('thread', '--sender', 'patch-review/leader/main'), current)
+    assert.deepEqual(json('thread', '--role', 'patch-review/leader'), current)
+    assert.ok(json('thread', '--history', '--member', 'patch-review/leader/main').length)
+    assert.match(
+      run('thread', '--playbook', 'gallery', '--role', 'patch-review/leader').stderr,
+      /one Board/,
+    )
 
     await mkdir(join(cwd, '.codex'))
     await writeFile(

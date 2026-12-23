@@ -57,7 +57,11 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
       }),
     )
   }
-  await ctx.plugin(plugin)
+  let handle = await ctx.plugin(plugin)
+  async function restart() {
+    await handle.dispose()
+    handle = await ctx.plugin(plugin)
+  }
   const model = new Script(reply)
   ctx.llm.registerAdapter(['script'], model)
   const errors = []
@@ -66,7 +70,7 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
   const ids = []
   ctx.on('subagent/start', ({ id }) => ids.push(id))
   const tools = () => ctx.tools.getAll(leader).map((x) => x.name)
-  assert.ok(tools().includes('playbook_activate'), tools().join(','))
+  assert.ok(tools().includes('write_goal'), tools().join(','))
 
   async function settle() {
     while (true) {
@@ -82,7 +86,7 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
     assert.deepEqual(errors, [])
     assert.deepEqual(leader.inbox.nextStep, [])
   }
-  return { leader, errors, model, tools, ids, settle, cwd, ctx }
+  return { leader, errors, model, tools, ids, settle, cwd, ctx, restart }
 }
 
 test('DSH discovers a project override and activates the user definition by name', async (t) => {
@@ -100,24 +104,23 @@ test('DSH discovers a project override and activates the user definition by name
     entries[0].layers.map((layer) => layer.source),
     ['project', 'user'],
   )
-  const goal = { name: 'patch-review', goal: 'Check edits' }
+  const goal = { action: 'add', playbook: 'patch-review', text: 'Check edits' }
   await writeFile(join(project, 'config.json'), '{"maxGoals":-1}')
-  await assert.rejects(invoke('playbook_activate', goal), /maxGoals/)
+  await assert.rejects(invoke('write_goal', goal), /maxGoals/)
   await writeFile(join(project, 'config.json'), '{"maxGoals":1}')
-  assert.equal((await invoke('playbook_activate', goal)).playbook, goal.name)
+  assert.equal((await invoke('write_goal', goal)).playbook, goal.playbook)
   await assert.rejects(invoke('write_goal', { action: 'add', text: 'Another goal' }), /maxGoals/)
-  await invoke('playbook_exit')
 })
 
 test('DSH reopens the Board only for the same root session', async (t) => {
-  const { leader, ctx, cwd, ids } = await fixture(t, () => {})
+  const { leader, ctx, cwd, ids, restart } = await fixture(t, () => {})
   const other = await ctx.agentLoop.create('other', { provider: 'script', model: 'script' }, { cwd })
   const invoke = async (agent, name, args = {}) =>
     JSON.parse(
       await ctx.tools.get(name, agent).execute(args, { agent, signal: new AbortController().signal }),
     )
-  const goal = { name: 'patch-review', goal: 'Review changes' }
-  const first = await invoke(leader, 'playbook_activate', goal)
+  const goal = { action: 'add', playbook: 'patch-review', text: 'Review changes' }
+  const first = await invoke(leader, 'write_goal', goal)
   {
     const { properties } = ctx.tools.get('read_messages', leader).parameters
     for (const key of ['sender', 'role', 'topic', 'before', 'after', 'limit']) assert.ok(properties[key])
@@ -131,10 +134,11 @@ test('DSH reopens the Board only for the same root session', async (t) => {
     kind: 'progress',
     content: 'Reviewed imports',
   })
-  await invoke(leader, 'playbook_exit')
-  await invoke(other, 'playbook_activate', goal)
+  await restart()
+  await invoke(other, 'write_goal', goal)
   assert.deepEqual((await invoke(other, 'read_messages')).messages, [])
-  const reopened = await invoke(leader, 'playbook_activate', goal)
+  assert.deepEqual((await invoke(leader, 'read_goals')).goals, [first.goal])
+  const reopened = await invoke(leader, 'post_message', { content: 'Continuing review' })
   assert.notEqual(reopened.activation, first.activation)
   await assert.rejects(
     stale.execute({ content: 'late' }, { agent: leader, signal: new AbortController().signal }),
@@ -142,7 +146,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   )
   assert.deepEqual(
     (await invoke(leader, 'read_messages')).messages.map((m) => m.id),
-    [post.id],
+    [post.id, reopened.message.id],
   )
   assert.deepEqual((await invoke(leader, 'read_messages', { ids: [post.id] })).messages[0], post)
   const [main] = (await invoke(leader, 'read_members')).members
@@ -155,14 +159,14 @@ test('DSH reopens the Board only for the same root session', async (t) => {
       .sort(),
     [leader.id, other.id],
   )
-  const saved = readBoard('dsh', leader.id, goal.name)
+  const saved = readBoard('dsh', leader.id, goal.playbook)
   assert.deepEqual(
     saved.messages.map((m) => m.id),
-    [post.id],
+    [post.id, reopened.message.id],
   )
   assert.deepEqual(
     saved.goals.map((g) => g.text),
-    [goal.goal],
+    [goal.text],
   )
   assert.equal(saved.activationId, reopened.activation)
 })
@@ -174,9 +178,10 @@ test(
     const { leader, model, settle, cwd, ids } = await fixture(t, ({ sessionId, turn, call }) => {
       if (sessionId !== 'leader') return turn === 1 ? call('read_members', {}) : undefined
       if (turn === 1)
-        return call('playbook_activate', {
-          name: 'patch-review',
-          goal: 'Inspect patch',
+        return call('write_goal', {
+          action: 'add',
+          playbook: 'patch-review',
+          text: 'Inspect patch',
         })
       if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Inspect' })
     })
@@ -214,8 +219,8 @@ test(
     prompt(leader, 'Use patch-review')
     await settle()
     assert.deepEqual(ids, [])
-    assert.ok(tools().includes('playbook_activate'))
-    assert.ok(!tools().includes('post_message'))
+    assert.ok(tools().includes('write_goal'))
+    assert.ok(tools().includes('post_message'))
     assert.deepEqual(listBoards('dsh'), [])
     assert.match(
       JSON.stringify(model.requests.at(-1).messages),
@@ -232,7 +237,8 @@ for (const scope of ['Playbook', 'role']) {
       const { leader, model, settle, cwd, ids, tools, ctx } = await fixture(
         t,
         ({ turn, call }) => {
-          if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
+          if (turn === 1)
+            return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Export' })
           if (turn === 2) return call('post_message', { topic: 'changes.ready', content: 'patch A' })
         },
         undefined,
@@ -270,7 +276,7 @@ for (const scope of ['Playbook', 'role']) {
       )
       assert.deepEqual(
         tools().filter((name) => name.startsWith('playbook_')),
-        ['playbook_exit'],
+        ['playbook_list'],
       )
       const { message: update } = await invoke('post_message', {
         kind: 'progress',
@@ -323,7 +329,8 @@ test(
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() })
     const { leader, model, settle, ids, ctx } = await fixture(t, ({ sessionId, turn, text, call }) => {
       if (sessionId === 'leader') {
-        if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
+        if (turn === 1)
+          return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Export' })
         if (turn === 2) return call('post_message', { receivers: ['developer@api'], content: 'Build' })
         return
       }
@@ -448,7 +455,8 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
       t,
       ({ sessionId, turn, text, messages, call }) => {
         if (sessionId === 'leader') {
-          if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
+          if (turn === 1)
+            return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Export' })
           if (turn === 2) return call('write_goal', { action: 'add', text: 'Choose time zone' })
           if (turn === 3)
             return call('post_message', { receivers: ['developer@api'], content: 'Build API' })
@@ -571,11 +579,6 @@ test('DSH runs two independent review rounds with no Leader relay', { timeout: 1
   )
   assert.ok(tools().includes('post_message'))
   assert.ok(tools().includes('read_messages'))
-  prompt(leader, 'Exit playbook')
-  await leader.whenIdle()
-  assert.ok(tools().includes('playbook_activate'))
-  assert.ok(!tools().includes('post_message'))
-  assert.ok(!tools().includes('read_messages'))
 })
 test(
   'a user decision returns to the original developer session without a continue prompt',
@@ -586,9 +589,10 @@ test(
       ({ sessionId, turn, text, call, messages }) => {
         if (sessionId === 'leader') {
           if (turn === 1)
-            return call('playbook_activate', {
-              name: 'patch-review',
-              goal: 'Filter by date',
+            return call('write_goal', {
+              action: 'add',
+              playbook: 'patch-review',
+              text: 'Filter by date',
             })
           if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Implement' })
           const last = messages.at(-1)
@@ -621,7 +625,8 @@ test('DSH steers a later turn in the same ACP session', { timeout: 20000 }, asyn
   const { leader, ctx, settle, ids } = await fixture(
     t,
     ({ turn, text, call }) => {
-      if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export data' })
+      if (turn === 1)
+        return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Export data' })
       if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'warm up' })
       if (text.includes('ready for steer') && !text.includes('use UTC'))
         return call('post_message', { receivers: ['developer'], task: 'csv', content: 'use UTC' })
@@ -701,22 +706,22 @@ test(
   'reopening DSH rebinds a saved member only when new work arrives',
   { timeout: 15000 },
   async (t) => {
-    const { leader, ctx, ids, settle, model } = await fixture(t, () => {})
+    const { leader, ctx, ids, settle, model, restart } = await fixture(t, () => {})
     const invoke = async (name, args = {}) =>
       JSON.parse(
         await ctx.tools
           .get(name, leader)
           .execute(args, { agent: leader, signal: new AbortController().signal }),
       )
-    const goal = { name: 'patch-review', goal: 'Verify sessions' }
+    const goal = { action: 'add', playbook: 'patch-review', text: 'Verify sessions' }
     const task = { receivers: ['developer@api'], content: 'Inspect' }
-    await invoke('playbook_activate', goal)
+    await invoke('write_goal', goal)
     await invoke('post_message', task)
     await settle()
     assert.equal(ids.length, 1)
-    await invoke('playbook_exit')
+    await restart()
     assert.deepEqual((await invoke('playbook_list')).boards, ['patch-review'])
-    await invoke('playbook_activate', goal)
+    assert.equal((await invoke('read_members')).members.length, 2)
     assert.equal(ids.length, 1)
     const { message } = await invoke('post_message', { ...task, content: 'Check prior results' })
     await settle()
@@ -726,7 +731,6 @@ test(
     assert.equal(last.model, 'script')
     assert.ok(JSON.stringify(last.messages).includes(message.id))
     assert.doesNotMatch(JSON.stringify(last.messages), /Fresh session/)
-    await invoke('playbook_exit')
   },
 )
 
@@ -741,7 +745,7 @@ test('DSH 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t) =
         .get(name, leader)
         .execute(args, { agent: leader, signal: new AbortController().signal }),
     )
-  await invoke('playbook_activate', { name: 'patch-review', goal: 'check' })
+  await invoke('write_goal', { action: 'add', playbook: 'patch-review', text: 'check' })
   assert.ok(!tools().includes('playbook_delegate'))
   const { message } = await invoke('post_message', {
     receivers: ['developer'],
@@ -756,5 +760,45 @@ test('DSH 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t) =
     (await invoke('read_messages', { ids: [messages[0].id] })).messages[0].replyTo,
     message.id,
   )
-  await invoke('playbook_exit')
+})
+
+test('one DSH Leader owns two Boards and independent member sessions', async (t) => {
+  const { ctx, leader, cwd, ids, settle } = await fixture(t, () => {})
+  const other = 'second-review'
+  const path = join(cwd, '.agents/playbooks', other)
+  await cp(join(cwd, '.agents/playbooks/patch-review'), path, { recursive: true })
+  const file = join(path, 'PLAYBOOK.md')
+  await writeFile(file, (await readFile(file, 'utf8')).replace('name: patch-review', 'name: ' + other))
+  const invoke = async (name, args = {}) =>
+    JSON.parse(
+      await ctx.tools
+        .get(name, leader)
+        .execute(args, { agent: leader, signal: new AbortController().signal }),
+    )
+  const teams = ['patch-review', other]
+  await Promise.all(
+    teams.map((playbook) =>
+      invoke('post_message', {
+        receivers: [playbook + '/developer/api'],
+        content: 'Inspect ' + playbook,
+      }),
+    ),
+  )
+  await settle()
+  assert.equal(new Set(ids).size, 2)
+  const directory = await invoke('read_members')
+  assert.deepEqual(
+    directory.members
+      .filter((m) => m.role === 'developer')
+      .map((m) => m.identity)
+      .sort(),
+    teams.map((n) => n + '/developer/api'),
+  )
+  for (const playbook of teams) {
+    const messages = (await invoke('read_messages', { playbook })).messages
+    assert.deepEqual(
+      messages.map((m) => m.preview),
+      ['Inspect ' + playbook],
+    )
+  }
 })

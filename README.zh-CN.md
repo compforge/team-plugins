@@ -17,7 +17,7 @@ Playbook 记录一类工作怎么做、什么时候需要人参与。直接与�
 [Heartbeat](docs/architecture.md#heartbeat) 提醒工作中的成员报告进度，也提醒 Leader 检查进展。
 [Loop Guard](docs/architecture.md#loop-guard) 会停止重复触发的自动唤醒并通知 Leader。消息仍可读取，其他工作继续。
 
-用 `playbook_list`、`playbook_activate` 和 `playbook_exit` 管理 Playbook 生命周期。
+一个 Main Session 里的主 Agent 可以同时担任多个团队的 Leader。用 `playbook_list` 发现 Playbook，用 `read_members` 查看岗位。首次写目标或发消息时，Teamwork 自动打开对应团队的 Board。
 成员通过 `read_goals`、`write_goal`（仅 Leader）、`read_members`、`read_messages` 和 `post_message` 协作。
 Codex 另有两个宿主专用的桥接工具，子 Agent 使用 `codex_inbox`，Leader 使用 `codex_wait`。
 
@@ -36,10 +36,11 @@ Teamwork 按相对路径整文件替换，缺失的文件从下一层查找。JS
 
 同名 Playbook 只列一次。Teamwork 从工作目录逐级向上查找 `.agents/playbooks/<name>`，
 到最近的 Git 仓库根目录为止，离工作目录越近优先级越高，最后查找用户主目录。
-在 Git 仓库外，只检查工作目录和用户主目录。仅在可信工作区激活 Playbook。
+在 Git 仓库外，只检查工作目录和用户主目录。仅在可信工作区使用 Playbook。
 即使 `PLAYBOOK.md` 来自用户主目录，[项目文件](docs/architecture.md#playbook-layers)也能改写指令、关注的消息和授权规则。
 
-同一个主会话中，每个 Playbook 名称各有一块 Board。再次激活时会打开原来的 Board。
+每个 Playbook 在主会话里有一块独立的 Board。Leader 可以直接给 `patch-review/developer/api` 发消息，其他团队继续工作。一条消息只能发到一块 Board。按 topic 发消息或读取消息时，用 `playbook` 指定团队。
+Leader 调用 `read_members()` 和 `read_goals()` 可以查看所有团队，也可以按 `playbook` 筛选。成员只看到本队的 Board。
 
 ## 配置角色
 
@@ -79,7 +80,7 @@ codex plugin add teamwork@teamwork
 ```
 
 普通任务照常交给 Codex。试试「列出可用的 Playbook」，再说「用 shipyard 修复 CSV 过滤并验证」。
-激活 Playbook 后，当前 Agent 担任 Leader，按需启动原生子 Agent，与成员共享这次对话的 Board。
+使用 Playbook 时，当前 Agent 担任 Leader，按需启动原生子 Agent，与成员共享这次对话的 Board。
 同一项目中的另一段对话有自己独立的 Board。请只使用可信的 Playbook。
 
 Leader [等待必要任务](docs/architecture.md#codex-leader)时，单次最多等待 45 秒。
@@ -105,7 +106,7 @@ teamwork view
 
 ## 观察 Codex 中的团队协作
 
-用 Codex 插件激活 Playbook 后，在任意目录执行 `teamwork view`，默认浏览器会自动打开
+用 Codex 插件使用 Playbook 后，在任意目录执行 `teamwork view`，默认浏览器会自动打开
 Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可用 `teamwork inspect`。
 
 在首页选择主会话，或运行 `teamwork view <thread-id>` 直接进入 **Overview**。
@@ -200,7 +201,7 @@ dsh teamwork
 开发成员发布 `changes.ready`，评审成员被唤醒并检查改动。
 如果发现问题，评审发布 `reviews.changes_requested`，同一位开发成员会被再次唤醒。
 通过时发布 `reviews.approved`。团队空闲后，Leader 对照目标检查结果。
-在聊天中要求退出 Playbook即可结束本次协作。
+每位成员完成手头的工作后即可休息，有新任务时再各自继续。
 
 ## 用 Codex 运行 Shipyard 的架构师和开发者
 
@@ -217,7 +218,7 @@ dsh teamwork
 }
 ```
 
-下次激活 Shipyard 时，DSH 通过适配器启动这两个角色，Codex 使用原生子 Agent。其他角色沿用各自的默认配置。
+下次打开 Shipyard 时，DSH 通过适配器启动这两个角色，Codex 使用原生子 Agent。其他角色沿用各自的默认配置。
 外部 Agent 会收到团队目标、分工和它主动读取的 Board 内容。
 适配器沿用本机 HOME 和 CODEX_HOME 等环境，Teamwork 不读取登录文件。
 外部进程使用自己的沙箱和凭据。当前版本拒绝 ACP 额外权限申请，遇到需要授权的操作
@@ -225,8 +226,8 @@ dsh teamwork
 
 ## 当前范围
 
-- 每个根会话同时激活一个 Playbook。Codex、DSH 和 ACP 均支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)。
+- 一个主会话可以同时运行多个 Playbook。Codex、DSH 和 ACP 均支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)。
   各后端[尽量恢复兼容的会话，无法恢复时新建](docs/sessions.md#recovering-one-member)。失败的批次不会重放。若无法确认旧执行已停止，Teamwork 会阻断该成员并通知 Leader。
-- 退出 Playbook 或插件进程结束后，Board 继续保留。再次激活后，成员有新任务时才尝试恢复原会话并重新绑定。旧问题和任务不会重放。
+- 宿主结束后，各团队的 Board 继续保留。成员有新任务时才尝试恢复原会话并重新绑定。旧问题和任务不会重放。
 - 研发流程由示例 Playbook 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
 - [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。

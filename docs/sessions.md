@@ -4,7 +4,9 @@ A user who delegates a goal in Codex keeps talking to the agent in that
 thread. That agent is the Leader. The user can answer a question or clarify
 the scope there without opening a member session. The Leader owns the members it
 delegates to, even when one member wakes another through the Board.
-The original conversation joins immediately as member `main`.
+The same Main Agent can lead several teams concurrently. It joins each
+Board as `main` on the first write. A team's goals, messages, subscriptions
+and capacity stay local. Each member's backend manages its own session.
 Only Main holds the implicit `leader` role. If no role matches or delegation is
 unavailable, Main handles the work within its permissions and explains the constraint. Preserve approval
 and [independent checks](architecture.md#from-an-inbox-to-a-turn).
@@ -31,7 +33,7 @@ ID identifies one run of a Playbook in that conversation. Codex uses
 the Leader's `_meta.threadId` and DSH uses the root Agent's session ID.
 Together with the Playbook name, these select the [Board](architecture.md#board-contract).
 Changing the working directory can change the [effective files](architecture.md#playbook-layers).
-The same name in that session still opens the same Board. Only activate trusted
+Codex and DSH keep the working directory fixed while the session binding is live. Only use trusted
 definitions that can share the existing goals and messages.
 
 Exiting or restarting the plugin ends the live activation. Reopening the
@@ -45,13 +47,13 @@ Restoring posts never wakes subscribers. The Board persists even with
 
 Member identity has the form `Playbook/role/name`. For example, the
 same `patch-review/developer/api` can appear on two independent Boards.
-Use its local address `developer@api` when delegating. The original
+The Leader can use the full identity. Teammates use `developer@api`. The original
 conversation keeps the identity `patch-review/leader/main`. Each activation starts with the Leader's own permissions and
 fresh host bindings. Invitations, private context and child handles
 from an earlier activation grant no access.
 
 On resume, `playbook_list` returns saved Board names in `boards` for this
-Main Session. Activate the relevant Playbook. The Board stores the latest
+Main Session. Inspect goals and members before posting new work. The Board stores the latest
 session ID for each member identity alongside its roster, even without
 observation. Only the host sees these references. For example, two developers
 share role settings but `developer@api` and `developer@ui` resume independently.
@@ -66,10 +68,11 @@ session ID remains a candidate until a new session takes its place.
 ## Codex conversation and subagents
 
 The [Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) guides the
-current agent through discovery, activation and [waiting](architecture.md#codex-leader).
-The [MCP server](../plugins/codex/src/server.ts) binds each activation to
-Codex's `_meta.threadId`. The project path selects the catalog. The thread
-selects the live Playbook. Two threads in one checkout can use the same Playbook
+current agent through discovery, routing and [waiting](architecture.md#codex-leader).
+The [MCP server](../plugins/codex/src/server.ts) uses Codex's `_meta.threadId`
+to identify the Main Session. The project path selects the catalog. A
+qualified receiver or `playbook` selects one Board. A single `codex_wait`
+collects native actions and notices across the Leader's teams. Two threads in one checkout can use the same Playbook
 independently, even if they use the same plugin process.
 
 ### Joining the shared Board
@@ -91,7 +94,7 @@ This assumes trusted local processes sharing the same temporary directory.
 
 ### Keeping members available
 
-Activation registers subscriptions without starting children. Assignments,
+Opening a Board registers subscriptions without starting children. Assignments,
 answers and Board notifications queue work by member. Native bindings list members with pending
 work and members whose connections have failed. When a post reaches a new or idle role,
 `codex_wait` wakes the Leader even if the post arrived before the wait.
@@ -116,7 +119,7 @@ Later work for that child appears in `native` with `state: "idle"`. The
 Leader resumes the existing child and tells it to call `codex_inbox`.
 For example, if a reviewer requests changes after the developer parks,
 the Board queues the message and a Leader wait returns the developer's binding.
-Exiting a Playbook revokes access. The Leader closes its children in Codex.
+The child connection grants access only to its own Board. A saved thread cannot claim an invitation from another team in the same Main Session.
 
 Codex can reclaim an idle child. When the socket closes, Teamwork retires
 the binding. The member keeps its Board identity, history, subscriptions and
@@ -211,10 +214,10 @@ backend admission only. The model may still fail before acting.
   pending messages in the next batch via `codex_inbox`. The Leader never needs
   to forward their contents.
 
-Register client factories on `Host.clients` for this activation. Each factory
+Register client factories on the Main Session's `ClientRegistry` by qualified role identity. Each factory
 receives a `Member` and returns a Client dedicated to that member.
 Reuse it across turns. Clear turn-specific handles when each turn settles.
-On exit, `BoardBinding.close()` aborts work and waits for each Client to release
+On shutdown, `Teamwork.close()` closes all live Board bindings and waits for each Client to release
 resources, including any connection still being established.
 The member's Controller passes the batch ID, input and abort signal to `run`
 as a single `RunInput` object. The returned promise

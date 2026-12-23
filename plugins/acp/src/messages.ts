@@ -1,7 +1,7 @@
 import { messageKinds, type Seat } from '@compforge/teamwork'
 import { z } from 'zod'
 
-const str = z.string().min(1)
+const str = z.string().refine((value) => value.trim().length > 0, 'Expected non-empty text')
 const opt = str.optional()
 const kind = z.enum(messageKinds).optional()
 
@@ -72,7 +72,7 @@ export const messageTools = [
   })),
   tool(
     'write_goal',
-    'Leader only. Add a goal or complete one by copying text and createdAt from read_goals. Neither wakes members.',
+    'Leader only. Add a goal or complete one by copying playbook, text and createdAt from read_goals. Neither wakes members.',
     {
       action: z.enum(['add', 'complete']),
       text: str,
@@ -81,7 +81,7 @@ export const messageTools = [
     ({ run, id }, { action, text, createdAt }) => {
       if (action === 'complete') {
         if (!createdAt) throw new Error('Copy createdAt from read_goals')
-        return { goal: run.board.completeGoal(id, { text, createdAt }) }
+        return { goal: run.board.completeGoal(id, { playbook: run.playbook.name, text, createdAt }) }
       }
       if (createdAt) throw new Error('Only complete takes createdAt')
       return { goal: run.board.addGoal(id, text) }
