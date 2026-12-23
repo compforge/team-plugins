@@ -31,7 +31,7 @@ export interface Client {
 
 /** @spec Serialize admission to the existing Main Session across all its Boards.
  * @case id=shared-main,desc=one Board closes during another delivery,expect=skip cancelled input and preserve the session
- * @link docs/architecture.md#dispatch
+ * @link docs/harness.md#mainclient-与宿主通知
  */
 export class MainClient implements Client {
   private tail = Promise.resolve()
@@ -52,7 +52,7 @@ export class MainClient implements Client {
 export type ClientFactory = (member: Member) => Client
 
 /** @spec Bind backends by qualified role identity in one Main Session. Named members of a role share a factory, never a client.
- * @link docs/architecture.md#dispatch
+ * @link docs/harness.md#clientregistry
  */
 export class ClientRegistry {
   private readonly byRole = new Map<string, ClientFactory>()

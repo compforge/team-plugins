@@ -34,7 +34,7 @@ export const leaderTools = messageTools.map((tool) => ({
 
 /** @spec A Leader can inspect all teams without acquiring a writer. Only writes bind a Board.
  * @case id=mixed-post,desc=receivers on different Boards,expect=no publication or member launch
- * @link docs/architecture.md#board-contract
+ * @link docs/board.md#共享上下文与工具
  */
 export class LeaderBoards {
   private readonly opening = new Map<string, Promise<BoardBinding>>()

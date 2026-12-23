@@ -15,7 +15,7 @@ export interface Delivery {
 
 /** @spec One push source per member. Snapshot a routed Board post before waking the Controller.
  * @case id=timestamp-tie,desc=multiple posts in one millisecond,expect=keep publication order
- * @link docs/architecture.md#dispatch
+ * @link docs/member.md#source-与-queue
  */
 export class MessageSource {
   readonly queue: Delivery[] = []

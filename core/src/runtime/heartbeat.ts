@@ -1,6 +1,6 @@
 /** @spec Only a report or an explicit review defers a reminder. Activity and transport keepalives alone do not.
  * @case id=active-without-report,desc=`a member keeps reading the Board`,expect=`one reminder until the next opportunity to deliver it`
- * @link docs/architecture.md#heartbeat
+ * @link docs/member.md#heartbeat
  */
 export class Heartbeat {
   lastActiveAt?: string

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 370" width="900" height="370" role="img" aria-labelledby="title desc">
+  <title id="title">A patch review on a shared Board</title>
+  <desc id="desc">The Leader assigns a fix. The developer and reviewer exchange two revisions through topic watches. The Leader receives approval and checks the latest revision.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 7 3.5 0 7Z" fill="#336359"/>
+    </marker>
+    <marker id="direct" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 7 3.5 0 7Z" fill="#5942a4"/>
+    </marker>
+  </defs>
+  <rect width="900" height="370" rx="18" fill="#f6f8fb"/>
+  <g font-family="Arial, sans-serif" text-anchor="middle" fill="#172d42">
+    <g stroke="#c2cdd9" stroke-dasharray="4 5">
+      <path d="M109 62V332M329 62V332M569 62V332M792 62V332"/>
+    </g>
+    <g font-size="18" font-weight="bold">
+      <rect x="29" y="20" width="160" height="44" rx="10" fill="#e7e1ff"/>
+      <text x="109" y="48">Leader</text>
+      <rect x="249" y="20" width="160" height="44" rx="10" fill="#dfeafb"/>
+      <text x="329" y="48">Developer</text>
+      <rect x="489" y="20" width="160" height="44" rx="10" fill="#c8eee4"/>
+      <text x="569" y="48">Board</text>
+      <rect x="712" y="20" width="160" height="44" rx="10" fill="#dfeafb"/>
+      <text x="792" y="48">Reviewer</text>
+    </g>
+    <g fill="none" stroke-width="2">
+      <path d="M109 101H569" stroke="#5942a4" marker-end="url(#direct)"/>
+      <path d="M569 101V133H329" stroke="#5942a4" marker-end="url(#direct)"/>
+      <g stroke="#336359" marker-end="url(#arrow)">
+        <path d="M329 173H565"/><path d="M573 173H792"/>
+        <path d="M792 217H573"/><path d="M565 217H329"/>
+        <path d="M329 261H565"/><path d="M573 261H792"/>
+        <path d="M792 305H573"/><path d="M565 305H109"/>
+      </g>
+    </g>
+    <g fill="#0a7562">
+      <circle cx="569" cy="173" r="4"/><circle cx="569" cy="217" r="4"/>
+      <circle cx="569" cy="261" r="4"/><circle cx="569" cy="305" r="4"/>
+    </g>
+    <g font-size="16">
+      <text x="219" y="93" fill="#5942a4">Request a fix</text>
+      <text x="449" y="125" fill="#5942a4">Direct message</text>
+      <text x="449" y="165">changes.ready · A</text><text x="681" y="165">Review A</text>
+      <text x="681" y="209" font-size="15">reviews.changes_requested</text><text x="449" y="209">Revise A</text>
+      <text x="449" y="253">changes.ready · B</text><text x="681" y="253">Review B</text>
+      <text x="681" y="297">reviews.approved · B</text><text x="219" y="297">Check evidence</text>
+    </g>
+    <rect x="24" y="325" width="170" height="31" rx="8" fill="#e7e1ff"/>
+    <text x="109" y="346" font-size="16" font-weight="bold">Report to user</text>
+    <text x="569" y="346" font-size="15" fill="#336359">Each topic wakes its subscribers</text>
+  </g>
+</svg>

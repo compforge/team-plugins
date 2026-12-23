@@ -33,7 +33,7 @@ interface Child extends Seat {
 /**
  * @spec Bind tools before the first child prompt. Retire an unavailable binding before replacing it.
  * @why Only a rejected inbox admission can safely move the same input to a fresh child.
- * @link docs/sessions.md#native-dsh-children
+ * @link docs/harness.md#dsh-子-agent
  */
 export function nativeSessions(ctx: Context) {
   const acp = acpProvider(ctx)

@@ -38,7 +38,7 @@ export type MessageInput = Pick<MessageFields, 'content' | 'topic' | 'task' | 'r
 
 /** @spec Bind identity at publication. An answer references an original on this Board.
  * @case id=reply,desc=answer without explicit receivers,expect=inherit sender and task
- * @link docs/architecture.md#publishing-messages
+ * @link docs/board.md#消息模型
  */
 export function createMessage(
   sender: string,

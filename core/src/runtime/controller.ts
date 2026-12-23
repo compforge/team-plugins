@@ -176,7 +176,7 @@ export class Controller {
 
   /** @spec Binding or receipt establishes join time. Only receipt advances lastWakeAt.
    * @case id=rebind,desc=replace a session,expect=preserve original join time
-   * @link docs/architecture.md#board-contract
+   * @link docs/member.md#状态与失败处理
    */
   join(time: string) {
     if (this.joinedAt) return false
@@ -269,7 +269,7 @@ export class Controller {
 
   /** @spec Only an explicit refusal permits a follow-up for a submitted steer.
    * @case id=late-steer,desc=run settles during admission,expect=wait for the decision before starting another batch
-   * @link docs/architecture.md#dispatch
+   * @link docs/member.md#reconcile
    */
   private async steer(active: Execution, item: Delivery) {
     if (item.trigger.kind !== 'direct' || !active.client?.steer || this.ctx.signal.aborted) return false
@@ -323,7 +323,7 @@ export class Controller {
   /** @spec Consume each batch once. Only a confirmed stop permits the next batch to run.
    * @case id=unconfirmed,desc=disconnect after receipt,expect=block only this member without replay
    * @case id=busy,desc=unrelated work arrives during a turn,expect=the same client receives it in the next batch
-   * @link docs/architecture.md#dispatch
+   * @link docs/member.md#reconcile
    */
   private async reconcile() {
     if (this.ctx.signal.aborted || this.fault || !this.pending.length) return

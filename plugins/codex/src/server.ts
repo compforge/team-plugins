@@ -142,7 +142,7 @@ class LeaderSession {
   }
 
   /** @spec Only a live wait consumes notices. Cancellation leaves pending updates for the next wait.
-   * @link docs/architecture.md#codex-leader
+   * @link docs/harness.md#codex-leader
    */
   async wait(signal: AbortSignal, seconds: number) {
     if (this.wake) throw new Error('A codex_wait call is already pending for this Main Session')

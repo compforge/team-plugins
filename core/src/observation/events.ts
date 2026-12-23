@@ -96,7 +96,7 @@ export type PlaybookEvent = Observation & {
 /**
  * @spec Record only the logical path and winning layer of each effective file.
  * @why Physical roots and file contents can expose private workspace data in the journal.
- * @link docs/observation.md#event-contract
+ * @link docs/observation.md#事件契约
  */
 export function activationEvent(playbook: Playbook): Observation {
   const roles = [playbook.leader, ...playbook.roles.values()]

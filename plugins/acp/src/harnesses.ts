@@ -12,7 +12,7 @@ const config = z.strictObject({
 /**
  * @spec A matching harness runs natively even when an ACP command exists for other hosts.
  * Only the host supplies executables.
- * @link docs/sessions.md#role-harnesses
+ * @link docs/harness.md#角色配置
  */
 export async function resolveHarnesses(
   playbook: Playbook,

@@ -19,7 +19,7 @@ interface Loop {
 /**
  * @spec Only automatic edges extend a path. A fan-in inherits the maximum depth and repetitions of its inputs, never their sum.
  * @case id=parallel-requests,desc=`independent work takes the same route`,expect=`no accumulated penalty`
- * @link docs/architecture.md#loop-guard
+ * @link docs/member.md#loop-guard
  */
 export function ancestry(batch: { trace?: Trace }[]): Trace | undefined {
   let merged: Trace | undefined
@@ -37,7 +37,7 @@ export class LoopGuard {
   constructor(private emit: (action: 'warning' | 'stopped', loop: Loop) => void) {}
 
   /** @spec Skip only this automatic wakeup. Explicit Leader assignments start a fresh path.
-   * @link docs/architecture.md#loop-guard
+   * @link docs/member.md#loop-guard
    */
   follow(parent: Trace | undefined, to: string, trigger: MessageTrigger): Trace | undefined {
     const { by: from, topic, postId } = trigger

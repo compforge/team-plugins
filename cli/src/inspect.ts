@@ -55,7 +55,7 @@ type SessionRow = Awaited<ReturnType<typeof describe>> & {
 
 // @spec A Main Session is discoverable from either source. Cache counts, never message bodies.
 // @case id=board-only,desc=recording disabled,expect=one session even with several Boards
-// @link docs/observation.md#main-sessions
+// @link docs/observation.md#查看主会话
 function catalog(harness: string) {
   const resolveNames = harness === 'codex' ? codexSessionNames() : undefined
   const cache = new Map<string, { stamp: string; summary: Awaited<ReturnType<typeof describe>> }>()

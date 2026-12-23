@@ -46,7 +46,7 @@ export function metadata(playbook: string, role: Role, name: string): MemberMeta
 }
 
 /** @spec Live snapshots and journal replay derive the same phase. A fault can outlive a turn.
- * @link docs/architecture.md#dispatch
+ * @link docs/member.md#状态与失败处理
  */
 export function memberActivity(
   pending: number,

@@ -431,7 +431,7 @@ function actor(e, main) {
 }
 // @spec An unfinished phase ends at the last observation, even after the process exits.
 // @case id=unclaimed,desc=`failure before receipt`,expect=`only the pickup interval is drawn`
-// @link docs/observation.md#reading-the-timeline
+// @link docs/observation.md#阅读时间线
 export function timing(b, updated) {
   const sent = Date.parse(b.started)
   const end = Math.max(sent, Date.parse(b.finished ?? updated))
@@ -607,7 +607,7 @@ function bounds(first, last, range) {
 
 // @spec Presets follow the latest observation, even when reviewing an old session.
 // @case id=partial-batch,desc=batch crosses the selected boundary,expect=zoom stays inside the range
-// @link docs/observation.md#reading-the-timeline
+// @link docs/observation.md#阅读时间线
 export function timelineWindows(first, last, ranges, work, batchId) {
   const { from, to } = bounds(first, last, ranges.activity)
   const batches = work
@@ -620,7 +620,7 @@ export function timelineWindows(first, last, ranges, work, batchId) {
 }
 
 // @spec Only plotted intervals and markers create lanes. The participant picker keeps the full roster.
-// @link docs/observation.md#reading-the-timeline
+// @link docs/observation.md#阅读时间线
 export function activityLanes({ participants, events, visible, who, start, end, batches, focus }) {
   const markers = new Map([
     ['user.input', 'point'],
