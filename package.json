@@ -1,6 +1,6 @@
 {
   "name": "@compforge/dsh-teamwork",
-  "version": "0.14.2",
+  "version": "0.15.0",
   "description": "Follow a Playbook in DSH, delegate specialist work to members and share a Board.",
   "type": "module",
   "main": "dist/plugin.js",
@@ -17,8 +17,7 @@
     "@modelcontextprotocol/server": "2.6.0",
     "acpx": "~0.27.0",
     "yaml": "^2.8.3",
-    "zod": "^4.6.7",
-    "ajv": "^8.20.0"
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.2.1",
@@ -37,5 +36,5 @@
     "url": "https://github.com/compforge/teamwork.git",
     "directory": "plugins/dsh"
   },
-  "gitHead": "3859aaf6c2a935e194cda7e14ee38009d9e4ff66"
+  "gitHead": "c96960d6576e88ac23fc3b9a133e5825ce968c91"
 }
