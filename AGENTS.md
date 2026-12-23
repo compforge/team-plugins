@@ -46,26 +46,38 @@ flowchart TB
 ## 代码地图
 
 ```text
-core/src/
-  loader/                 Playbook 分层发现、角色与授权规则校验
-  board/                  目标、消息、操作记录和 SQLite 存储
-  runtime/teamwork.ts     Main Session、BoardManager、跨团队地址解析
-  runtime/index.ts        BoardBinding、成员绑定、会话引用
-  runtime/member.ts       Member 的 metadata、spec、status
-  runtime/manager.ts      MemberManager 全局索引、Roster 团队内路由与容量
-  runtime/source.ts       MessageSource 和有序队列
-  runtime/controller.ts   单个成员的调度、状态与故障处理
-  runtime/client.ts       Client 契约、ClientRegistry 和 MainClient
-  observation/            事件定义、追加日志和批次统计
-plugins/
-  codex/plugin/           Leader Skill、插件清单、Hook 和 MCP 配置
-  codex/src/              server.ts 对接主会话，client.ts 和 app-server.ts 驱动成员
-  dsh/src/                Cordis 插件、子 Agent 和外部角色的生命周期
-  acp/src/                两宿主共用的 Leader 工具、Harness 选择和 ACP 适配
-cli/src/                  发现、校验、会话查询和 Inspector 服务
-cli/web/                  只读 Inspector
-examples/patch-review/    可运行的协作示例
-scripts/distribution.mjs  插件打包、分发分支和市场索引
+teamwork/
+├── core/
+│   └── src/
+│       ├── loader/             # Playbook 分层发现、角色与授权规则校验
+│       ├── board/              # 目标、消息、操作记录和 SQLite 存储
+│       ├── runtime/
+│       │   ├── teamwork.ts     # Main Session、BoardManager、跨团队地址解析
+│       │   ├── index.ts        # BoardBinding、成员绑定、会话引用
+│       │   ├── member.ts       # Member 的 metadata、spec、status
+│       │   ├── manager.ts      # MemberManager 全局索引、Roster 团队内路由与容量
+│       │   ├── source.ts       # MessageSource 和有序队列
+│       │   ├── controller.ts   # 单个成员的调度、状态与故障处理
+│       │   └── client.ts       # Client 契约、ClientRegistry 和 MainClient
+│       └── observation/        # 事件定义、追加日志和批次统计
+├── plugins/
+│   ├── codex/
+│   │   ├── plugin/             # Leader Skill、插件清单、Hook 和 MCP 配置
+│   │   └── src/
+│   │       ├── server.ts       # 主会话、Leader 工具和通知
+│   │       ├── client.ts       # 成员会话、执行与工具绑定
+│   │       └── app-server.ts   # App Server 的 stdio 连接与请求管理
+│   ├── dsh/
+│   │   └── src/                # Cordis 插件、子 Agent 和外部角色的生命周期
+│   └── acp/
+│       └── src/                # 两宿主共用的 Leader 工具、Harness 选择和 ACP 适配
+├── cli/
+│   ├── src/                    # 发现、校验、会话查询和 Inspector 服务
+│   └── web/                    # 只读 Inspector
+├── examples/
+│   └── patch-review/           # 可运行的协作示例
+└── scripts/
+    └── distribution.mjs        # 插件打包、分发分支和市场索引
 ```
 
 ## 关键约束
