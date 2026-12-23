@@ -21,6 +21,22 @@ the DSH Leader.
 | Codex thread | Local stdio MCP server started by the plugin | Native Codex subagents by default, optional ACP |
 | DeepSeek Harness (DSH) root | In-process Cordis plugin | Native DSH children by default, Codex via ACP for selected roles |
 
+## Codex App Server
+
+In a Codex conversation, setting a role's harness to `codex` selects the
+[App Server Client](../plugins/codex/src/client.ts). The host needs a signed-in
+`codex` on PATH with support for dynamic tools. Each active member gets a
+private stdio process and its own thread. The member process disables the
+Teamwork Leader plugin. The four Board tools bind to the member and check
+the active thread and turn on every call.
+
+The CLI uses its local configuration and login. Only read-only and workspace-write
+sandboxes are supported. The member cannot approve interactive requests.
+Use a trusted workspace and check the CLI's permissions before delegating.
+A role model overrides the CLI default. A missing saved thread starts a fresh
+one. Other resume errors surface to the Leader. An interrupted connection after
+submission blocks the member pending inspection of prior effects.
+
 ## Reopening a Board
 
 The Leader is the main member. Its session and each teammate's own session
@@ -297,7 +313,7 @@ The host still validates the syntax but skips the availability check.
 ```
 
 - Omit the harness or select `native` to use the host's own subagents by default.
-- A matching host name (`codex` or `dsh`) selects native subagents even when
+- A matching host name selects the host backend (Codex App Server or DSH subagents) even when
   the command table contains that name. In this example, only DSH needs
   the Codex command. Main stays in its original conversation.
 - For any other name, `harnesses` must supply an ACP executable and optional

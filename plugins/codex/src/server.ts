@@ -28,6 +28,7 @@ import {
   output,
 } from '@compforge/teamwork-acp'
 
+import { CodexClient } from './client.js'
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
@@ -94,7 +95,8 @@ class LeaderSession {
     const commands = await resolveHarnesses(playbook, 'codex')
     const name = playbook.name
     const nativeCount = [...playbook.roles.values()].filter(
-      (role) => !delegationDisabled(playbook, role) && !commands.has(role.id),
+      (role) =>
+        role.config.harness !== 'codex' && !delegationDisabled(playbook, role) && !commands.has(role.id),
     ).length
     const endpoint = nativeCount
       ? await listenMcp((socket) => this.native.get(name)!.accept(socket))
@@ -125,6 +127,13 @@ class LeaderSession {
       this.native.set(name, native)
       for (const role of playbook.roles.values())
         this.team.clients.register(role.identity, native.createClient)
+    }
+    for (const role of playbook.roles.values()) {
+      if (role.config.harness === 'codex')
+        this.team.clients.register(
+          role.identity,
+          ({ metadata: { id } }) => new CodexClient({ run, id }, this.cwd),
+        )
     }
     registerAcpClients(
       this.team.clients,
