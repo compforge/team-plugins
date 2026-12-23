@@ -17,28 +17,30 @@ export class ExecutionUnconfirmed extends Error {
   }
 }
 
-/** One backend execution. Normal completion and ordinary errors both certify that the turn stopped. */
-export interface Runner {
+/** One member within an activation. Each run settles after its turn stops, unless execution is unconfirmed. */
+export interface Client {
   run(turn: RunInput): Promise<string>
   /** Accept into this run only. False guarantees no delivery. Rejection means delivery is uncertain. */
   steer?(input: string): Promise<boolean>
+  /** Release member resources after cancellation, including during session setup. */
+  close(): Promise<void>
 }
 
-export type RunnerFactory = (member: Member) => Runner
+export type ClientFactory = (member: Member) => Client
 
-/** @spec Bind backends per activation. Named members of a role share a factory, never a turn.
+/** @spec Bind backends per activation. Named members of a role share a factory, never a client.
  * @link docs/architecture.md#dispatch
  */
-export class RunnerRegistry {
-  private readonly byRole = new Map<string, RunnerFactory>()
+export class ClientRegistry {
+  private readonly byRole = new Map<string, ClientFactory>()
 
-  constructor(private readonly native: RunnerFactory) {}
+  constructor(private readonly native: ClientFactory) {}
 
-  register(roleId: string, factory: RunnerFactory) {
+  register(roleId: string, factory: ClientFactory) {
     this.byRole.set(roleId, factory)
   }
 
-  create(member: Member): Runner {
+  create(member: Member): Client {
     const factory = this.byRole.get(member.spec.role.id) ?? this.native
     return factory(member)
   }

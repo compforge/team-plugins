@@ -46,6 +46,8 @@ Teamwork 按相对路径整文件替换，缺失的文件从下一层查找。JS
 Leader 是主成员。大家在各自的会话里共同推进同一件事。
 追加任务或重启后，Teamwork 会按成员身份[尽量复用原会话](docs/sessions.md#reopening-a-board)，具体取决于对应 Harness 的恢复能力。
 
+任何成员都可以用 `receivers: ["developer"]` 直接联系开发角色。Teamwork 优先把消息发给任务负责人，其次是该角色的首位成员。
+角色空缺且有名额时，首条消息会自动创建首位成员。只有 Leader 能新增具名成员。
 Leader 优先复用合适的已有成员，成员忙时将后续任务排队。
 遇到相互独立的任务，例如分析两家公司的财报，可以分别派给 `researcher@acme` 和 `researcher@contoso`。
 在 `PLAYBOOK.md` 同级的 `config.json` 中写入 `{"maxMembers":10}`，每块 Board 各角色合计最多 10 位成员，Leader 不计入。

@@ -104,9 +104,18 @@ export class MemberManager implements MessageRouter {
       if (roles.some((target) => this.subscriber(target) === id)) topics.push(topic)
     return topics
   }
-  plan(message: Message) {
-    const { sender, receivers, topic, task } = message
-    this.reserveReceivers(sender, receivers)
+  plan(message: Message, implicitReply: boolean) {
+    const { sender, topic, task } = message
+    // Persist the same addresses that receive the post, including for task ownership queries.
+    try {
+      message.receivers = this.resolveReceivers(message, implicitReply)
+    } catch (error) {
+      // A rejected fanout has no Board entry. Surface a blocked role handoff to Main.
+      if (sender !== 'main' && error instanceof PlaybookError)
+        this.notice('Post from ' + sender + ' was not published. ' + error.message)
+      throw error
+    }
+    const { receivers } = message
     const roles = topic ? (this.watches.get(topic) ?? []) : []
     const missing = roles.filter((role) => !this.subscriber(role))
     // Leave allocation to Main if only a subset of the missing roles would fit.
@@ -161,8 +170,9 @@ export class MemberManager implements MessageRouter {
       }
     }
   }
-  close() {
+  async close() {
     this.abort.abort()
+    await Promise.all(Array.from(this.controllers.values(), (controller) => controller.close()))
   }
 
   list() {
@@ -244,7 +254,19 @@ export class MemberManager implements MessageRouter {
     })
     return id
   }
-  private reserveReceivers(id: string, receivers: string[]) {
+  /** @spec A bare role selects its task owner or default member. Only Main can add a named peer.
+   * @case id=direct-role,desc=an unstaffed role receives direct work,expect=one slot even with a matching watch
+   * @link docs/architecture.md#who-wakes-on-a-post
+   */
+  private resolveReceivers(message: Message, implicitReply: boolean) {
+    const { sender, task } = message
+    const resolved = message.receivers.map((receiver) => {
+      const role = this.playbook.roles.get(receiver)
+      // A reply to a short address must return to the original sender.
+      if (implicitReply || !role || !this.assigned.has(role)) return receiver
+      return this.subscriber(role, task) ?? receiver
+    })
+    const receivers = [...new Set(resolved)]
     const addresses: { role: Role; name: string }[] = []
     const counts = new Map<Role, number>()
     for (const receiver of receivers) {
@@ -252,7 +274,7 @@ export class MemberManager implements MessageRouter {
       const [roleId, name = roleId, ...extra] = required(receiver, 'receiver').split('@')
       const role = this.playbook.roles.get(roleId!)
       if (
-        id !== 'main' ||
+        (sender !== 'main' && receiver !== roleId) ||
         !role ||
         !name ||
         extra.length ||
@@ -280,6 +302,7 @@ export class MemberManager implements MessageRouter {
         [...counts.keys()].flatMap((role) => this.assigned.get(role) ?? []),
       )
     for (const { role, name } of addresses) this.reserve(role, name)
+    return receivers
   }
 
   private restoreMember(role: Role, name: string) {

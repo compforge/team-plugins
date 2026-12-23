@@ -20,7 +20,7 @@ core/src/
   runtime/manager.ts      MemberManager, capacity, routing and heartbeat timer
   runtime/source.ts       Routed Board input and ordered member queue
   runtime/controller.ts   One member's delivery decisions, status and serial execution
-  runtime/runner.ts       Single-turn Runner interface and backend registry
+  runtime/client.ts       Per-member Client interface and backend registry
   board/                  Roster, goals, message definitions and storage
   observation/            Event contract, session journals and batch summaries
 plugins/
@@ -44,8 +44,9 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   of role names, delivery stages and harness SDKs.
 - Activation binds one validated Playbook and shared goal to a live conversation.
   MemberManager routes complete Board messages. Each Controller reconciles one member's inbox.
-  Hosts register factories in a per-activation `RunnerRegistry`. Backends
-  supply a fresh `Runner` per turn and manage reusable sessions and tools.
+  Hosts register factories in a per-activation `ClientRegistry`. Each delegated
+  member’s Controller lazily creates one Client and reuses it across batches.
+  Backends manage sessions and tools. Await run.close() on exit.
   Keep ordering, permissions and routing in core so both hosts behave consistently.
 - Plugins and the CLI consume the public Core entry point. Keep the CLI
   independent of host SDKs. Listing and validating Playbooks leave sessions untouched.

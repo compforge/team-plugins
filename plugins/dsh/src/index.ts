@@ -160,11 +160,12 @@ export function apply(ctx: Context) {
     'playbook_exit',
     'Stop this activation and interrupt members. Keep the Board for later use.',
     {},
-    (agent) => {
+    async (agent) => {
       leader(agent)
-      close(agent)
+      const closing = close(agent)
       roleSkills.delete(agent)
       expose(agent)
+      await closing
       return 'Playbook exited'
     },
   )

@@ -54,7 +54,7 @@ export class PlaybookError extends Error {
   static unknownMember(id: string) {
     return new PlaybookError(
       'UNKNOWN_MEMBER',
-      `Unknown member ${id}. Check read_members for assigned names.`,
+      `Unknown member ${id}. Check read_members for a role ID or assigned name.`,
     )
   }
 }

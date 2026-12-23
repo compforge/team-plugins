@@ -11,7 +11,8 @@ import {
   type PlaybookRun,
   type Seat,
   type RunInput,
-  type RunnerRegistry,
+  type Client,
+  type ClientRegistry,
 } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
@@ -21,34 +22,28 @@ export { boardTools, output, memberOutput, listenMcp } from './mcp.js'
 
 class MemberError extends Error {}
 
+type Dispatch = (
+  turn: RunInput,
+  execute: (cwd: string, signal: AbortSignal) => Promise<string>,
+) => Promise<string>
+
 /** Resolve external roles at activation. The host retains its own execution and cancellation boundary. */
-export function registerAcpRunners(
-  runners: RunnerRegistry,
+export function registerAcpClients(
+  clients: ClientRegistry,
   commands: ReadonlyMap<string, string[]>,
-  playbookRun: PlaybookRun,
-  steer: (run: PlaybookRun, id: string, input: string) => Promise<boolean>,
-  dispatch: (
-    memberId: string,
-    turn: RunInput,
-    command: string[],
-    instructions: string,
-  ) => Promise<string>,
+  run: PlaybookRun,
+  onError: (error: unknown) => void,
+  dispatch: Dispatch,
 ) {
   for (const [roleId, command] of commands) {
-    runners.register(roleId, ({ metadata: { id }, spec: { role } }) => ({
-      steer: (input) => steer(playbookRun, id, input),
-      run(turn) {
-        const skills = role.skills.length
-          ? 'Check your own skill catalog for ' +
-            role.skills.join(', ') +
-            '. Report unavailable skills to the Leader.'
-          : ''
-        const instructions =
-          guidance({ run: playbookRun, id }, skills) +
-          '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Playbook. Report denied permissions or missing tools.'
-        return dispatch(id, turn, command, instructions)
-      },
-    }))
+    clients.register(roleId, ({ metadata: { id }, spec: { role } }) => {
+      const skills = role.skills.length
+        ? 'Check your own skill catalog for ' +
+          role.skills.join(', ') +
+          '. Report unavailable skills to the Leader.'
+        : ''
+      return acpClient({ run, id }, command, skills, onError, dispatch)
+    })
   }
 }
 
@@ -194,7 +189,7 @@ async function connect(
   }
 }
 
-type Client = Awaited<ReturnType<typeof connect>>
+type Connection = Awaited<ReturnType<typeof connect>>
 
 export function diagnostic(error: unknown) {
   const code = isAcpRuntimeError(error) ? error.code : error instanceof Error ? error.name : 'UNKNOWN'
@@ -203,87 +198,76 @@ export function diagnostic(error: unknown) {
     : `ACP member failed (${code}). Check the adapter command, login and workspace permissions.`
 }
 
-/** Each activation owns one persistent ACP session per member address. */
-export function memberSessions(onError: (error: unknown) => void) {
-  type Session = { cwd: string; client: Promise<Client>; steer?: (text: string) => Promise<boolean> }
-  const clients = new Map<PlaybookRun, Map<string, Session>>()
+// The host owns each turn's cancellation signal. Only the connection survives between turns.
+function acpClient(
+  seat: Seat,
+  command: string[],
+  skills: string,
+  onError: (error: unknown) => void,
+  dispatch: Dispatch,
+): Client {
+  const { run, id } = seat
+  let session: { cwd: string; connection: Promise<Connection> } | undefined
+  let steering: ((text: string) => Promise<boolean>) | undefined
+  let closing: Promise<void> | undefined
 
-  async function release(run: PlaybookRun) {
-    const group = clients.get(run)
-    if (!group) return
-    clients.delete(run)
-    await Promise.all(
-      [...group.values()].map(async ({ client }) => {
+  async function execute({ input, batchId }: RunInput, cwd: string, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const first = !session
+    session ??= { cwd, connection: connect(seat, cwd, command, onError, signal) }
+    if (session.cwd !== cwd) throw new Error('Workspace changed during ACP assignment')
+    const client = await session.connection.catch((error) => {
+      session = undefined
+      throw error
+    })
+    try {
+      signal.throwIfAborted()
+      let prompt = input
+      if (first) {
+        prompt =
+          guidance(seat, skills) +
+          '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Playbook. Report denied permissions or missing tools.\n\n' +
+          input
+        if (!client.resumed) prompt = run.newSessionPrompt(id, prompt)
+      }
+      steering = (text) => client.steer(text, signal)
+      return await client.invoke(prompt, signal, batchId)
+    } catch (error) {
+      // A failed turn may have acted. Only a later batch can open a new connection.
+      steering = undefined
+      if (!run.closed) {
+        if (client.session) run.released(id, client.session)
+        session = undefined
+        closing = client.close()
         try {
-          await (await client).close()
-        } catch (error) {
-          onError(error)
+          await closing
+        } catch (shutdownError) {
+          onError(shutdownError)
+          throw new ExecutionUnconfirmed('shutdown-failed')
+        } finally {
+          closing = undefined
         }
-      }),
-    )
+        if (!client.stopped()) throw new ExecutionUnconfirmed('shutdown-failed')
+      }
+      throw new MemberError(
+        diagnostic(error) + ' Check side effects before continuing. Only new work will reconnect.',
+        { cause: error },
+      )
+    } finally {
+      steering = undefined
+    }
   }
 
   return {
-    release,
-    runs: () => clients.keys(),
-    async steer(run: PlaybookRun, id: string, input: string) {
-      return clients.get(run)?.get(id)?.steer?.(input) ?? false
+    run(turn) {
+      return dispatch(turn, (cwd, signal) => execute(turn, cwd, signal))
     },
-    async dispatch(
-      run: PlaybookRun,
-      memberId: string,
-      command: string[],
-      cwd: string,
-      { input, signal: active, batchId }: RunInput,
-      instructions: string,
-    ) {
-      active.throwIfAborted()
-      let group = clients.get(run)
-      if (!group) {
-        group = new Map()
-        clients.set(run, group)
-      }
-      let session = group.get(memberId)
-      const first = !session
-      if (!session) {
-        session = { cwd, client: connect({ id: memberId, run }, cwd, command, onError, active) }
-        group.set(memberId, session)
-      }
-      if (session.cwd !== cwd) throw new Error('Workspace changed during ACP assignment')
-      const client = await session.client.catch((error) => {
-        // A failed handshake never established a session. Allow explicit reassignment.
-        group.delete(memberId)
-        throw error
-      })
-      try {
-        let prompt = input
-        if (first) {
-          prompt = instructions + '\n\n' + input
-          if (!client.resumed) prompt = run.newSessionPrompt(memberId, prompt)
-        }
-        // DSH reuses the session across distinct per-turn cancellation signals.
-        session.steer = (text) => client.steer(text, active)
-        return await client.invoke(prompt, active, batchId)
-      } catch (error) {
-        // The adapter may already have acted. Only a later batch may reconnect.
-        if (clients.has(run)) {
-          if (client.session) run.released(memberId, client.session)
-          group.delete(memberId)
-          try {
-            await client.close()
-          } catch (shutdownError) {
-            onError(shutdownError)
-            throw new ExecutionUnconfirmed('shutdown-failed')
-          }
-          if (!client.stopped()) throw new ExecutionUnconfirmed('shutdown-failed')
-        }
-        throw new MemberError(
-          diagnostic(error) + ' Check side effects before continuing. Only new work will reconnect.',
-          { cause: error },
-        )
-      } finally {
-        session.steer = undefined
-      }
+    async steer(input) {
+      return steering?.(input) ?? false
+    },
+    async close() {
+      if (closing) return closing
+      if (session) await (await session.connection).close()
     },
   }
 }

@@ -1,4 +1,4 @@
-import { resolveHarnesses, registerAcpRunners } from '@compforge/teamwork-acp'
+import { resolveHarnesses, registerAcpClients } from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -8,7 +8,7 @@ import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagen
 import {
   delegationDisabled,
   PlaybookRun,
-  RunnerRegistry,
+  ClientRegistry,
   type Member,
   type RunInput,
   type Host,
@@ -46,24 +46,16 @@ export function nativeSessions(ctx: Context) {
     return children.get(agent.id)
   }
 
+  const closing = new Set<Promise<void>>()
   function close(parent: Agent) {
     const run = leaders.get(parent)
     if (!run) return
     leaders.delete(parent)
-
-    run.close()
-    acp.close(run)
-    for (const [id, child] of children) {
-      if (child.run !== run) continue
-      children.delete(id)
-      child.pending?.reject(new Error('Playbook exited'))
-      try {
-        ctx.subagents.interrupt(id, { kind: 'ancestor', agent: parent })
-      } catch (error) {
-        ctx.logger.warn('teamwork interrupt %s: %o', id, error)
-      }
-    }
+    const task = run.close()
+    closing.add(task)
+    void task.finally(() => closing.delete(task))
     ctx.logger.info('teamwork exit %s', run.id)
+    return task
   }
 
   async function activate(parent: Agent, playbook: Playbook, goal: string, signal: AbortSignal) {
@@ -115,6 +107,7 @@ export function nativeSessions(ctx: Context) {
             ctx.subagents
               .sendMessage(parent, previous, [{ type: 'text', text: input }], { signal })
               .then(() => {
+                signal.throwIfAborted()
                 if (restoring) run.bound(memberId, 'dsh', previous)
                 attach(child)
                 run.received(memberId, batchId)
@@ -166,6 +159,7 @@ export function nativeSessions(ctx: Context) {
           delivery: 'caller',
           maxDepth: ctx.subagents.resolveMaxDepth(),
         })
+        signal.throwIfAborted()
         run.bound(memberId, 'dsh', childId)
         attach(children.get(childId)!)
         run.received(memberId, batchId)
@@ -184,7 +178,7 @@ export function nativeSessions(ctx: Context) {
     const host: Host = {
       cwd: ctx.workingDirectory.get(parent.session),
       nativeModel: parent.model.current()?.model,
-      runners: new RunnerRegistry((member) => {
+      clients: new ClientRegistry((member) => {
         let current: Child | undefined
         return {
           async run(turn) {
@@ -199,6 +193,15 @@ export function nativeSessions(ctx: Context) {
                 current.steer = undefined
                 current = undefined
               }
+            }
+          },
+          async close() {
+            for (const [id, child] of children) {
+              if (child.run !== run || child.id !== member.metadata.id) continue
+              children.delete(id)
+              child.steer?.resolve(false)
+              child.pending?.reject(new Error('Playbook exited'))
+              ctx.subagents.interrupt(id, { kind: 'ancestor', agent: parent })
             }
           },
           async steer(input) {
@@ -231,8 +234,12 @@ export function nativeSessions(ctx: Context) {
       },
     }
     const run = new PlaybookRun(playbook, goal, host, { harness: 'dsh', session: parent.id })
-    registerAcpRunners(host.runners, commands, run, acp.steer, (id, turn, command, instructions) =>
-      acp.dispatch(parent, run, id, command, turn, instructions),
+    registerAcpClients(
+      host.clients,
+      commands,
+      run,
+      (error) => ctx.logger.warn('teamwork ACP: %o', error),
+      (turn, execute) => acp(parent, turn, execute),
     )
     leaders.set(parent, run)
 
@@ -290,8 +297,9 @@ export function nativeSessions(ctx: Context) {
     }
     return { ...decision, messages }
   })
-  ctx.effect(() => () => {
+  ctx.effect(() => async () => {
     for (const parent of leaders.keys()) close(parent)
+    await Promise.all(closing)
   })
 
   return { seat, activate, close }

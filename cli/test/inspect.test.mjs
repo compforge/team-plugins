@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import {
   journal,
   loadPlaybook,
-  RunnerRegistry,
+  ClientRegistry,
   PlaybookRun,
   readBoard,
   summarize,
@@ -461,7 +461,7 @@ test(
     const host = {
       log() {},
       notify() {},
-      runners: new RunnerRegistry(() => ({ run: async () => 'done' })),
+      clients: new ClientRegistry(() => ({ async close() {}, run: async () => 'done' })),
     }
     const scope = { harness: 'codex', session: 'thread' }
     const first = new PlaybookRun(playbook, 'Original goal', host, scope)
@@ -644,7 +644,7 @@ test('Main Session joins Board actions to their journal entries once, even with 
     observe: (e) => events.push(e),
     notify() {},
     log() {},
-    runners: new RunnerRegistry(() => ({ run: async () => '' })),
+    clients: new ClientRegistry(() => ({ async close() {}, run: async () => '' })),
   }
   const first = new PlaybookRun(pb, 'First goal', host, scope)
   first.board.completeGoal('main', first.board.goals('main')[0])

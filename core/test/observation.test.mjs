@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
   loadPlaybook,
-  RunnerRegistry,
+  ClientRegistry,
   PlaybookRun,
   journal,
   summarize,
@@ -61,7 +61,8 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   const log = journal('codex', 'session', 'full')
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: log.record,
-    runners: new RunnerRegistry(({ spec: { role } }) => ({
+    clients: new ClientRegistry(({ spec: { role } }) => ({
+      async close() {},
       async run() {
         run.received(role.id)
         return 'done'
@@ -118,7 +119,7 @@ test('live and recorded rosters follow actual membership across receipts and lat
   let turn = Promise.withResolvers()
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: (e) => events.push(e),
-    runners: new RunnerRegistry(() => ({ run: () => turn.promise })),
+    clients: new ClientRegistry(() => ({ async close() {}, run: () => turn.promise })),
     notify() {},
     log() {},
   })
@@ -130,13 +131,13 @@ test('live and recorded rosters follow actual membership across receipts and lat
     return members.slice(1)
   }
   const api = run.sendMessage('main', { content: 'test', receivers: ['developer@api'] }).receivers[0]
-  run.sendMessage('main', { content: 'review', receivers: ['developer'] }).receivers[0]
+  run.sendMessage('main', { content: 'review', receivers: ['developer@ui'] }).receivers[0]
   await tick()
   assert.deepEqual(
     check().map((m) => [m.id, m.phase, m.current.phase, m.joinedAt]),
     [
       [api, 'running', 'dispatched', undefined],
-      ['developer', 'running', 'dispatched', undefined],
+      ['developer@ui', 'running', 'dispatched', undefined],
     ],
   )
   run.bound(api, 'test', 'first')
@@ -147,9 +148,9 @@ test('live and recorded rosters follow actual membership across receipts and lat
   assert.equal(joined.lastWakeAt, undefined)
   t.mock.timers.tick(10)
   run.received(api)
-  run.received('developer')
+  run.received('developer@ui')
   const [apiMember, developer] = check()
-  assert.equal(developer.id, 'developer')
+  assert.equal(developer.id, 'developer@ui')
   assert.equal(developer.lastWakeAt, developer.joinedAt)
   assert.equal(apiMember.current.phase, 'working')
   assert.ok(apiMember.lastWakeAt > joined.joinedAt)
@@ -185,7 +186,7 @@ test('activity, published progress and reminders have independent clocks', async
   const turn = Promise.withResolvers()
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: (event) => events.push(event),
-    runners: new RunnerRegistry(() => ({ run: () => turn.promise })),
+    clients: new ClientRegistry(() => ({ async close() {}, run: () => turn.promise })),
     notify() {},
     log() {},
   })
@@ -253,7 +254,7 @@ test('goal history replays creation times and completion without disclosing omit
       full.record(e)
       metadata.record(e)
     },
-    runners: new RunnerRegistry(() => ({ run: async () => 'done' })),
+    clients: new ClientRegistry(() => ({ async close() {}, run: async () => 'done' })),
     notify() {},
     log() {},
   })
@@ -388,7 +389,8 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
       if (e.type === 'member.queued') throw new Error('write failed')
       events.push(e)
     },
-    runners: new RunnerRegistry(() => ({
+    clients: new ClientRegistry(() => ({
+      async close() {},
       async run() {
         throw new Error('member failed')
       },

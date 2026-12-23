@@ -3,7 +3,7 @@ import { connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
-import { Client } from '@modelcontextprotocol/client'
+import { Client as McpClient } from '@modelcontextprotocol/client'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
@@ -12,7 +12,7 @@ import {
   type PlaybookRun,
   type Role,
   type Member,
-  type Runner,
+  type Client,
 } from '@compforge/teamwork'
 import { boardTools, type listenMcp, memberOutput, output } from '@compforge/teamwork-acp'
 
@@ -208,7 +208,7 @@ export function nativeMembers(
   }
   return {
     accept,
-    createRunner({ metadata: { id }, spec: { role } }: Member): Runner {
+    createClient({ metadata: { id }, spec: { role } }: Member): Client {
       return {
         run({ input, batchId }) {
           let inbox = members.get(id)
@@ -217,6 +217,10 @@ export function nativeMembers(
             members.set(id, inbox)
           }
           return inbox.dispatch(input, batchId)
+        },
+        async close() {
+          members.get(id)?.revoke('disconnected')
+          members.delete(id)
         },
       }
     },
@@ -244,7 +248,6 @@ export function nativeMembers(
         })
     },
     async close() {
-      for (const inbox of members.values()) inbox.revoke('disconnected')
       await endpoint.close()
     },
   }
@@ -257,7 +260,7 @@ export function childTools(
   thread: (ctx: ServerContext) => string,
   isLeader: (id: string) => boolean,
 ) {
-  const children = new Map<string, { client: Client; socket: Socket; joined: boolean }>()
+  const children = new Map<string, { client: McpClient; socket: Socket; joined: boolean }>()
   function forward(ctx: ServerContext) {
     const child = children.get(thread(ctx))
     if (!child?.joined) return
@@ -282,7 +285,7 @@ export function childTools(
       if (!args.invitation) return active(ctx)('codex_inbox', args)
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.20.0' })
+      const client = new McpClient({ name: 'teamwork-child', version: '0.20.0' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)

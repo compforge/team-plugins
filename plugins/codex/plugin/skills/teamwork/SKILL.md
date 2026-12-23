@@ -7,7 +7,10 @@ description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal thr
 
 Follow the active definition. Use post_message to share content on the Board.
 Use read_members to find the responsible role by description. For direct
-delivery, put an ID from members in receivers. You can also post an exact
+delivery, put a role ID or an existing member ID in receivers. A role selects
+its task owner or first member and can start its first member on demand.
+Only main can create a named member. Main is notified if a direct post
+is rejected for an unknown address or insufficient capacity. You can post an exact
 topic from the role's watch list, even before a member is assigned.
 Use kind question to ask and kind answer with replyTo to respond. A reply
 defaults to the original sender and task. For a correction, address the

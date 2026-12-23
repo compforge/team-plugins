@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
   loadPlaybook,
-  RunnerRegistry,
+  ClientRegistry,
   PlaybookRun,
   guidance,
   summarize,
@@ -21,7 +21,8 @@ async function team(t, work = async () => 'ok', configure = () => {}, steer) {
     notices = [],
     events = []
   const run = new PlaybookRun(playbook, 'ship', {
-    runners: new RunnerRegistry(({ metadata: { id } }) => ({
+    clients: new ClientRegistry(({ metadata: { id } }) => ({
+      async close() {},
       steer,
       async run({ input }) {
         calls.push({ id, input })
@@ -118,6 +119,82 @@ test('invalid fanout is atomic and feedback follows the named task owner', async
   await tick()
   assert.equal(calls.length, 4)
   assert.equal(calls.at(-1).id, 'developer@api')
+})
+
+test('a peer can staff a role directly, but cannot expand it or partially reserve a fanout', async (t) => {
+  const { run, calls, playbook, notices } = await team(t)
+  const author = 'developer@api'
+  run.sendMessage('main', { receivers: [author], content: 'make' })
+  await tick()
+  const ask = (...receivers) => run.sendMessage(author, { receivers, content: 'review' })
+  assert.throws(() => ask('reviewer', 'missing'), /UNKNOWN_MEMBER/)
+  assert.throws(() => ask('reviewer', 'reviewer@extra'), /UNKNOWN_MEMBER/)
+  playbook.config.maxMembers = 1
+  assert.throws(() => ask('reviewer'), /MEMBER_QUOTA_EXCEEDED/)
+  playbook.config.maxMembers = 2
+  playbook.roles.get('reviewer').config.maxMembers = 0
+  assert.throws(() => ask('reviewer'), /MEMBER_QUOTA_EXCEEDED/)
+  assert.equal(run.status().members.length, 2)
+  assert.equal(run.board.list('main').messages.length, 1)
+  await tick()
+  const alerts = notices.join('\n')
+  assert.match(alerts, /Post from developer@api was not published.*UNKNOWN_MEMBER.*missing/)
+  assert.match(alerts, /MEMBER_QUOTA_EXCEEDED.*Playbook maxMembers=1/)
+  assert.match(alerts, /MEMBER_QUOTA_EXCEEDED.*role reviewer reached maxMembers=0/)
+  playbook.roles.get('reviewer').config.maxMembers = 1
+  const first = ask('reviewer')
+  const next = run.sendMessage(author, {
+    receivers: ['reviewer'],
+    topic: 'changes.ready',
+    content: 'also check this',
+  })
+  await tick()
+  assert.equal(run.status().members.length, 3)
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    [author, 'reviewer'],
+  )
+  assert.deepEqual(calls[1].input.split('\n').map(JSON.parse), [first, next])
+  assert.throws(() => ask('reviewer@extra'), /UNKNOWN_MEMBER/)
+})
+
+test('role addresses reuse task owners, deduplicate and preserve replies to the short address', async (t) => {
+  const { run, calls } = await team(t)
+  run.sendMessage('main', { receivers: ['developer@ui', 'reviewer'], content: 'start' })
+  run.sendMessage('main', { receivers: ['developer@api'], task: 'csv', content: 'export' })
+  await tick()
+  const post = run.sendMessage('reviewer', {
+    receivers: ['developer', 'developer@api'],
+    topic: 'reviews.changes_requested',
+    task: 'csv',
+    content: 'fix',
+  })
+  await tick()
+  assert.deepEqual(post.receivers, ['developer@api'])
+  assert.deepEqual(run.readMessage('main', post.id), post)
+  assert.deepEqual(
+    calls.filter((c) => c.input.includes(post.id)).map((c) => c.id),
+    ['developer@api'],
+  )
+  assert.deepEqual(
+    run.sendMessage('main', { receivers: ['developer'], content: 'fallback' }).receivers,
+    ['developer@ui'],
+  )
+  assert.equal(run.status().members.length, 4)
+  const question = run.sendMessage('reviewer', { kind: 'question', task: 'csv', content: 'ready?' })
+  run.sendMessage('main', { receivers: ['reviewer@two'], task: 'csv', content: 'second check' })
+  const answer = run.sendMessage('developer@api', {
+    kind: 'answer',
+    replyTo: question.id,
+    content: 'yes',
+  })
+  assert.deepEqual(answer.receivers, ['reviewer'])
+  const explicit = run.sendMessage('developer@api', {
+    replyTo: question.id,
+    receivers: ['reviewer'],
+    content: 'confirm with the owner',
+  })
+  assert.deepEqual(explicit.receivers, ['reviewer@two'])
 })
 
 test('heartbeat never wakes idle members merely because they skipped read_messages', async (t) => {
@@ -449,7 +526,7 @@ test('message kinds describe shared content and answers reference a stored messa
     )
 })
 
-test('one stable member gets a fresh backend runner for each queued batch', async (t) => {
+test('one member reuses a client across batches and closes it once', async (t) => {
   const playbook = await loadPlaybook({
     name: 'patch-review',
     source: 'project',
@@ -460,15 +537,22 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
   const members = []
   const turns = []
   const executions = []
-  const runners = new RunnerRegistry(() => ({
+  const closed = []
+  const release = Promise.withResolvers()
+  const clients = new ClientRegistry(() => ({
+    async close() {},
     run: async () => {
       executions.push('native')
       return 'ok'
     },
   }))
-  runners.register('developer', (member) => {
+  clients.register('developer', (member) => {
     members.push(member)
     return {
+      async close() {
+        closed.push(member.metadata.id)
+        await release.promise
+      },
       async run(turn) {
         turns.push(turn)
         executions.push(turn.batchId)
@@ -479,7 +563,7 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
     }
   })
   const run = new PlaybookRun(playbook, 'ship', {
-    runners,
+    clients,
     notify() {},
     log() {},
   })
@@ -495,8 +579,7 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
   await tick()
   assert.equal(turns.length, 2)
   const [a, b] = turns
-  assert.equal(members.length, 2)
-  assert.equal(members[0], members[1])
+  assert.equal(members.length, 1)
   assert.equal(members[0].metadata.identity, 'patch-review/developer/api')
   assert.equal(members[0].spec.role, role)
   assert.ok(Object.isFrozen(members[0]))
@@ -512,6 +595,55 @@ test('one stable member gets a fresh backend runner for each queued batch', asyn
   await tick()
   assert.deepEqual(executions, [a.batchId, b.batchId, 'native'])
   assert.equal(run.busy, false)
+  assert.deepEqual(closed, [])
+  const closing = run.close()
+  assert.equal(a.signal.aborted, true)
+  assert.equal(run.close(), closing)
+  release.resolve()
+  await closing
+  assert.deepEqual(closed, ['developer@api'])
+})
+
+test('exit aborts each live client before closing it and isolates cleanup failures', async (t) => {
+  const playbook = await loadPlaybook({
+    name: 'patch-review',
+    source: 'project',
+    directory: 'examples/patch-review',
+  })
+  const closed = []
+  const failures = []
+  const clients = new ClientRegistry(({ metadata: { id } }) => {
+    const work = Promise.withResolvers()
+    let signal
+    return {
+      run(turn) {
+        signal = turn.signal
+        return work.promise
+      },
+      async close() {
+        closed.push([id, signal.aborted])
+        work.resolve('late')
+        if (id === 'developer@api') throw Error('disconnect')
+      },
+    }
+  })
+  const run = new PlaybookRun(playbook, 'ship', {
+    clients,
+    log(event, detail) {
+      if (event === 'client close failed') failures.push(detail)
+    },
+    notify() {},
+  })
+  t.after(() => run.close())
+  run.sendMessage('main', { receivers: ['developer@api', 'developer@ui'], content: 'work' })
+  await tick()
+  await run.close()
+  assert.deepEqual(closed, [
+    ['developer@api', true],
+    ['developer@ui', true],
+  ])
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /developer@api/)
 })
 
 test('read_members separates role capacity from assigned identities and private diagnostics', async (t) => {
@@ -582,7 +714,7 @@ test('a member can discover a watched topic before assignment and then address t
   const reviewer = roles.find((r) => r.id === 'reviewer')
   assert.equal(reviewer.assigned, 0)
   assert.throws(
-    () => run.sendMessage(id, { receivers: [reviewer.id], content: 'review' }),
+    () => run.sendMessage(id, { receivers: ['reviewer@new'], content: 'review' }),
     /UNKNOWN_MEMBER/,
   )
   const topic = reviewer.watch.pop()
@@ -609,7 +741,8 @@ test('late receipts cannot move the next execution to working', async (t) => {
   const run = new PlaybookRun(p, 'receipts', {
     log() {},
     notify() {},
-    runners: new RunnerRegistry((member) => ({
+    clients: new ClientRegistry((member) => ({
+      async close() {},
       run(input) {
         const gate = Promise.withResolvers()
         turns.push({ member, input, gate })
