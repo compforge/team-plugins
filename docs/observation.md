@@ -180,6 +180,10 @@ includes `assignments`, `subscriptions` and a `byRole` breakdown.
 
 ## Leader coordination
 
+Leader deliveries share the Controller event stream. `member.delivered`
+records admission by the host, without claiming that a user turn finished.
+Delegation counts and batch summaries exclude Main's inbox.
+
 To enable the optional Codex hooks, review the two Teamwork commands in
 `/hooks` and trust them if appropriate. The Playbook can run without them.
 Overview and `stats` show coordination counts when at least one signal was

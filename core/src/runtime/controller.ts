@@ -6,7 +6,7 @@ import type { Observation, FaultReason } from '../observation/events.js'
 import { Heartbeat, progressReminder, reviewReminder } from './heartbeat.js'
 import { ancestry, type Trace } from './loop-guard.js'
 import { memberActivity, type Member, type MemberMetadata, type MemberStatus } from './member.js'
-import { ExecutionUnconfirmed, type Client } from './client.js'
+import { ExecutionUnconfirmed, type Client, type RunResult, type ClientFactory } from './client.js'
 import { MessageSource, type Delivery } from './source.js'
 import type { Host } from './index.js'
 
@@ -21,6 +21,9 @@ interface Execution {
 
 export interface ControllerContext {
   host: Host
+  playbook: string
+  createClient: ClientFactory
+  review?: boolean
   signal: AbortSignal
   record(event: Observation, time?: string): void
   save(): void
@@ -133,10 +136,10 @@ export class Controller {
   restore(previous: BoardMember, now: string) {
     this.joinedAt = previous.joinedAt
     this.lastWakeAt = previous.lastWakeAt
-    this.clock.lastActiveAt = this.id === 'main' ? now : previous.lastActiveAt
+    this.clock.lastActiveAt = this.ctx.review ? now : previous.lastActiveAt
     this.clock.lastProgressAt = previous.lastProgressAt
     this.clock.lastHeartbeatAt = previous.lastHeartbeatAt
-    if (this.id === 'main') this.clock.reviewedAt = now
+    if (this.ctx.review) this.clock.reviewedAt = now
   }
   remember(post: Pick<Message, 'kind' | 'id'>) {
     if (post.kind === 'progress') this.latestProgress = post.id
@@ -144,7 +147,7 @@ export class Controller {
   }
   onBoard(event: Extract<Observation, { type: `board.${string}` }>, time: string) {
     if (event.type === 'board.read') {
-      if (this.id === 'main' && event.via !== 'read') this.clock.reviewedAt = time
+      if (this.ctx.review && event.via !== 'read') this.clock.reviewedAt = time
       return
     }
     this.clock.lastActiveAt = time
@@ -228,14 +231,14 @@ export class Controller {
   }
 
   heartbeat(now: number) {
-    const main = this.id === 'main'
+    const main = !!this.ctx.review
     const since = main ? this.joinedAt : this.current?.receivedAt
     if (!since || this.fault || !this.clock.due(since, now, main)) return
     const time = new Date(now).toISOString()
     this.clock.lastHeartbeatAt = time
     this.ctx.save()
     this.ctx.record({ type: 'member.heartbeat', role: this.id, batchId: this.batchId }, time)
-    if (main) this.ctx.host.notify(reviewReminder, 'heartbeat')
+    if (main) this.source.notice(reviewReminder, 'heartbeat')
     else this.clock.pending = true
   }
 
@@ -269,7 +272,7 @@ export class Controller {
    * @link docs/architecture.md#dispatch
    */
   private async steer(active: Execution, item: Delivery) {
-    if (!active.client?.steer || this.ctx.signal.aborted) return false
+    if (item.trigger.kind !== 'direct' || !active.client?.steer || this.ctx.signal.aborted) return false
     // A member may publish a reply before the backend reports acceptance.
     // Include this delivery in the loop trace while its outcome is pending.
     const previousTrace = this.chain
@@ -359,21 +362,32 @@ export class Controller {
         queueIds: batch.map((item) => item.id),
       })
       this.ctx.host.log('dispatch', id + ' batch=' + batchId)
-      this.client ??= this.ctx.host.clients.create(member)
+      this.client ??= this.ctx.createClient(member)
       // Only a live batch accepts steering. Drain its last offer before reusing the client.
       active.client = this.client
-      let text: string
+      let result: RunResult
       try {
-        text = await active.client.run({ batchId, input, signal: this.ctx.signal })
+        result = await active.client.run({
+          playbook: this.ctx.playbook,
+          heartbeat: batch.every((item) => item.trigger.kind === 'heartbeat'),
+          batchId,
+          input,
+          signal: this.ctx.signal,
+        })
       } finally {
         active.client = undefined
         await active.steering
       }
       if (!this.ctx.signal.aborted) {
-        this.lastResult = text
+        if (typeof result !== 'string') {
+          this.received(batchId)
+          this.ctx.record({ type: 'member.delivered', role: id, batchId })
+          return
+        }
+        this.lastResult = result
         this.clock.lastActiveAt = new Date().toISOString()
         this.ctx.record(
-          { type: 'member.completed', role: id, batchId, detail: text },
+          { type: 'member.completed', role: id, batchId, detail: result },
           this.clock.lastActiveAt,
         )
       }

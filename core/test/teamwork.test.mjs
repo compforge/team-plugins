@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
+  MainClient,
   discover,
   loadPlaybook,
   delegationDisabled,
@@ -44,7 +45,7 @@ async function setup(t, execute = async () => 'done', definition) {
       },
     })),
     observe: (event) => events.push(event),
-    notify: (text) => notices.push(text),
+    main: new MainClient(({ input }) => notices.push(input)),
     log() {},
   })
   t.after(() => run.close())
@@ -73,9 +74,7 @@ test('named members reuse their declaration, serialize independently and retain 
         return turn.promise
       },
     })),
-    notify(text) {
-      notices.push(text)
-    },
+    main: new MainClient(({ input }) => notices.push(input)),
     log() {},
     observe(event) {
       events.push(event)
@@ -739,7 +738,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
   const calls = []
   const host = {
     log() {},
-    notify() {},
+    main: new MainClient(() => {}),
     clients: new ClientRegistry(({ metadata: { id } }) => ({
       async close() {},
       async run({ input }) {
@@ -901,6 +900,7 @@ test('main reviews active work and replies to the original sender', async (t) =>
   t.mock.timers.tick(599_999)
   assert.deepEqual(notices, [])
   t.mock.timers.tick(1)
+  await tick()
   assert.match(notices.shift(), /review open goals/)
   assert.equal(run.mainReminderDue, true)
   run.board.members('main')

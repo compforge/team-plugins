@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
+  MainClient,
   loadPlaybook,
   ClientRegistry,
   BoardBinding,
@@ -30,7 +31,7 @@ async function team(t, work = async () => 'ok', configure = () => {}, steer) {
         return work(id, input)
       },
     })),
-    notify: (text) => notices.push(text),
+    main: new MainClient(({ input }) => notices.push(input)),
     observe: (e) => events.push(e),
     log() {},
   })
@@ -486,7 +487,7 @@ test('stopped direct replies stay readable and only a new assignment runs', asyn
   const next = run.sendMessage('main', { receivers: [stopped.to], content: 'continue', task: 'next' })
   await tick()
   assert.equal(result.task, 'next')
-  const queued = events.filter((e) => e.type === 'member.queued')
+  const queued = events.filter((e) => e.type === 'member.queued' && e.role !== 'main')
   assert.equal(queued.at(-1).trigger.postId, next.id)
   assert.ok(!queued.some((e) => e.trigger.postId === stopped.postId))
 })
@@ -564,7 +565,7 @@ test('one member reuses a client across batches and closes it once', async (t) =
   })
   const run = new BoardBinding(playbook, 'ship', {
     clients,
-    notify() {},
+    main: new MainClient(() => {}),
     log() {},
   })
   t.after(() => run.close())
@@ -632,7 +633,7 @@ test('exit aborts each live client before closing it and isolates cleanup failur
     log(event, detail) {
       if (event === 'client close failed') failures.push(detail)
     },
-    notify() {},
+    main: new MainClient(() => {}),
   })
   t.after(() => run.close())
   run.sendMessage('main', { receivers: ['developer@api', 'developer@ui'], content: 'work' })
@@ -740,7 +741,7 @@ test('late receipts cannot move the next execution to working', async (t) => {
   const turns = []
   const run = new BoardBinding(p, 'receipts', {
     log() {},
-    notify() {},
+    main: new MainClient(() => {}),
     clients: new ClientRegistry((member) => ({
       async close() {},
       run(input) {

@@ -69,6 +69,8 @@ export class Roster implements MessageRouter {
   ) {
     this.context = {
       host,
+      playbook: playbook.name,
+      createClient: (member) => host.clients.create(member),
       signal: this.signal,
       record,
       save,
@@ -80,7 +82,19 @@ export class Roster implements MessageRouter {
       },
     }
     const main = metadata(playbook.name, playbook.leader, 'main')
-    this.main = new Controller(main, playbook.leader, this.context, joinedAt)
+    this.main = new Controller(
+      main,
+      playbook.leader,
+      {
+        ...this.context,
+        review: true,
+        createClient: () => host.main,
+        // Delivery cannot itself make the team busy or recursively notify a failed inbox.
+        changed() {},
+        notice: (text) => host.log('leader delivery failed', text),
+      },
+      joinedAt,
+    )
     this.register(this.main)
     for (const role of [playbook.leader, ...playbook.roles.values()]) {
       for (const topic of role.watch) {
@@ -111,7 +125,7 @@ export class Roster implements MessageRouter {
   })
   private dirty = false
   private scheduled = false
-  private pendingNotices: string[] = []
+  private alerted = false
 
   private subscriber(role: Role, task?: string) {
     if (role === this.playbook.leader) return 'main'
@@ -170,20 +184,20 @@ export class Roster implements MessageRouter {
     }
   }
   private deliver(id: string, post: Message, roles: string[]) {
-    if (id === 'main') {
-      const blocked = roles.filter((role) => role !== 'leader')
-      this.notice(JSON.stringify(post))
+    const recipient = this.get(id)
+    const trigger: MessageTrigger = {
+      kind: roles.length ? 'subscription' : 'direct',
+      postId: post.id,
+      by: post.sender,
+      topic: post.topic,
+    }
+    const sender = this.get(post.sender)
+    const trace = this.loops.follow(sender === this.main ? undefined : sender.trace, id, trigger)
+    if (!trace) return
+    recipient.source.receive(post, trigger, trace)
+    if (recipient === this.main) {
+      const blocked = roles.filter((role) => role !== this.playbook.leader.id)
       if (blocked.length) this.notice(`Matching roles: ${roles.join(', ')}. ${this.quota(blocked)}`)
-    } else {
-      const trigger: MessageTrigger = {
-        kind: roles.length ? 'subscription' : 'direct',
-        postId: post.id,
-        by: post.sender,
-        topic: post.topic,
-      }
-      const trace = this.loops.follow(this.get(post.sender).trace, id, trigger)
-      if (!trace) return
-      this.get(id).source.receive(post, trigger, trace)
     }
   }
   get mainReminderDue() {
@@ -350,7 +364,7 @@ export class Roster implements MessageRouter {
     return this.get(this.reserve(role, name))
   }
   get busy() {
-    return [...this.addresses.values()].some((m) => m.busy)
+    return [...this.addresses.values()].some((m) => m !== this.main && m.busy)
   }
   get closed() {
     return this.signal.aborted
@@ -362,7 +376,9 @@ export class Roster implements MessageRouter {
     return member
   }
   notice(text: string) {
-    this.pendingNotices.push(text)
+    if (this.closed) return
+    this.alerted = true
+    this.main.source.notice(text)
     this.flushSoon()
   }
 
@@ -371,24 +387,16 @@ export class Roster implements MessageRouter {
     this.scheduled = true
     queueMicrotask(() => {
       this.scheduled = false
-      if (this.closed) return
-      if (this.dirty && !this.busy) {
-        this.dirty = false
-        if (!this.pendingNotices.length)
-          this.pendingNotices.push(
-            [...this.addresses.values()].some((m) => m.faulted)
-              ? 'No runnable work remains. Check read_members for blocked members and verify prior effects.'
-              : 'All members are idle. Check read_members and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
-          )
-      }
-      if (this.pendingNotices.length) {
-        const notice = this.pendingNotices.splice(0).join('\n')
-        try {
-          this.host.notify(notice)
-        } catch (error) {
-          this.host.log('leader delivery failed', String(error))
-        }
-      }
+      const alerted = this.alerted
+      this.alerted = false
+      if (this.closed || !this.dirty || this.busy) return
+      this.dirty = false
+      if (alerted) return
+      this.main.source.notice(
+        [...this.addresses.values()].some((m) => m.faulted)
+          ? 'No runnable work remains. Check read_members for blocked members and verify prior effects.'
+          : 'All members are idle. Check read_members and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
+      )
     })
   }
 }

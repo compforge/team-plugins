@@ -1,6 +1,6 @@
 import { activationEvent, type Observation, type PlaybookEvent } from '../observation/events.js'
 import type { Controller } from './controller.js'
-import type { ClientRegistry } from './client.js'
+import type { ClientRegistry, MainClient } from './client.js'
 import { MemberManager, Roster } from './manager.js'
 import type { MessageInput } from '../board/message.js'
 import { PlaybookError } from '../errors.js'
@@ -14,7 +14,7 @@ export interface Host {
   cwd?: string
   nativeModel?: string
   observe?(event: PlaybookEvent): void
-  notify(input: string, kind?: 'heartbeat'): void
+  main: MainClient
 
   log(event: string, detail: string): void
 }
@@ -37,6 +37,9 @@ export class BoardBinding {
   }
   get busy() {
     return this.roster.busy
+  }
+  alert(text: string) {
+    this.roster.notice(text)
   }
   get mainReminderDue() {
     return this.roster.mainReminderDue

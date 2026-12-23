@@ -5,7 +5,7 @@ import { nativeMembers } from '../dist/native.js'
 import { connect as socketConnect } from 'node:net'
 import { setImmediate as tick } from 'node:timers/promises'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { ClientRegistry, BoardBinding, loadPlaybook, summarize } from '@compforge/teamwork'
+import { MainClient, ClientRegistry, BoardBinding, loadPlaybook, summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -245,7 +245,7 @@ for (const correction of ['use UTC', 'decline', 'uncertain', 'missing outcome'])
         .trim()
         .split('\n')
         .map(JSON.parse)
-      assert.equal(events.filter((e) => e.type === 'member.dispatched').length, 1)
+      assert.equal(events.filter((e) => e.type === 'member.dispatched' && e.role !== 'main').length, 1)
       assert.equal(
         events.find((e) => e.type === 'member.steered')?.outcome,
         correction === 'use UTC' ? 'accepted' : 'unknown',
@@ -536,7 +536,7 @@ test(
     })
     const host = {
       clients: new ClientRegistry((member) => native.createClient(member)),
-      notify() {},
+      main: new MainClient(() => {}),
       log() {},
       observe(e) {
         events.push(e)
@@ -605,7 +605,7 @@ test(
       events.filter((e) => e.type === 'member.faulted').map((e) => e.reason),
       ['stalled'],
     )
-    assert.equal(events.filter((e) => e.type === 'member.received').length, 1)
+    assert.equal(events.filter((e) => e.type === 'member.received' && e.role !== 'main').length, 1)
     assert.equal(events.filter((e) => e.type === 'member.progress').length, 1)
   },
 )

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
+  MainClient,
   loadPlaybook,
   ClientRegistry,
   BoardBinding,
@@ -33,7 +34,11 @@ test('activation records file provenance without workspace paths or definition t
     directory: 'examples/patch-review',
   })
   const log = journal('codex', 'sources', 'metadata')
-  new BoardBinding(playbook, 'Check dates', { observe: log.record, notify() {}, log() {} }).close()
+  new BoardBinding(playbook, 'Check dates', {
+    observe: log.record,
+    main: new MainClient(() => {}),
+    log() {},
+  }).close()
   await log.flush()
   const {
     events: [event],
@@ -68,7 +73,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
         return 'done'
       },
     })),
-    notify() {},
+    main: new MainClient(() => {}),
     log() {},
   })
   run.sendMessage('main', { content: 'start', receivers: ['developer'] }).receivers[0]
@@ -120,7 +125,7 @@ test('live and recorded rosters follow actual membership across receipts and lat
   const run = new BoardBinding(playbook, 'Goal', {
     observe: (e) => events.push(e),
     clients: new ClientRegistry(() => ({ async close() {}, run: () => turn.promise })),
-    notify() {},
+    main: new MainClient(() => {}),
     log() {},
   })
   t.after(() => run.close())
@@ -187,7 +192,7 @@ test('activity, published progress and reminders have independent clocks', async
   const run = new BoardBinding(playbook, 'Goal', {
     observe: (event) => events.push(event),
     clients: new ClientRegistry(() => ({ async close() {}, run: () => turn.promise })),
-    notify() {},
+    main: new MainClient(() => {}),
     log() {},
   })
   t.after(() => run.close())
@@ -255,7 +260,7 @@ test('goal history replays creation times and completion without disclosing omit
       metadata.record(e)
     },
     clients: new ClientRegistry(() => ({ async close() {}, run: async () => 'done' })),
-    notify() {},
+    main: new MainClient(() => {}),
     log() {},
   })
   const entry = run.board.addGoal('main', 'updated goal')
@@ -397,7 +402,7 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
         throw new Error('member failed')
       },
     })),
-    notify() {},
+    main: new MainClient(() => {}),
     log() {},
   })
   run.sendMessage('main', { content: 'test', receivers: ['developer'] }).receivers[0]

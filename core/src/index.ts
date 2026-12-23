@@ -38,6 +38,8 @@ export type {
 export {
   ExecutionUnconfirmed,
   ClientRegistry,
+  MainClient,
+  type RunResult,
   type ClientFactory,
   type RunInput,
   type Client,

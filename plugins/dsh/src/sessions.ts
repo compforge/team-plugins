@@ -10,9 +10,9 @@ import {
   Teamwork,
   type ClientFactory,
   ClientRegistry,
+  MainClient,
   type Member,
   type RunInput,
-  type Host,
   type Playbook,
   type Seat,
 } from '@compforge/teamwork'
@@ -47,7 +47,23 @@ export function nativeSessions(ctx: Context) {
   function session(agent: Agent) {
     let team = leaders.get(agent)
     if (!team) {
-      team = new Teamwork(new ClientRegistry(), { harness: 'dsh', session: agent.id })
+      team = new Teamwork(
+        new ClientRegistry(),
+        new MainClient(async ({ playbook, input, heartbeat, signal }) => {
+          // DSH parks steering while an empty initial step settles.
+          if (settling.has(agent)) await agent.whenIdle()
+          signal.throwIfAborted()
+          const run = leaders.get(agent)?.boards.get(playbook)
+          if (!run || (heartbeat && !run.mainReminderDue)) return
+          agent.steer(
+            createUserMessage({
+              content: [{ type: 'text', text: 'Teamwork [' + playbook + '] ' + input }],
+              source: { kind: 'teamwork', activation: run.id, heartbeat },
+            }),
+          )
+        }),
+        { harness: 'dsh', session: agent.id },
+      )
       leaders.set(agent, team)
     }
     return team
@@ -145,7 +161,7 @@ export function nativeSessions(ctx: Context) {
             previous,
             error.code,
           )
-          host.notify(
+          run.alert(
             memberId +
               ' could not resume its DSH session. Starting a fresh child without prior private context.',
           )
@@ -219,34 +235,16 @@ export function nativeSessions(ctx: Context) {
       }
     }
     for (const role of playbook.roles.values()) team.clients.register(role.identity, createClient)
-    const host: Host = {
+    const run = team.open(playbook, {
       cwd: ctx.workingDirectory.get(parent.session),
       nativeModel: parent.model.current()?.model,
-      clients: team.clients,
-      notify(text, kind) {
-        if (leaders.get(parent) !== team) return
-        const message = createUserMessage({
-          content: [{ type: 'text', text: 'Teamwork [' + playbook.name + '] ' + text }],
-          source: { kind: 'teamwork', activation: run.id, heartbeat: kind === 'heartbeat' },
-        })
-        // DSH parks new steering when an empty initial step ends. Wake after that boundary.
-        if (settling.has(parent)) {
-          void parent
-            .whenIdle()
-            .then(() => {
-              if (leaders.get(parent) === team) parent.steer(message)
-            })
-            .catch((error) => ctx.logger.warn('teamwork Leader wake failed: %o', error))
-        } else parent.steer(message)
-      },
       log(event, detail) {
         if (event.includes('failed')) ctx.logger.warn('teamwork %s %s %s', run.id, event, detail)
         else ctx.logger.info('teamwork %s %s %s', run.id, event, detail)
       },
-    }
-    const run = team.open(playbook, host)
+    })
     registerAcpClients(
-      host.clients,
+      team.clients,
       commands,
       run,
       (error) => ctx.logger.warn('teamwork ACP: %o', error),
