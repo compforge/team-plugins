@@ -73,8 +73,8 @@ without specifying a model uses the selected harness's default model.
 
 Override the model or harness for a role such as `shipyard/steward` in
 `~/.teamwork/config.json`. See [role harnesses](docs/sessions.md#role-harnesses)
-for example commands and [Board messages](docs/sessions.md#board-messages)
-for the message format. Only the host supplies commands.
+for example commands. Only the host supplies commands. Members use `post_message`
+and `read_msgs` to [share messages on the Board](docs/sessions.md#board-messages).
 Native Codex relies on the Leader to pass the invitation's model to spawn.
 MCP cannot independently confirm the model used.
 

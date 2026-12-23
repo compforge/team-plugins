@@ -115,7 +115,7 @@ class Activation {
       (this.native
         ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after messages and playbook_wait. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from playbook_status before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
         : '') +
-        'Inspect native bindings after send_msg. ' +
+        'Inspect native bindings after post_message. ' +
         'For required work call playbook_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
     )
     return readInstructions + '\n\n' + instructions

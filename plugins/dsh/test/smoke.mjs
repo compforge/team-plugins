@@ -35,7 +35,7 @@ try {
   dsh('headless', '--dump-config')
   dsh('plugin', '--profile', 'headless', 'add', plugin)
   const result = dsh('headless', '--patch', patch, '--json', 'Use patch-review to add dates')
-  for (const token of ['playbook_activate', 'send_msg', 'playbook_status', 'Returned to Leader'])
+  for (const token of ['playbook_activate', 'post_message', 'playbook_status', 'Returned to Leader'])
     assert.ok(result.includes(token), result.slice(-1200))
   process.env.HOME = home
   const boards = listBoards('dsh')

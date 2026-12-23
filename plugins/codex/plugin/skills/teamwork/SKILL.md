@@ -5,7 +5,7 @@ description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal thr
 
 ## Shared Board
 
-Follow the active definition. Use send_msg with content.
+Follow the active definition. Use post_message to share content on the Board.
 Address members in receivers or publish a watched topic. Use kind question
 to ask and kind answer with replyTo to respond. A reply defaults to the
 original sender and task. Everyone can read messages.
@@ -67,7 +67,7 @@ needed. A reminder alone calls for no new assignments.
    chunks from the saved result. Follow the instructions and check referenced
    skills against your catalog.
 3. Only main holds the implicit Leader role. Delegate specialist work by
-   default, including simple edits. Use send_msg with receivers such as
+   default, including simple edits. Use post_message with receivers such as
    ["developer@api"]. Check playbook_status for assigned names and read_members for joined
    members. Reuse a suitable member, queuing work if busy. Start another for
    independent work within maxMembers, such as api and ui for two developers.
@@ -82,7 +82,7 @@ needed. A reminder alone calls for no new assignments.
    Track handles by full address, such as
    developer@api. Use write_goal with action add for shared goals.
    To complete one copy text and createdAt from read_goals and use action complete.
-   Check native bindings after send_msg, playbook_status and playbook_wait.
+   Check native bindings after post_message, playbook_status and playbook_wait.
    Handle each invitation once. When it includes resumeThread, first use
    followup_task with that exact thread ID and the new invitation. On hosts
    with resume_agent, resume that ID then use send_input. Ask the child to
@@ -118,7 +118,7 @@ needed. A reminder alone calls for no new assignments.
    For each held subscription in loops, read its postId, check
    the repeated handoff and call playbook_resolve_loop with its id and action
    resume or stop. Check native bindings after resuming. Other work continues.
-   Use send_msg with replyTo set to the original message ID, asking the user only when
+   Use post_message with replyTo set to the original message ID, asking the user only when
    needed. After an interrupted wait, check playbook_status.
 6. Once required work is complete, check the evidence against the goal.
    Start any optional background member before ending the turn. Report what

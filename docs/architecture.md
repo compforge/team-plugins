@@ -113,7 +113,7 @@ independently. Every member can read three zones.
 - `read_goals` lists open goals in creation order. Only Main uses
   `write_goal({action:"add",text})` or `write_goal({action:"complete",text,createdAt})`.
   Goal changes do not wake members.
-- `read_msgs` and `send_msg` share evidence and coordinate work.
+- `read_msgs` and `post_message` share evidence and coordinate work.
   Codex, DSH and ACP use the same names and arguments.
 
 ### Reading messages
@@ -163,9 +163,9 @@ busy. Start another member for independent work within capacity. For example, tw
 researchers. A follow-up on the first report goes back to the first researcher.
 
 ```js
-send_msg({receivers: ["researcher@acme"], content: "Read Acme's annual report"})
-send_msg({receivers: ["researcher@contoso"], content: "Read Contoso's annual report"})
-send_msg({receivers: ["researcher@acme"], content: "Check Acme's revenue figures"})
+post_message({receivers: ["researcher@acme"], content: "Read Acme's annual report"})
+post_message({receivers: ["researcher@contoso"], content: "Read Contoso's annual report"})
+post_message({receivers: ["researcher@acme"], content: "Check Acme's revenue figures"})
 ```
 
 The address combines the role and name, such as `researcher@acme`. A name

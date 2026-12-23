@@ -123,14 +123,14 @@ test('DSH reopens the Board only for the same root session', async (t) => {
     for (const key of ['sender', 'role', 'topic', 'before', 'after', 'limit']) assert.ok(properties[key])
     assert.ok(!properties.member)
     assert.ok(!properties.key)
-    const send = ctx.tools.get('send_msg', leader).parameters.properties
-    assert.ok(send.topic && !send.key)
+    const post = ctx.tools.get('post_message', leader).parameters.properties
+    assert.ok(post.topic && !post.key)
   }
   await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer' }), /reason/)
   await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer', reason: ' ' }), /reason/)
   assert.equal((await invoke(leader, 'playbook_status')).covering, undefined)
   await invoke(leader, 'playbook_cover', { role: 'developer', reason: '  Backend unavailable  ' })
-  const { message: post } = await invoke(leader, 'send_msg', {
+  const { message: post } = await invoke(leader, 'post_message', {
     kind: 'progress',
     content: 'Reviewed imports',
   })
@@ -178,7 +178,7 @@ test(
           name: 'patch-review',
           goal: 'Inspect patch',
         })
-      if (turn === 2) return call('send_msg', { receivers: ['developer'], content: 'Inspect' })
+      if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Inspect' })
     })
     const directory = join(cwd, '.agents/playbooks/patch-review/roles')
     await writeFile(join(directory, 'reviewer/ROLE.md'), '---\ndescription: Review\n---\nReview changes')
@@ -191,7 +191,7 @@ test(
     await settle()
     assert.equal(ids.length, 1)
     const member = model.requests.find((r) => r.sessionId === ids[0])
-    assert.ok(member.tools.some((t) => t.name === 'send_msg'))
+    assert.ok(member.tools.some((t) => t.name === 'post_message'))
     assert.ok(!member.tools.some((tool) => tool.name === 'playbook_cover'))
     const response = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
     assert.match(JSON.stringify(response.messages.at(-1)), /patch-review\/leader\/main/)
@@ -216,7 +216,7 @@ test(
     await settle()
     assert.deepEqual(ids, [])
     assert.ok(tools().includes('playbook_activate'))
-    assert.ok(!tools().includes('send_msg'))
+    assert.ok(!tools().includes('post_message'))
     assert.deepEqual(listBoards('dsh'), [])
     assert.match(
       JSON.stringify(model.requests.at(-1).messages),
@@ -235,7 +235,7 @@ for (const scope of ['Playbook', 'role']) {
         ({ turn, call }) => {
           if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
           if (turn === 2) return call('playbook_cover', { role: 'developer', reason: 'maxMembers=0' })
-          if (turn === 3) return call('send_msg', { topic: 'changes.ready', content: 'patch A' })
+          if (turn === 3) return call('post_message', { topic: 'changes.ready', content: 'patch A' })
         },
         undefined,
         'unused',
@@ -272,7 +272,7 @@ for (const scope of ['Playbook', 'role']) {
         ['Export'],
       )
       assert.ok(tools().includes('playbook_resolve_loop'))
-      const { message: update } = await invoke('send_msg', {
+      const { message: update } = await invoke('post_message', {
         kind: 'progress',
         content: 'Reviewing candidate',
       })
@@ -289,11 +289,14 @@ for (const scope of ['Playbook', 'role']) {
         messages,
       )
       assert.deepEqual((await invoke('read_msgs', { role: 'leader' })).messages, [])
-      const previous = ctx.tools.get('send_msg', leader)
+      const previous = ctx.tools.get('post_message', leader)
       assert.equal((await invoke('playbook_status', {})).covering, 'developer')
       await invoke('playbook_cover', { role: 'reviewer', reason: 'maxMembers=0' })
       await assert.rejects(previous.execute({ content: 'late' }, exec), /Inactive Playbook binding/)
-      const { message: post } = await invoke('send_msg', { topic: 'reviews.ready', content: 'review' })
+      const { message: post } = await invoke('post_message', {
+        topic: 'reviews.ready',
+        content: 'review',
+      })
       assert.equal(post.topic, 'reviews.ready')
       assert.equal(post.role, 'reviewer')
       const page = { sender: 'main', limit: 1 }
@@ -310,7 +313,7 @@ for (const scope of ['Playbook', 'role']) {
       assert.deepEqual((await invoke('read_msgs', { ids: [update.id] })).messages[0], update)
       await invoke('playbook_cover', { role: 'leader' })
       assert.equal((await invoke('playbook_status', {})).covering, undefined)
-      assert.ok(tools().includes('send_msg'))
+      assert.ok(tools().includes('post_message'))
       const { sections } = await ctx.systemPrompt.assemble({ agent: leader, scope: leader })
       const restored = sections.find((section) => section.name === 'teamwork').text
       assert.match(restored, /Agree on scope/)
@@ -327,7 +330,7 @@ test(
     const { leader, model, settle, ids, ctx } = await fixture(t, ({ sessionId, turn, text, call }) => {
       if (sessionId === 'leader') {
         if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
-        if (turn === 2) return call('send_msg', { receivers: ['developer@api'], content: 'Build' })
+        if (turn === 2) return call('post_message', { receivers: ['developer@api'], content: 'Build' })
         return
       }
       if (turn === 1) {
@@ -335,7 +338,7 @@ test(
         return call('read_members', {})
       }
       if (turn === 2) {
-        return call('send_msg', { kind: 'progress', content: 'Checked input' })
+        return call('post_message', { kind: 'progress', content: 'Checked input' })
       }
     })
     prompt(leader, 'Use patch-review')
@@ -364,7 +367,8 @@ test('DSH queues a reply once when the member is busy', async (t) => {
   let reply
   const { leader, model, settle, ids, ctx } = await fixture(t, (req) => {
     if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined
-    if (req.turn === 1) return req.call('send_msg', { receivers: ['main'], content: 'Which time zone?' })
+    if (req.turn === 1)
+      return req.call('post_message', { receivers: ['main'], content: 'Which time zone?' })
     if (req.turn === 2) return req.call('read_members', {})
   })
   ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
@@ -374,7 +378,7 @@ test('DSH queues a reply once when the member is busy', async (t) => {
         messages: [q],
       } = JSON.parse(await ctx.tools.get('read_msgs', leader).execute({ receiver: 'main' }, exec))
       reply = JSON.parse(
-        await ctx.tools.get('send_msg', leader).execute({ replyTo: q.id, content: 'Use UTC' }, exec),
+        await ctx.tools.get('post_message', leader).execute({ replyTo: q.id, content: 'Use UTC' }, exec),
       ).message
     }
     return next()
@@ -394,9 +398,9 @@ test('The DSH Leader can resume one held handoff exactly once', { timeout: 15000
     if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined
     if (req.turn % 2 === 0 || req.turn > 9) return
     if (req.text.includes('You are developer'))
-      return req.call('send_msg', { topic: 'changes.ready', content: 'patch' })
+      return req.call('post_message', { topic: 'changes.ready', content: 'patch' })
     if (req.turn < 9)
-      return req.call('send_msg', { topic: 'reviews.changes_requested', content: 'revision' })
+      return req.call('post_message', { topic: 'reviews.changes_requested', content: 'revision' })
   })
   prompt(leader, 'Use patch-review')
   await settle()
@@ -432,7 +436,7 @@ test('returning to Leader releases temporary subscription routing', { timeout: 1
     .execute({ role: 'leader' }, { agent: leader, signal: new AbortController().signal })
   assert.doesNotMatch(await guidance(), /Board wakeups: .*changes.ready/)
   await ctx.tools
-    .get('send_msg', leader)
+    .get('post_message', leader)
     .execute(
       { receivers: ['reviewer'], content: 'Review' },
       { agent: leader, signal: new AbortController().signal },
@@ -450,10 +454,11 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
         if (sessionId === 'leader') {
           if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
           if (turn === 2) return call('write_goal', { action: 'add', text: 'Choose time zone' })
-          if (turn === 3) return call('send_msg', { receivers: ['developer@api'], content: 'Build API' })
+          if (turn === 3)
+            return call('post_message', { receivers: ['developer@api'], content: 'Build API' })
           if (messages.at(-1).source?.kind === 'user' && text.includes('Use UTC')) {
             const questionId = text.match(/developer@api sent a message.*?([a-f0-9-]{36})/)?.[1]
-            return call('send_msg', { replyTo: questionId, content: 'Use UTC' })
+            return call('post_message', { replyTo: questionId, content: 'Use UTC' })
           }
         } else if (
           (text.includes('main sent a message') && text.match(/main sent a message/g).length > 1) ||
@@ -464,9 +469,10 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
           if (turn === 1) return call('read_members', {})
           if (turn === 2) return call('read_goals', {})
           if (turn === 3) {
-            return call('send_msg', { kind: 'progress', content: 'Checked date formats' })
+            return call('post_message', { kind: 'progress', content: 'Checked date formats' })
           }
-          if (turn === 4) return call('send_msg', { receivers: ['main'], content: 'Which time zone?' })
+          if (turn === 4)
+            return call('post_message', { receivers: ['main'], content: 'Which time zone?' })
         }
       },
       undefined,
@@ -476,7 +482,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
     let retired
     ctx.on('subagent/start', ({ id }) => {
       const agent = ctx.agents.get(id)
-      retired ??= { agent, tool: ctx.tools.get('send_msg', agent) }
+      retired ??= { agent, tool: ctx.tools.get('post_message', agent) }
     })
     prompt(leader, 'Use patch-review')
     await settle()
@@ -570,12 +576,12 @@ test('DSH runs two independent review rounds with no Leader relay', { timeout: 1
     JSON.stringify(model.requests.filter((r) => r.sessionId === ids[1]).at(-1).messages),
     /patch B/,
   )
-  assert.ok(tools().includes('send_msg'))
+  assert.ok(tools().includes('post_message'))
   assert.ok(tools().includes('read_msgs'))
   prompt(leader, 'Exit playbook')
   await leader.whenIdle()
   assert.ok(tools().includes('playbook_activate'))
-  assert.ok(!tools().includes('send_msg'))
+  assert.ok(!tools().includes('post_message'))
   assert.ok(!tools().includes('read_msgs'))
 })
 test(
@@ -591,14 +597,14 @@ test(
               name: 'patch-review',
               goal: 'Filter by date',
             })
-          if (turn === 2) return call('send_msg', { receivers: ['developer'], content: 'Implement' })
+          if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Implement' })
           const last = messages.at(-1)
           if (last.source?.kind === 'user' && text.includes('UTC')) {
             const questionId = text.match(/developer sent a message.*?([a-f0-9-]{36})/)?.[1]
-            return call('send_msg', { replyTo: questionId, content: 'Use UTC' })
+            return call('post_message', { replyTo: questionId, content: 'Use UTC' })
           }
         } else if (turn === 1)
-          return call('send_msg', { receivers: ['main'], content: 'Which time zone?' })
+          return call('post_message', { receivers: ['main'], content: 'Which time zone?' })
         else if (turn === 3) return call('read_msgs', { receiver: 'developer' })
       },
     )
@@ -615,7 +621,7 @@ test(
     const last = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
     assert.match(JSON.stringify(last.messages), /main sent a message.*Use UTC/)
     assert.ok(!last.tools.some((x) => x.name === 'write_goal'))
-    assert.ok(last.tools.some((x) => x.name === 'send_msg'))
+    assert.ok(last.tools.some((x) => x.name === 'post_message'))
   },
 )
 
@@ -654,7 +660,10 @@ test('Leader can retry after an ACP handshake failure', { timeout: 20000 }, asyn
     (request) => {
       if (request.sessionId === 'leader' && request.turn > 2) {
         if (request.messages.at(-1).source?.kind === 'user' && request.text.includes('Retry now'))
-          return request.call('send_msg', { receivers: ['developer'], content: 'Retry implementation' })
+          return request.call('post_message', {
+            receivers: ['developer'],
+            content: 'Retry implementation',
+          })
         return
       }
       return reviewScript(request)
@@ -688,18 +697,18 @@ test(
     const goal = { name: 'patch-review', goal: 'Verify sessions' }
     const task = { receivers: ['developer@api'], content: 'Inspect' }
     await invoke('playbook_activate', goal)
-    await invoke('send_msg', task)
+    await invoke('post_message', task)
     await settle()
     assert.equal(ids.length, 1)
     await invoke('playbook_exit')
     assert.deepEqual((await invoke('playbook_list')).boards, ['patch-review'])
     await invoke('playbook_activate', goal)
     assert.equal(ids.length, 1)
-    const { message } = await invoke('send_msg', { ...task, content: 'Check prior results' })
+    const { message } = await invoke('post_message', { ...task, content: 'Check prior results' })
     await settle()
     assert.deepEqual(ids, [ids[0], ids[0]])
     const last = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
-    assert.ok(last.tools.some((t) => t.name === 'send_msg'))
+    assert.ok(last.tools.some((t) => t.name === 'post_message'))
     assert.equal(last.model, 'script')
     assert.ok(JSON.stringify(last.messages).includes(message.id))
     assert.doesNotMatch(JSON.stringify(last.messages), /Fresh session/)
@@ -720,7 +729,7 @@ test('DSH 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t) =
     )
   await invoke('playbook_activate', { name: 'patch-review', goal: 'check' })
   assert.ok(!tools().includes('playbook_delegate'))
-  const { message } = await invoke('send_msg', {
+  const { message } = await invoke('post_message', {
     receivers: ['developer'],
     kind: 'question',
     content: 'inspect',

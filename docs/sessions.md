@@ -131,7 +131,7 @@ child receives links to prior evidence and only the new work.
 A native Codex member has 90 seconds after dispatch to receive the batch
 through `playbook_next`. Joining alone leaves that deadline in place. After
 receipt, 30 minutes without explicit progress stalls the member. During long
-work, use `send_msg` with `kind: "progress"` and a short update. Repeated polls, Board
+work, use `post_message` with `kind: "progress"` and a short update. Repeated polls, Board
 reads and heartbeat reminders leave the deadline unchanged.
 
 When Codex closes an idle child, Teamwork releases its binding silently.
@@ -258,10 +258,10 @@ Leader or role header. Describe what to share in the role instructions.
 Codex, DSH and ACP use the same [Board operations](architecture.md#board-contract).
 
 ```js
-send_msg({ receivers: ["developer@api"], task: "export", content: "Check the date filter" })
+post_message({ receivers: ["developer@api"], task: "export", content: "Check the date filter" })
 read_msgs({ ids: [messageId] })
-send_msg({ topic: "changes.ready", task: "export", content: "Patch A passes the date tests" })
-send_msg({ replyTo: messageId, content: "Ready for review" })
+post_message({ topic: "changes.ready", task: "export", content: "Patch A passes the date tests" })
+post_message({ replyTo: messageId, content: "Ready for review" })
 ```
 
 Direct receivers get a reference even without a watch. Members can read

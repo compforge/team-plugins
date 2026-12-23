@@ -1011,7 +1011,7 @@ test('progress is shared without wakeups, liveness and Board reads never replace
   t.mock.timers.tick(10 * 60_000)
   const beats = () => events.filter((e) => e.role === id && e.type === 'member.heartbeat')
   assert.equal(beats().length, 1)
-  assert.match(run.takeReminder(id), /send_msg/)
+  assert.match(run.takeReminder(id), /post_message/)
   assert.equal(run.takeReminder(id), undefined)
   t.mock.timers.tick(60_000)
   assert.throws(() => run.progress(id, 'stale', 'not shared'), /received/)

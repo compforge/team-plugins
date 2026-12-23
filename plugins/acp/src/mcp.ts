@@ -31,7 +31,7 @@ export function boardTools(
       const seat = resolve(ctx)
       if (typeof seat === 'function') return seat(tool.name, args)
       const result = tool.call(seat, args)
-      if (tool.name === 'send_msg') {
+      if (tool.name === 'post_message') {
         if ('kind' in args && args.kind === 'progress') onProgress?.()
         return memberOutput(seat, { ...result, native: bindings?.(ctx) })
       }

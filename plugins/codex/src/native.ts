@@ -196,7 +196,7 @@ export function nativeMembers(
         role: inbox.id,
         instructions:
           (resumed ? prompt : run.newSessionPrompt(inbox.id, prompt)) +
-          '\nDuring long work send_msg with kind progress before 30 minutes without progress.' +
+          '\nDuring long work use post_message with kind progress before 30 minutes without progress.' +
           '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. If blocked waiting for an answer, report the blocker as a result. Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
       })
     })

@@ -27,10 +27,10 @@ async function handle(method, params) {
     assert.equal(params.sessionId, 'persistent-coder')
     const { tools } = await client.listTools()
     assert.deepEqual(tools.map((t) => t.name).sort(), [
+      'post_message',
       'read_goals',
       'read_members',
       'read_msgs',
-      'send_msg',
     ])
     const call = async (name, args) => {
       const result = await client.callTool({ name, arguments: args })
@@ -43,7 +43,7 @@ async function handle(method, params) {
     const input = raw + ' ' + message.content
     if (message.content === 'inspect') {
       assert.equal(message.kind, 'question')
-      await call('send_msg', { kind: 'answer', replyTo: message.id, content: 'checked' })
+      await call('post_message', { kind: 'answer', replyTo: message.id, content: 'checked' })
       return { stopReason: 'end_turn' }
     }
     if (!revision) assert.match(input, /You are developer/)
@@ -51,9 +51,9 @@ async function handle(method, params) {
       assert.equal(message.topic, 'reviews.changes_requested')
       assert.equal(message.content, 'Missing case')
     }
-    await call('send_msg', { kind: 'progress', content: 'Checking revision' })
+    await call('post_message', { kind: 'progress', content: 'Checking revision' })
     const patch = revision++ === 0 ? 'patch A' : 'patch B'
-    await call('send_msg', { topic: 'changes.ready', content: patch })
+    await call('post_message', { topic: 'changes.ready', content: patch })
     send({
       method: 'session/update',
       params: {

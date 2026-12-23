@@ -56,10 +56,10 @@ async function handle(method, params) {
     assert.ok(role)
     const { tools } = await client.listTools()
     assert.deepEqual(tools.map((t) => t.name).sort(), [
+      'post_message',
       'read_goals',
       'read_members',
       'read_msgs',
-      'send_msg',
     ])
     if (process.argv.includes('--expect-quick')) {
       assert.match(input, /You are developer@api\./)
@@ -75,7 +75,7 @@ async function handle(method, params) {
   }
   if (input.includes('Verify resume')) {
     assert.equal(input.includes('Fresh session for'), !restored)
-    await call('send_msg', { receivers: ['main'], content: restored ? 'restored' : 'fresh' })
+    await call('post_message', { receivers: ['main'], content: restored ? 'restored' : 'fresh' })
     return { stopReason: 'end_turn' }
   }
   if (input.includes('new assignment')) {
@@ -84,7 +84,7 @@ async function handle(method, params) {
     assert.match(input, /You are developer@api\./)
     assert.doesNotMatch(input, /fail this turn|Inspecting input/)
   } else assert.doesNotMatch(input, /Fresh session for/)
-  const { message: post } = await call('send_msg', { kind: 'progress', content: 'Inspecting input' })
+  const { message: post } = await call('post_message', { kind: 'progress', content: 'Inspecting input' })
   assert.equal(post.kind, 'progress')
   assert.equal(post.role, role)
   assert.match(post.sender, new RegExp('^' + role))
@@ -95,17 +95,17 @@ async function handle(method, params) {
   }
   if (role === 'developer') {
     if (!revision && !message.replyTo) {
-      await call('send_msg', { receivers: ['main'], content: 'Which format?' })
+      await call('post_message', { receivers: ['main'], content: 'Which format?' })
       return { stopReason: 'end_turn' }
     }
     assert.match(input, revision ? /reviews.changes_requested/ : /CSV/)
-    await call('send_msg', { topic: 'changes.ready', content: 'patch ' + ++revision })
+    await call('post_message', { topic: 'changes.ready', content: 'patch ' + ++revision })
   } else {
     assert.match(input, /changes.ready/)
     const changes = await call('read_msgs', { topic: 'changes.ready', role: 'developer', limit: 1 })
     assert.equal(message.content, 'patch ' + ++revision)
     assert.equal(changes.messages[0].id, id)
-    await call('send_msg', {
+    await call('post_message', {
       topic: revision === 1 ? 'reviews.changes_requested' : 'reviews.approved',
       content: 'review ' + revision,
     })

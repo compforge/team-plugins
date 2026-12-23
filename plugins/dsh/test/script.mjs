@@ -49,18 +49,22 @@ export const reviewScript = ({ turn, text, call, messages }) => {
   if (!text.includes('You are developer') && !text.includes('You are reviewer')) {
     if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Add dates' })
     if (turn === 2)
-      return call('send_msg', { receivers: ['developer'], content: 'Implement date filter' })
+      return call('post_message', { receivers: ['developer'], content: 'Implement date filter' })
     if (turn === 4) return call('playbook_status', {})
     if (messages.at(-1).source?.kind === 'user' && text.includes('Exit playbook'))
       return call('playbook_exit', {})
     if (text.includes('All members are idle')) return { type: 'text', text: 'Returned to Leader' }
   } else if (text.includes('You are developer')) {
     if (turn === 1 || turn === 3)
-      return call('send_msg', { topic: 'changes.ready', content: turn === 1 ? 'patch A' : 'patch B' })
+      return call('post_message', {
+        topic: 'changes.ready',
+        content: turn === 1 ? 'patch A' : 'patch B',
+      })
   } else if (text.includes('You are reviewer')) {
     if (turn === 1 || turn === 4) return call('read_msgs', { topic: 'changes.ready' })
     if (turn === 2)
-      return call('send_msg', { topic: 'reviews.changes_requested', content: 'Missing case' })
-    if (turn === 5) return call('send_msg', { topic: 'reviews.approved', content: 'Approved patch B' })
+      return call('post_message', { topic: 'reviews.changes_requested', content: 'Missing case' })
+    if (turn === 5)
+      return call('post_message', { topic: 'reviews.approved', content: 'Approved patch B' })
   }
 }
