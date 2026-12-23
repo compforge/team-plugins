@@ -14,7 +14,7 @@ interface MessageFields {
   createdAt: string
   receivers: string[]
   content: string
-  key?: string
+  topic?: string
   task?: string
   replyTo?: string
 }
@@ -31,7 +31,7 @@ export interface Answer extends MessageFields {
 }
 export type Message = (MessageFields & { kind: 'message' }) | Progress | Question | Answer
 
-export type MessageInput = Pick<MessageFields, 'content' | 'key' | 'task' | 'replyTo'> & {
+export type MessageInput = Pick<MessageFields, 'content' | 'topic' | 'task' | 'replyTo'> & {
   kind?: MessageKind
   receivers?: string[]
 }
@@ -47,10 +47,10 @@ export function createMessage(
   read: (id: string) => Message,
   activeTask?: string,
 ): Message {
-  const { content, key, replyTo, kind = 'message' } = input
+  const { content, topic, replyTo, kind = 'message' } = input
   required(content, 'content')
   if (!isMessageKind(kind)) throw new Error('Invalid message kind')
-  if (key !== undefined) required(key, 'key')
+  if (topic !== undefined) required(topic, 'topic')
   const original = replyTo === undefined ? undefined : read(required(replyTo, 'replyTo'))
   const task = input.task ?? original?.task ?? activeTask
   if (task !== undefined) required(task, 'task')
@@ -62,7 +62,7 @@ export function createMessage(
     createdAt: new Date().toISOString(),
     content,
     receivers,
-    ...(key !== undefined && { key }),
+    ...(topic !== undefined && { topic }),
     ...(task !== undefined && { task }),
     ...(replyTo !== undefined && { replyTo }),
   }

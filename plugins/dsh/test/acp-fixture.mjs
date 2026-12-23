@@ -48,12 +48,12 @@ async function handle(method, params) {
     }
     if (!revision) assert.match(input, /You are developer/)
     else {
-      assert.equal(message.key, 'reviews.changes_requested')
+      assert.equal(message.topic, 'reviews.changes_requested')
       assert.equal(message.content, 'Missing case')
     }
     await call('send_msg', { kind: 'progress', content: 'Checking revision' })
     const patch = revision++ === 0 ? 'patch A' : 'patch B'
-    await call('send_msg', { key: 'changes.ready', content: patch })
+    await call('send_msg', { topic: 'changes.ready', content: patch })
     send({
       method: 'session/update',
       params: {

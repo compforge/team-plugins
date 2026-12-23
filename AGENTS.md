@@ -17,7 +17,7 @@ core/src/
   loader/                 Discovery, roles, authority and message watches
   runtime/index.ts        PlaybookRun, activation and session bindings
   runtime/member.ts       Stable Member and live MemberState
-  runtime/reconcile.ts    Direct delivery, key watches, heartbeat and scheduling
+  runtime/reconcile.ts    Direct delivery, topic watches, heartbeat and scheduling
   runtime/runner.ts       Single-turn Runner interface and backend registry
   board/                  Roster, goals, message definitions and storage
   observation/            Event contract, session journals and batch summaries

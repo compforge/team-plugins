@@ -446,7 +446,7 @@ export class PlaybookRun {
   }
 
   /** @spec Resolve the complete address list before reserving any slots. A message is shared even with no receivers.
-   * @case id=fanout,desc=one receiver also watches the key,expect=one delivery
+   * @case id=fanout,desc=one receiver also watches the topic,expect=one delivery
    * @link docs/architecture.md#board-contract
    */
   sendMessage(id: string, input: MessageInput) {

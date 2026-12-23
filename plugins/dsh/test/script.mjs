@@ -56,11 +56,11 @@ export const reviewScript = ({ turn, text, call, messages }) => {
     if (text.includes('All members are idle')) return { type: 'text', text: 'Returned to Leader' }
   } else if (text.includes('You are developer')) {
     if (turn === 1 || turn === 3)
-      return call('send_msg', { key: 'changes.ready', content: turn === 1 ? 'patch A' : 'patch B' })
+      return call('send_msg', { topic: 'changes.ready', content: turn === 1 ? 'patch A' : 'patch B' })
   } else if (text.includes('You are reviewer')) {
-    if (turn === 1 || turn === 4) return call('read_msgs', { key: 'changes.ready' })
+    if (turn === 1 || turn === 4) return call('read_msgs', { topic: 'changes.ready' })
     if (turn === 2)
-      return call('send_msg', { key: 'reviews.changes_requested', content: 'Missing case' })
-    if (turn === 5) return call('send_msg', { key: 'reviews.approved', content: 'Approved patch B' })
+      return call('send_msg', { topic: 'reviews.changes_requested', content: 'Missing case' })
+    if (turn === 5) return call('send_msg', { topic: 'reviews.approved', content: 'Approved patch B' })
   }
 }

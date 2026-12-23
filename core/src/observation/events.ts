@@ -6,7 +6,7 @@ export interface MessageTrigger {
   kind: 'direct' | 'subscription'
   postId: string
   by: string
-  key?: string
+  topic?: string
 }
 export type Trigger = MessageTrigger | { kind: 'heartbeat'; postIds: string[] }
 
@@ -44,7 +44,7 @@ export type Observation =
       kind: Message['kind']
       postId: string
       asRole?: string
-      key?: string
+      topic?: string
       input?: Message
       subscribers: string[]
       batchId?: string
@@ -77,7 +77,7 @@ export type Observation =
       loopId: string
       from: string
       to: string
-      key?: string
+      topic?: string
       postId: string
       repetitions: number
       depth: number

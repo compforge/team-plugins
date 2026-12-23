@@ -38,7 +38,7 @@ test('messages share context across roles and coalesce direct and exact watches'
   const sent = run.sendMessage('main', {
     content: 'implement',
     receivers: ['developer@api', 'developer@api', 'reviewer@one'],
-    key: 'changes.ready',
+    topic: 'changes.ready',
     task: 'csv',
   })
   await tick()
@@ -49,11 +49,16 @@ test('messages share context across roles and coalesce direct and exact watches'
   assert.deepEqual(sent.receivers, ['developer@api', 'reviewer@one'])
   const note = run.sendMessage('main', {
     content: 'share only',
-    key: 'changes.ready.extra',
+    topic: 'changes.ready.extra',
     kind: 'progress',
   })
   assert.equal(run.readMessage('developer@api', note.id).content, 'share only')
   const reply = run.sendMessage('developer@api', { content: 'question', replyTo: sent.id })
+  assert.equal(run.readMessage('reviewer@one', sent.id).topic, 'changes.ready')
+  assert.deepEqual(
+    run.board.list('main', { topic: 'changes.ready' }).messages.map((m) => m.id),
+    [sent.id],
+  )
   assert.equal(reply.task, 'csv')
   assert.deepEqual(reply.receivers, ['main'])
   await tick()
@@ -69,9 +74,9 @@ test('messages share context across roles and coalesce direct and exact watches'
 test('busy members keep every new reference despite a concurrent read, then return to idle', async (t) => {
   const gate = Promise.withResolvers()
   const { run, calls } = await team(t, () => gate.promise)
-  const first = run.sendMessage('main', { content: 'review', key: 'changes.ready', task: 'one' })
+  const first = run.sendMessage('main', { content: 'review', topic: 'changes.ready', task: 'one' })
   await tick()
-  const second = run.sendMessage('main', { content: 'next', key: 'changes.ready', task: 'one' })
+  const second = run.sendMessage('main', { content: 'next', topic: 'changes.ready', task: 'one' })
   const third = run.sendMessage('main', { content: 'also', receivers: ['reviewer'], kind: 'progress' })
   run.readMessage('reviewer', second.id)
   assert.equal(run.status().members[1].queued, 2)
@@ -100,7 +105,7 @@ test('invalid fanout is atomic and feedback follows the named task owner', async
     run.sendMessage('main', { content: 'make', receivers: ['developer@' + name], task: name })
   run.sendMessage('main', { content: 'check', receivers: ['reviewer'] })
   await tick()
-  run.sendMessage('reviewer', { content: 'fix', key: 'reviews.changes_requested', task: 'api' })
+  run.sendMessage('reviewer', { content: 'fix', topic: 'reviews.changes_requested', task: 'api' })
   await tick()
   assert.equal(calls.length, 4)
   assert.equal(calls.at(-1).id, 'developer@api')
@@ -156,13 +161,13 @@ test('an explicit member request and a different watched role both run, with no 
   const { run, calls } = await team(t)
   run.sendMessage('main', { receivers: ['developer'], content: 'work' })
   await tick()
-  run.sendMessage('developer', { receivers: ['developer'], content: 'revision', key: 'changes.ready' })
+  run.sendMessage('developer', { receivers: ['developer'], content: 'revision', topic: 'changes.ready' })
   await tick()
   assert.deepEqual(
     calls.map((c) => c.id),
     ['developer', 'reviewer'],
   )
-  run.sendMessage('main', { receivers: ['developer'], content: 'more', key: 'changes.ready' })
+  run.sendMessage('main', { receivers: ['developer'], content: 'more', topic: 'changes.ready' })
   await tick()
   assert.deepEqual(
     calls.map((c) => c.id),
@@ -204,7 +209,7 @@ test('message kinds describe shared content and answers reference a stored messa
   const original = run.readMessage('main', post.id)
   assert.equal(original.content, 'background')
   assert.ok(!('input' in original))
-  assert.ok(!('key' in original))
+  assert.ok(!('topic' in original))
   const invalid = { kind: 'answer', content: 'no', receivers: ['developer@api'] }
   assert.throws(() => run.sendMessage('main', invalid), /replyTo/)
   assert.throws(

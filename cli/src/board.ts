@@ -47,7 +47,7 @@ export function messagesMarkdown(board: BoardSnapshot, messages: Message[], incl
   lines.push('## Messages', '')
   for (const e of messages) {
     lines.push(
-      '### ' + e.createdAt + ' · ' + e.sender + ' as ' + e.role + (e.key ? ' · ' + e.key : ''),
+      '### ' + e.createdAt + ' · ' + e.sender + ' as ' + e.role + (e.topic ? ' · ' + e.topic : ''),
       '',
       'Post ' + e.id + ' · ' + e.kind,
       '',

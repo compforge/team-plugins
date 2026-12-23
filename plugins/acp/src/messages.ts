@@ -26,11 +26,11 @@ function tool<S extends z.ZodRawShape>(
 export const messageTools = [
   tool(
     'send_msg',
-    'Share content on the Board. Address member IDs or supply a watched key to request work. Only main can start new members (role or role@name). kind defaults to message. Use question for a question, answer with replyTo for a response, or progress for an update. A reply defaults to the original sender. For quiet progress omit receivers, key and replyTo.',
+    'Share content on the Board. Address member IDs or supply a watched topic to request work. Only main can start new members (role or role@name). kind defaults to message. Use question for a question, answer with replyTo for a response, or progress for an update. A reply defaults to the original sender. For quiet progress omit receivers, topic and replyTo.',
     {
       content: str,
       kind,
-      key: opt,
+      topic: opt,
       receivers: z.array(str).optional(),
       task: opt,
       replyTo: opt,
@@ -43,7 +43,7 @@ export const messageTools = [
     {
       ids: z.array(str).min(1).max(50).optional(),
       kind,
-      key: opt,
+      topic: opt,
       sender: opt,
       receiver: opt,
       task: opt,

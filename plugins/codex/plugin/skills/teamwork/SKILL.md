@@ -6,13 +6,13 @@ description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal thr
 ## Shared Board
 
 Follow the active definition. Use send_msg with content.
-Address members in receivers or publish a watched key. Use kind question
+Address members in receivers or publish a watched topic. Use kind question
 to ask and kind answer with replyTo to respond. A reply defaults to the
 original sender and task. Everyone can read messages.
-Read each original with read_msgs({ids:[...]}). Search by key, task,
+Read each original with read_msgs({ids:[...]}). Search by topic, task,
 receiver, sender or query. Use read_goals and read_members for context.
 Check prior effects on heartbeat or reentry. Share quiet progress using
-kind progress without receivers, key or replyTo. During long member work
+kind progress without receivers, topic or replyTo. During long member work
 report before 30 minutes without progress. Stop if rejected.
 
 ## As a member

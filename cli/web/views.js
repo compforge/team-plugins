@@ -136,7 +136,7 @@ export function overview({ groups, label, events, batches, delegation, openTime,
         ['From', 'Key', 'To', 'Repetitions', 'Depth', 'Post', 'Loop'],
         loops.map(({ g, loop }) => [
           role(label(g, loop.from)),
-          loop.key ?? '—',
+          loop.topic ?? '—',
           role(label(g, loop.to)),
           loop.repetitions,
           loop.depth,
@@ -271,10 +271,10 @@ function routes(r, events, posts, board) {
   if (board) {
     for (const p of posts) {
       const ref = { postId: p.postId, time: p.time }
-      add(p.role, p.key ?? 'Unkeyed', 'Published', ref)
-      for (const reader of p.readers) add(p.key ?? 'Unkeyed', reader, 'Read', ref)
+      add(p.role, p.topic ?? 'No topic', 'Published', ref)
+      for (const reader of p.readers) add(p.topic ?? 'No topic', reader, 'Read', ref)
       for (const b of p.batches)
-        add(p.key ?? 'Unkeyed', b.role, 'Dispatched', {
+        add(p.topic ?? 'No topic', b.role, 'Dispatched', {
           ...ref,
           batchId: b.batchId,
         })
@@ -290,7 +290,7 @@ function routes(r, events, posts, board) {
           b.role,
           t.kind,
           { ...t, batchId: b.batchId, time: b.started },
-          t.key,
+          t.topic,
         )
     for (const e of events) {
       if (e.type === 'leader.action')
@@ -309,7 +309,7 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
   const all = modes.map((_, i) =>
     groups.flatMap((g) => {
       for (const p of g.posts)
-        topics.set(label(g, p.key ?? 'Unkeyed'), { group: g, topic: p.key, postId: p.id })
+        topics.set(label(g, p.topic ?? 'No topic'), { group: g, topic: p.topic, postId: p.id })
       return routes(g, g.events, g.posts, i).map((e) => ({
         ...e,
         group: g,
@@ -388,8 +388,8 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
     if (e.kind === 'Declared' && !declarations.has(e.from)) declarations.set(e.from, row)
     for (const t of e.traces) {
       const links = el('div', 'row foot', small(t.time ? date(t.time) : 'Playbook definition'))
-      const topic = t.key ?? e.topic
-      if (t.postId || e.group.posts.some((p) => (p.key ?? 'Unkeyed') === topic))
+      const topic = t.topic ?? e.topic
+      if (t.postId || e.group.posts.some((p) => (p.topic ?? 'No topic') === topic))
         links.append(
           button(t.postId ? 'Post ' + short(t.postId) : topic, () =>
             openBoard(e.group, t.postId ?? '', undefined, t.postId ? undefined : topic),
@@ -448,21 +448,21 @@ function coverSummary(e) {
 
 function eventSummary(e) {
   if (e.type === 'main.cover') return coverSummary(e)
-  if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.key].filter(Boolean).join(' · ')
+  if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.topic].filter(Boolean).join(' · ')
   if (e.operation) {
     const { zone, action, detail } = e.operation
-    return [zone, action, detail?.text ?? e.key ?? detail?.role].filter(Boolean).join(' · ')
+    return [zone, action, detail?.text ?? e.topic ?? detail?.role].filter(Boolean).join(' · ')
   }
   if (e.type === 'user.input') return humanPreview(e)
   if (e.loopId)
     return [
       e.from + ' → ' + e.to,
-      e.key ?? 'direct',
+      e.topic ?? 'direct',
       e.repetitions + ' repetitions',
       'depth ' + e.depth,
     ].join(' · ')
   if (e.action) return '→ ' + e.role + ' · ' + e.action
-  return e.key ?? e.reason ?? short(e.batchId) ?? ''
+  return e.topic ?? e.reason ?? short(e.batchId) ?? ''
 }
 
 function humanPreview(e) {
@@ -923,10 +923,10 @@ function activityChart(
       e.type === 'user.input'
         ? humanPreview(e)
         : e.loopId
-          ? e.type + ' · ' + (e.key ?? e.kind)
+          ? e.type + ' · ' + (e.topic ?? e.kind)
           : e.type === 'main.cover'
             ? coverSummary(e)
-            : (e.action ?? e.key ?? e.reason ?? e.type)
+            : (e.action ?? e.topic ?? e.reason ?? e.type)
     interactive(dot, tick(time) + ' · ' + title, () => openTime(null, e.faultId ?? e.loopId ?? e.id))
   }
 }

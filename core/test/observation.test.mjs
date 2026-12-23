@@ -72,7 +72,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   })
   run.sendMessage('main', { content: 'start', receivers: ['developer'] }).receivers[0]
   await tick()
-  const submit = (text) => run.sendMessage('developer', { key: 'changes.ready', content: text })
+  const submit = (text) => run.sendMessage('developer', { topic: 'changes.ready', content: text })
   assert.throws(() => submit(''))
   const posts = [submit('a'), submit('b')]
   await tick()
@@ -216,7 +216,7 @@ test('delegation counts pending work and ends coverage at the next switch or las
       {
         type: 'member.queued',
         queueId: 'q',
-        trigger: { kind: 'direct', postId: 'request', by: 'main', key: '' },
+        trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
       },
       { type: 'main.cover', role: 'editor' },
       { type: 'main.cover', role: 'leader' },
@@ -252,7 +252,7 @@ test('delegation counts pending work and ends coverage at the next switch or las
 })
 
 test('only unresolved pauses appear in the summary, isolated by activation', () => {
-  const edge = { from: 'author', to: 'editor', postId: 'p', key: 'draft', repetitions: 5, depth: 9 }
+  const edge = { from: 'author', to: 'editor', postId: 'p', topic: 'draft', repetitions: 5, depth: 9 }
   const event = (type, loopId, activationId = 'one') => ({
     ...edge,
     type,
@@ -386,7 +386,7 @@ test('recording is private, tolerates an incomplete UTF-8 tail and isolates sess
     role: 'main',
     id: 'a',
     kind: 'message',
-    key: 'requests.recorded',
+    topic: 'requests.recorded',
     postId: 'p',
     subscribers: [],
     input: { content: '消息', apiKey: 'private', extra: 'Bearer abc tw-abcABC.' + 'b'.repeat(36) },

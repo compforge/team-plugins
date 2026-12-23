@@ -10,7 +10,7 @@ Playbook 记录一类工作怎么做、什么时候需要人参与。直接与�
 
 每位成员独立安排自己的工作，通过共享 Board 共同完成一次交付。当前会话以主成员（`main`）加入团队。
 只有主成员担任 Leader，负责判断目标是否达成。Teamwork 尽量复用每位成员的会话。
-所有成员都能读取 Board。消息会唤醒指定的收件人，以及关注该 key 的角色。
+所有成员都能读取 Board。消息会唤醒指定的收件人，以及订阅了该消息主题的角色。
 每位成员分享结果后即可自行回到空闲状态，其他成员可以继续工作。
 [Heartbeat](docs/architecture.md#heartbeat) 兜底检查遗漏的工作。
 遇到反复自动唤醒时，[Loop Guard](docs/architecture.md#loop-guard) 让 Leader 单独处理可疑的订阅链，其他工作继续。
@@ -106,7 +106,7 @@ Inspector。按 Ctrl+C 停止服务。若只需启动服务并打印网址，可
 这三个视图涵盖该会话中的多次激活，可以按 Playbook 筛选。
 **Board** 每次展示一个 Playbook 的成员、未完成的目标和消息原文。
 [消息区](docs/observation.md#reading-the-board)默认定位到最新消息，上滑可加载更早的内容。
-可以按发送者、发送时的角色、消息类型和消息键筛选，再将全部匹配消息导出为 Markdown。
+可以按发送者、发送时的角色、消息类型和主题筛选，再将全部匹配消息导出为 Markdown。
 例如，按发送者 `developer@api` 查看某位成员的消息，按角色 `developer` 查看所有开发者的消息。
 在 Shipyard 中，`developer@api` 的全局身份是 `shipyard/developer/api`。
 同一个身份可以参与多个主会话，各自保留独立的协作记录。

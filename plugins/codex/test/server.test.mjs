@@ -174,15 +174,15 @@ test(
     assert.deepEqual(await child.call('read_goals'), { goals: [dates] })
     await child.call('playbook_next')
     assert.ok((await call('read_members')).members[1].lastWakeAt)
-    await child.call('send_msg', { key: 'changes.ready', content: 'only in the first thread' })
+    await child.call('send_msg', { topic: 'changes.ready', content: 'only in the first thread' })
     // This subscription fired before the Leader started waiting.
     const pending = await call('playbook_wait')
     assert.deepEqual(
       pending.native.filter((m) => m.invitation).map((m) => m.role),
       ['reviewer'],
     )
-    assert.equal((await call('read_msgs', { key: 'changes.ready' })).messages.length, 1)
-    assert.deepEqual((await call('read_msgs', { key: 'changes.ready' }, 'other')).messages, [])
+    assert.equal((await call('read_msgs', { topic: 'changes.ready' })).messages.length, 1)
+    assert.deepEqual((await call('read_msgs', { topic: 'changes.ready' }, 'other')).messages, [])
     assert.equal((await call('playbook_status')).members[2].running, true)
     assert.deepEqual(
       (await call('playbook_status', {}, 'other')).members.map((m) => m.id),
@@ -216,7 +216,7 @@ test(
       ['developer 2', 'reviewer 2'],
     )
     const reviews = await call('read_msgs', { query: 'reviews.' })
-    assert.deepEqual(reviews.messages.map((m) => m.key).sort(), [
+    assert.deepEqual(reviews.messages.map((m) => m.topic).sort(), [
       'reviews.approved',
       'reviews.changes_requested',
     ])
@@ -297,7 +297,7 @@ test(
     assert.match(joined.instructions, /You are developer.*Export data/)
     await assert.rejects(call('playbook_join', developer, 'intruder'), /already claimed/)
     await assert.rejects(dev('send_msg', { receivers: ['reviewer'], content: 'wrong' }), /Unknown/)
-    await call('send_msg', { key: 'changes.scope', content: 'CSV only' })
+    await call('send_msg', { topic: 'changes.scope', content: 'CSV only' })
     assert.equal((await dev('read_msgs', { query: 'CSV' })).messages[0].sender, 'main')
     const work = await dev('playbook_next')
     assert.match(work.input, /read_msgs/)
@@ -318,7 +318,7 @@ test(
       /current batch/,
     )
     const waiting = call('playbook_wait')
-    await dev('send_msg', { key: 'changes.ready', content: 'patch A' })
+    await dev('send_msg', { topic: 'changes.ready', content: 'patch A' })
     const request = await waiting
     const reviewer = { invitation: request.native.find((m) => m.role === 'reviewer').invitation }
     assert.equal((await review('playbook_join', reviewer)).role, 'reviewer')
@@ -326,7 +326,7 @@ test(
     assert.match(first.input, /changes.ready/)
     assert.deepEqual(await dev('playbook_next', { batch: answer.batch, result: 'A' }), { idle: true })
     const revision = call('playbook_wait')
-    await review('send_msg', { key: 'reviews.changes_requested', content: 'test A' })
+    await review('send_msg', { topic: 'reviews.changes_requested', content: 'test A' })
     const wake = await revision
     const resume = { role: 'developer', thread: 'child-1', state: 'idle' }
     assert.deepEqual(
@@ -339,7 +339,7 @@ test(
     const fix = await dev('playbook_next')
     assert.match(fix.input, /reviews.changes_requested/)
     assert.ok((await review('playbook_next', { batch: first.batch, result: 'changes requested' })).idle)
-    await dev('send_msg', { key: 'changes.ready', content: 'patch B' })
+    await dev('send_msg', { topic: 'changes.ready', content: 'patch B' })
     const recheck = await call('playbook_wait')
     assert.deepEqual(
       recheck.native.find((m) => m.role === 'reviewer'),
@@ -351,7 +351,7 @@ test(
     )
     const second = await review('playbook_next')
     assert.match(second.input, /changes.ready/)
-    await review('send_msg', { key: 'reviews.approved', content: 'B' })
+    await review('send_msg', { topic: 'reviews.approved', content: 'B' })
     assert.match((await call('playbook_wait')).notices.join(' '), /reviews.approved/)
     const settled = await Promise.all([
       dev('playbook_next', { batch: fix.batch, result: 'B' }),
@@ -362,7 +362,7 @@ test(
       (await call('playbook_status')).members.slice(1).map((m) => m.lastResult),
       ['B', 'approved B'],
     )
-    const changes = await call('read_msgs', { key: 'changes.ready' })
+    const changes = await call('read_msgs', { topic: 'changes.ready' })
     const roster = async () =>
       (await call('read_members')).members.map(({ identity, joinedAt, lastWakeAt }) => ({
         identity,
@@ -371,10 +371,10 @@ test(
       }))
     const joinedMembers = await roster()
     await call('playbook_exit')
-    await assert.rejects(review('read_msgs', { key: 'changes.ready' }))
+    await assert.rejects(review('read_msgs', { topic: 'changes.ready' }))
     const reopened = await call('playbook_activate', activate)
     assert.deepEqual(reopened.native, [])
-    assert.deepEqual((await call('read_msgs', { key: 'changes.ready' })).messages, changes.messages)
+    assert.deepEqual((await call('read_msgs', { topic: 'changes.ready' })).messages, changes.messages)
     assert.deepEqual(await roster(), joinedMembers)
     assert.deepEqual((await call('playbook_wait', { seconds: 0 })).notices, [])
     await assert.rejects(call('playbook_join', reviewer, 'late'))
@@ -486,7 +486,7 @@ test(
     assert.equal(state().fault.reason, 'stalled')
     native.recover('developer', state().fault.id)
     for (const call of [old, active]) {
-      assert.ok((await call('send_msg', { key: 'changes.ready', content: 'stale' })).isError)
+      assert.ok((await call('send_msg', { topic: 'changes.ready', content: 'stale' })).isError)
       assert.ok((await call('send_msg', { receivers: ['main'], content: 'late' })).isError)
       assert.ok((await call('playbook_next', { batch, result: 'late' })).isError)
       assert.ok((await call('send_msg', { kind: 'progress', content: 'late' })).isError)
@@ -624,7 +624,7 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
     (await call('playbook_status', { includeInstructions: true })).instructions,
     dev.instructions,
   )
-  const { message: post } = await call('send_msg', { key: 'changes.ready', content: 'candidate' })
+  const { message: post } = await call('send_msg', { topic: 'changes.ready', content: 'candidate' })
   assert.equal(post.sender, 'main')
   assert.equal(post.role, 'developer')
   const status = await call('playbook_wait', { seconds: 0 })
@@ -658,7 +658,7 @@ test('a full Playbook forwards an unmatched subscription without changing roles'
   await child.call('playbook_join', { invitation: job.native[0].invitation })
   await child.call('playbook_next')
   await assert.rejects(child.call('playbook_cover', { role: 'reviewer' }), /No active Playbook/)
-  await child.call('send_msg', { key: 'changes.ready', content: 'patch' })
+  await child.call('send_msg', { topic: 'changes.ready', content: 'patch' })
   const status = await call('playbook_wait')
   assert.equal(status.covering, undefined)
   assert.match(status.notices.join(' '), /MEMBER_QUOTA_EXCEEDED.*Playbook maxMembers=1/)
@@ -734,7 +734,7 @@ test(
       message: { id: questionId },
     } = await api.call('send_msg', { receivers: ['main'], content: 'Which version?' })
     await call('send_msg', { replyTo: questionId, content: 'v3' })
-    const { message: post } = await ui.call('send_msg', { key: 'changes.ready', content: 'UI patch' })
+    const { message: post } = await ui.call('send_msg', { topic: 'changes.ready', content: 'UI patch' })
     assert.equal(post.sender, 'developer@ui')
     const review = await connect(t, 'review')
     const bindings = (await call('playbook_wait')).native
@@ -744,7 +744,7 @@ test(
     const check = await review.call('playbook_next')
     assert.match(check.input, /developer@ui/)
     const { message: reply } = await review.call('send_msg', {
-      key: 'reviews.changes_requested',
+      topic: 'reviews.changes_requested',
       content: 'new test',
     })
     await delegate('api', 'Continue')
@@ -841,7 +841,7 @@ test(
     const { batch } = await old.call('playbook_next')
     const original = (await call('read_members')).members[1]
     await refuse()
-    const { message: post } = await old.call('send_msg', { key: 'changes.ready', content: 'A' })
+    const { message: post } = await old.call('send_msg', { topic: 'changes.ready', content: 'A' })
     const invitation = (await call('playbook_wait')).native.find((m) => m.role === 'reviewer').invitation
     await reviewer.call('playbook_join', { invitation })
     await reviewer.call('playbook_next')
@@ -869,7 +869,7 @@ test(
       /No active membership/,
     )
     await assert.rejects(
-      old.call('send_msg', { key: 'changes.ready', content: 'old' }),
+      old.call('send_msg', { topic: 'changes.ready', content: 'old' }),
       /No active membership/,
     )
     const status = await call('playbook_status')
@@ -880,7 +880,7 @@ test(
     )
     assert.equal(status.members[1].lastResult, 'checked')
     const waiting = call('playbook_wait')
-    await reviewer.call('send_msg', { key: 'reviews.changes_requested', content: 'Fix A' })
+    await reviewer.call('send_msg', { topic: 'reviews.changes_requested', content: 'Fix A' })
     const fresh = (await waiting).native.find((m) => m.role === candidate.member)
     assert.ok(fresh.invitation && fresh.invitation !== ticket)
     await assert.rejects(call('playbook_join', { invitation: ticket }, 'unused'), /claimed/)
@@ -1048,7 +1048,7 @@ test(
       await child.call('playbook_join', { invitation: native[0].invitation })
       const work = await child.call('playbook_next')
       if (member === 'shipper') {
-        await child.call('send_msg', { key: 'operations.mr_created', content: 'MR 1' })
+        await child.call('send_msg', { topic: 'operations.mr_created', content: 'MR 1' })
         assert.match((await call('playbook_wait')).notices.join(' '), /operations.mr_created/)
       }
       assert.ok((await child.call('playbook_next', { batch: work.batch, result: 'done' })).idle)
@@ -1076,7 +1076,7 @@ test(
     assert.ok(other.input.includes(next.message.id))
     assert.deepEqual((await call('playbook_wait', { seconds: 0 })).notices, [])
     const { message: posted } = await review.call('send_msg', {
-      key: 'reviews.reported',
+      topic: 'reviews.reported',
       content: 'MR 1, revision A: incorrect label',
     })
     const done = review.call('playbook_next', { batch: batch.batch, result: 'reported' })
@@ -1449,7 +1449,7 @@ test('a released thread can rejoin only its own member with a new invitation', a
   await call('playbook_exit')
 })
 
-test('Codex 0.4 binds sender, delivers an unkeyed message and restores context without replay', async (t) => {
+test('Codex 0.4 binds sender, delivers a message without a topic and restores context without replay', async (t) => {
   const { call, activate } = await connect(t)
   const { call: dev } = await connect(t, 'child-1')
   const active = await call('playbook_activate', activate)

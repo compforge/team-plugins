@@ -20,16 +20,16 @@ import { activityLanes, timelineWindows, timing } from '../web/views.js'
 test('a message arriving during a turn links to the next batch', () => {
   const role = 'editor'
   const time = '2026-01-01T00:00:00Z'
-  const trigger = { kind: 'subscription', key: 'exhibit.ready', postId: 'p', by: 'main' }
+  const trigger = { kind: 'subscription', topic: 'exhibit.ready', postId: 'p', by: 'main' }
   const events = [
     {
       type: 'member.queued',
       queueId: 'q1',
-      trigger: { kind: 'direct', postId: 'request', by: 'main', key: '' },
+      trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
     },
     { type: 'member.dispatched', batchId: 'b', queueIds: ['q1'] },
     { type: 'member.received', batchId: 'b' },
-    { type: 'board.published', postId: 'p', key: trigger.key, role: 'main', kind: 'message' },
+    { type: 'board.published', postId: 'p', topic: trigger.topic, role: 'main', kind: 'message' },
     { type: 'member.queued', queueId: 'q2', trigger },
     { type: 'member.completed', batchId: 'b' },
     { type: 'member.dispatched', batchId: 'next', queueIds: ['q2'] },
@@ -51,13 +51,13 @@ test('Overview groups queued triggers by declared role and keeps roles covered o
       type: 'member.queued',
       role: 'writer@api',
       queueId: 'a',
-      trigger: { kind: 'direct', postId: 'request', by: 'main', key: '' },
+      trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
     },
     {
       type: 'member.queued',
       role: 'writer@ui',
       queueId: 'b',
-      trigger: { kind: 'direct', postId: 'request', by: 'main', key: '' },
+      trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
     },
     { type: 'member.queued', role: 'editor', queueId: 'c', trigger: { kind: 'subscription' } },
     {
@@ -265,7 +265,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     type: 'board.published',
     kind: 'message',
     role: 'main',
-    key: 'requests.recorded',
+    topic: 'requests.recorded',
     postId: 'p',
     subscribers: [],
     input: { task: 'abc' },
@@ -316,7 +316,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     id: 'posted',
     type: 'board.published',
     kind: 'message',
-    key: 'exhibit.ready',
+    topic: 'exhibit.ready',
     role: 'main',
     asRole: 'curator',
     postId: 'p',
@@ -347,7 +347,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       type: 'member.queued',
       role: 'editor',
       queueId: 'q',
-      trigger: { kind: 'subscription', postId: 'p', key: post.key, by: 'main' },
+      trigger: { kind: 'subscription', postId: 'p', topic: post.topic, by: 'main' },
     })
     writer.record({
       ...second,
@@ -425,7 +425,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     id: 'report',
     type: 'board.published',
     kind: 'progress',
-    key: 'progress',
+    topic: 'progress',
     role: 'main',
     postId: 'r',
     subscribers: [],
@@ -474,7 +474,7 @@ test(
     assert.match(run('thread').stdout, /patch-review\/leader\/main · main · developer · idle · Joined /)
     assert.match(run('thread', '--history').stdout, /leader\/main · developer · members · cover/)
     const message = first.sendMessage('main', {
-      key: 'changes.ready',
+      topic: 'changes.ready',
       content: 'Summer **exhibit**\n~~~\nsecond',
     })
     first.close()
@@ -595,7 +595,7 @@ test(
       (await page({ query: message.id })).messages.map((m) => m.id),
       [message.id],
     )
-    for (const key of ['sender', 'role', 'kind', 'key']) {
+    for (const key of ['sender', 'role', 'kind', 'topic']) {
       const value = key === 'kind' ? 'message' : 'absent'
       assert.equal((await page({ ...query, [key]: value })).matched, 0)
     }

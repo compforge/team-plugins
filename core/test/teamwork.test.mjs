@@ -291,7 +291,7 @@ test('the first named member owns subscriptions with and without a cap', async (
     assert.deepEqual(run.subscriptions(second), [])
     assert.match(guidance({ run, id: first }, ''), /Board wakeups: changes.ready/)
     assert.doesNotMatch(guidance({ run, id: second }, ''), /Board wakeups/)
-    const post = run.sendMessage(author, { key: 'changes.ready', content: 'patch' })
+    const post = run.sendMessage(author, { topic: 'changes.ready', content: 'patch' })
     await tick()
     assert.deepEqual(
       calls.filter((c) => c.input.includes(post.id)).map((c) => c.id),
@@ -319,7 +319,7 @@ test('a post reaches existing subscribers and leaves scarce slots for the Leader
   playbook.config.maxMembers = 3
   const { run, calls, notices, events, assign } = await setup(t, undefined, playbook)
   await assign('developer', 'existing')
-  const post = run.sendMessage('developer', { key: 'changes.ready', content: 'patch' })
+  const post = run.sendMessage('developer', { topic: 'changes.ready', content: 'patch' })
   await tick()
   assert.equal(run.status().members.length, 3)
   assert.deepEqual(
@@ -341,7 +341,7 @@ test('a post reaches existing subscribers and leaves scarce slots for the Leader
   const full = await setup(t, undefined, { ...playbook, config: { maxMembers: 4 } })
   await full.assign('developer', 'existing')
   for (const text of ['initial', 'follow-up']) {
-    const post = full.run.sendMessage('developer', { key: 'changes.ready', content: text })
+    const post = full.run.sendMessage('developer', { topic: 'changes.ready', content: text })
     await tick()
     assert.equal(full.run.status().members.length, 5)
     assert.deepEqual(
@@ -377,7 +377,7 @@ test('zero Playbook capacity routes each matching role to one Leader notice with
     () => run.sendMessage('main', { content: 'write', receivers: ['developer@api'] }),
     /maxMembers=0.*playbook_cover/,
   )
-  const start = run.sendMessage('main', { key: 'work.started', content: 'start' })
+  const start = run.sendMessage('main', { topic: 'work.started', content: 'start' })
   assert.equal(start.role, 'leader')
   await tick()
   assert.match(notices.shift(), /Matching roles: developer/)
@@ -396,7 +396,7 @@ test('zero Playbook capacity routes each matching role to one Leader notice with
     () => run.sendMessage('main', { content: 'write', receivers: ['developer@api'] }),
     /maxMembers=0.*playbook_cover/,
   )
-  const post = run.sendMessage('main', { key: 'changes.ready', content: 'patch' })
+  const post = run.sendMessage('main', { topic: 'changes.ready', content: 'patch' })
   await tick()
   assert.equal(post.sender, 'main')
   assert.equal(post.role, 'developer')
@@ -428,7 +428,7 @@ test('temporary coverage ends on return and never steals an assigned subscriptio
   assert.throws(() => run.cover('missing'), { code: 'UNKNOWN_ROLE' })
   run.cover('reviewer', 'Reviewer unavailable')
   assert.deepEqual(run.subscriptions('main'), ['reviews.approved', 'changes.ready'])
-  const publish = () => run.sendMessage('developer', { key: 'changes.ready', content: 'patch' })
+  const publish = () => run.sendMessage('developer', { topic: 'changes.ready', content: 'patch' })
   publish()
   await tick()
   assert.match(notices.shift(), /Matching roles: reviewer/)
@@ -454,7 +454,7 @@ test('a zero role limit requires coverage even with free Playbook slots', async 
   const { run, notices, calls, assign } = await setup(t, undefined, playbook)
   await assign('developer')
   assert.equal(run.status().covering, undefined)
-  run.sendMessage('developer', { key: 'changes.ready', content: 'patch' })
+  run.sendMessage('developer', { topic: 'changes.ready', content: 'patch' })
   await tick()
   assert.match(notices[0], /Matching roles: reviewer/)
   assert.deepEqual(calls, [])
@@ -472,9 +472,9 @@ test('a subscription can reserve the first slot and its role name remains reusab
   playbook.roles.get('reviewer').config.maxMembers = 1
   const { run, calls } = await setup(t, undefined, playbook)
   const author = run.sendMessage('main', { content: 'write', receivers: ['developer@api'] }).receivers[0]
-  assert.throws(() => run.sendMessage(author, { key: 'changes.ready' }))
+  assert.throws(() => run.sendMessage(author, { topic: 'changes.ready' }))
   assert.equal(run.status().members.length, 2)
-  const post = run.sendMessage(author, { key: 'changes.ready', content: 'patch' })
+  const post = run.sendMessage(author, { topic: 'changes.ready', content: 'patch' })
   assert.throws(
     () => run.sendMessage('main', { content: 'another', receivers: ['reviewer@api'] }),
     /maxMembers=1/,
@@ -694,7 +694,7 @@ test('read shared messages without side effects and reject empty content', async
   const b = run.board
   for (const content of [undefined, '', ' '])
     assert.throws(() => run.sendMessage('developer', { content }))
-  const post = run.sendMessage('reviewer', { key: 'reviews.approved', content: 'Original wording' })
+  const post = run.sendMessage('reviewer', { topic: 'reviews.approved', content: 'Original wording' })
   post.content = 'changed'
   const result = b.list('main', { query: 'original' })
   assert.equal(result.messages[0].preview, 'Original wording')
@@ -717,7 +717,7 @@ test('only exact subscribers wake and busy members keep every message reference'
     role.id === 'reviewer' ? gate.promise : 'done',
   )
   await assign('developer')
-  const publish = (text) => run.sendMessage('developer', { key: 'changes.ready', content: text })
+  const publish = (text) => run.sendMessage('developer', { topic: 'changes.ready', content: text })
   const first = publish('A')
   await tick()
   assert.equal(calls.length, 1)
@@ -806,7 +806,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
   const ui = run.sendMessage('main', { content: 'UI', receivers: ['developer@ui'] }).receivers[0]
   await tick()
   const submit = (member, task) =>
-    run.sendMessage(member, { key: 'changes.ready', content: 'patch', task })
+    run.sendMessage(member, { topic: 'changes.ready', content: 'patch', task })
   submit(ui, 'export')
   submit(api, 'export')
   submit(ui, 'import')
@@ -818,7 +818,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
   assert.deepEqual(calls, [])
   const reply = async (ref, target) => {
     const post = run.sendMessage('reviewer', {
-      key: 'reviews.changes_requested',
+      topic: 'reviews.changes_requested',
       content: 'fix',
       ...ref,
     })
@@ -833,7 +833,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
   await reply({ task: 'unknown' }, api)
   run.fault(ui, 'disconnected')
   const failure = run.sendMessage('reviewer', {
-    key: 'reviews.changes_requested',
+    topic: 'reviews.changes_requested',
     content: 'late finding',
     task: 'import',
   })
@@ -857,7 +857,10 @@ test('closing cancels work and suppresses late results', async (t) => {
   gate.resolve('late result')
   await tick()
   assert.deepEqual(notices, [])
-  assert.throws(() => run.sendMessage('developer', { key: 'changes.ready', content: 'late' }), /abort/i)
+  assert.throws(
+    () => run.sendMessage('developer', { topic: 'changes.ready', content: 'late' }),
+    /abort/i,
+  )
 })
 test('replacement sessions get only the latest Board references for their own member', async (t) => {
   const { run, events } = await setup(t)
@@ -870,7 +873,7 @@ test('replacement sessions get only the latest Board references for their own me
   await Promise.resolve()
   run.received(api)
   const older = run.board.report(api, 'old report')
-  const change = run.sendMessage(api, { key: 'changes.ready', content: 'patch body' })
+  const change = run.sendMessage(api, { topic: 'changes.ready', content: 'patch body' })
   const report = run.board.report(api, 'new report')
   const other = run.board.report(ui, 'other report')
   const count = events.length
@@ -911,7 +914,7 @@ test('a self-subscribed role excludes only the author and reads never wake membe
   await tick()
   const states = () => run.status().members.map(({ id, state }) => [id, state])
   const idle = states()
-  const own = run.sendMessage(first, { key: 'reviews.approved', content: 'first' })
+  const own = run.sendMessage(first, { topic: 'reviews.approved', content: 'first' })
   run.board.read('main', own.id)
   assert.deepEqual(run.subscriptions(first), reviewer.watch)
   assert.deepEqual(run.subscriptions(second), [])
@@ -920,7 +923,7 @@ test('a self-subscribed role excludes only the author and reads never wake membe
   await tick()
   assert.deepEqual(states(), idle)
   assert.equal(calls.length, 2)
-  const peer = run.sendMessage(second, { key: 'reviews.approved', content: 'second' })
+  const peer = run.sendMessage(second, { topic: 'reviews.approved', content: 'second' })
   await tick()
   assert.deepEqual(
     calls.filter((c) => c.input.includes(peer.id)).map((c) => c.id),
@@ -928,7 +931,7 @@ test('a self-subscribed role excludes only the author and reads never wake membe
   )
   assert.deepEqual(
     events
-      .filter((e) => e.type === 'board.published' && e.key === 'reviews.approved')
+      .filter((e) => e.type === 'board.published' && e.topic === 'reviews.approved')
       .map((e) => e.subscribers),
     [['main'], ['main', first]],
   )
@@ -1045,7 +1048,7 @@ test('a held notification preserves evidence and isolates other tasks, resume an
   const { run, notices, events, calls } = await setup(t, (role) => {
     if (relay)
       run.sendMessage(role.id, {
-        key: role.id === 'developer' ? 'changes.ready' : 'reviews.changes_requested',
+        topic: role.id === 'developer' ? 'changes.ready' : 'reviews.changes_requested',
         content: 'check',
       })
     return 'done'
@@ -1095,7 +1098,7 @@ test('fan-in never sums sibling edges, and a path of 20 distinct hops pauses', a
       guard.follow(
         trace,
         'worker' + i,
-        { kind: 'subscription', postId: 'p' + i, by: 'worker' + (i - 1), key: 'next' },
+        { kind: 'subscription', postId: 'p' + i, by: 'worker' + (i - 1), topic: 'next' },
         'notice',
       )
     const peers = Array.from({ length: 6 }, () => ({ trace: next() }))

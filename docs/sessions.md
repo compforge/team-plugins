@@ -260,7 +260,7 @@ Codex, DSH and ACP use the same [Board operations](architecture.md#board-contrac
 ```js
 send_msg({ receivers: ["developer@api"], task: "export", content: "Check the date filter" })
 read_msgs({ ids: [messageId] })
-send_msg({ key: "changes.ready", task: "export", content: "Patch A passes the date tests" })
+send_msg({ topic: "changes.ready", task: "export", content: "Patch A passes the date tests" })
 send_msg({ replyTo: messageId, content: "Ready for review" })
 ```
 

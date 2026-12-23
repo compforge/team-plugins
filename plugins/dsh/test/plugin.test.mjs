@@ -120,8 +120,11 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   const first = await invoke(leader, 'playbook_activate', goal)
   {
     const { properties } = ctx.tools.get('read_msgs', leader).parameters
-    for (const key of ['sender', 'role', 'before', 'after', 'limit']) assert.ok(properties[key])
+    for (const key of ['sender', 'role', 'topic', 'before', 'after', 'limit']) assert.ok(properties[key])
     assert.ok(!properties.member)
+    assert.ok(!properties.key)
+    const send = ctx.tools.get('send_msg', leader).parameters.properties
+    assert.ok(send.topic && !send.key)
   }
   await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer' }), /reason/)
   await assert.rejects(invoke(leader, 'playbook_cover', { role: 'developer', reason: ' ' }), /reason/)
@@ -232,7 +235,7 @@ for (const scope of ['Playbook', 'role']) {
         ({ turn, call }) => {
           if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export' })
           if (turn === 2) return call('playbook_cover', { role: 'developer', reason: 'maxMembers=0' })
-          if (turn === 3) return call('send_msg', { key: 'changes.ready', content: 'patch A' })
+          if (turn === 3) return call('send_msg', { topic: 'changes.ready', content: 'patch A' })
         },
         undefined,
         'unused',
@@ -290,8 +293,8 @@ for (const scope of ['Playbook', 'role']) {
       assert.equal((await invoke('playbook_status', {})).covering, 'developer')
       await invoke('playbook_cover', { role: 'reviewer', reason: 'maxMembers=0' })
       await assert.rejects(previous.execute({ content: 'late' }, exec), /Inactive Playbook binding/)
-      const { message: post } = await invoke('send_msg', { key: 'reviews.ready', content: 'review' })
-      assert.equal(post.key, 'reviews.ready')
+      const { message: post } = await invoke('send_msg', { topic: 'reviews.ready', content: 'review' })
+      assert.equal(post.topic, 'reviews.ready')
       assert.equal(post.role, 'reviewer')
       const page = { sender: 'main', limit: 1 }
       const latest = await invoke('read_msgs', page)
@@ -391,9 +394,9 @@ test('The DSH Leader can resume one held handoff exactly once', { timeout: 15000
     if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined
     if (req.turn % 2 === 0 || req.turn > 9) return
     if (req.text.includes('You are developer'))
-      return req.call('send_msg', { key: 'changes.ready', content: 'patch' })
+      return req.call('send_msg', { topic: 'changes.ready', content: 'patch' })
     if (req.turn < 9)
-      return req.call('send_msg', { key: 'reviews.changes_requested', content: 'revision' })
+      return req.call('send_msg', { topic: 'reviews.changes_requested', content: 'revision' })
   })
   prompt(leader, 'Use patch-review')
   await settle()
@@ -401,7 +404,7 @@ test('The DSH Leader can resume one held handoff exactly once', { timeout: 15000
   const invoke = async (name, args = {}) =>
     JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
   const [loop] = (await invoke('playbook_status')).loops
-  assert.equal(loop.key, 'changes.ready')
+  assert.equal(loop.topic, 'changes.ready')
   assert.equal(ids.length, 9)
   const resume = () => invoke('playbook_resolve_loop', { id: loop.id, action: 'resume' })
   assert.deepEqual((await resume()).loops, [])

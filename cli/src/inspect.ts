@@ -33,7 +33,7 @@ function boardQuery(params: URLSearchParams): BoardQuery {
   return {
     sender: params.get('sender') ?? undefined,
     role: params.get('role') ?? undefined,
-    key: params.get('key') ?? undefined,
+    topic: params.get('topic') ?? undefined,
     kind,
     query: params.get('query') ?? undefined,
     before: params.get('before') ?? undefined,

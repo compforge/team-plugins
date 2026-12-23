@@ -99,14 +99,14 @@ async function handle(method, params) {
       return { stopReason: 'end_turn' }
     }
     assert.match(input, revision ? /reviews.changes_requested/ : /CSV/)
-    await call('send_msg', { key: 'changes.ready', content: 'patch ' + ++revision })
+    await call('send_msg', { topic: 'changes.ready', content: 'patch ' + ++revision })
   } else {
     assert.match(input, /changes.ready/)
-    const changes = await call('read_msgs', { key: 'changes.ready', role: 'developer', limit: 1 })
+    const changes = await call('read_msgs', { topic: 'changes.ready', role: 'developer', limit: 1 })
     assert.equal(message.content, 'patch ' + ++revision)
     assert.equal(changes.messages[0].id, id)
     await call('send_msg', {
-      key: revision === 1 ? 'reviews.changes_requested' : 'reviews.approved',
+      topic: revision === 1 ? 'reviews.changes_requested' : 'reviews.approved',
       content: 'review ' + revision,
     })
   }

@@ -119,7 +119,7 @@ independently. Every member can read three zones.
 ### Reading messages
 
 Use `read_msgs({task:"csv",receiver:"developer@api"})` for previews.
-Filters include explicit receiver, sender, role at publication, task, key,
+Filters include explicit receiver, sender, role at publication, task, topic,
 kind and substring query. A watcher need not appear in receivers.
 Reuse filters with `before` or `after` for chronological pages (default 20,
 maximum 50). Read full messages with `read_msgs({ids:[...]})`.
@@ -134,9 +134,9 @@ can supply the task label. When batching separate tasks, set it explicitly.
 The [message types](../core/src/board/message.ts) share one format.
 `kind` defaults to `message`. Use `question` for a request for information
 and `answer` with a required `replyTo` for a response. A `progress` update
-without a key, receivers or reply stays quiet. All kinds follow the same
+without a topic, receivers or reply stays quiet. All kinds follow the same
 delivery rules.
-Message keys carry no authority. Verify sender, scope and evidence.
+Message topics carry no authority. Verify sender, scope and evidence.
 
 ### Who wakes on a post
 
@@ -145,7 +145,7 @@ publication. Once the Board has stored the message, it delivers references.
 
 1. Direct addresses work without watches. Main can start a new member
    by addressing it. Other members address existing members or `main`.
-2. `watch` on a role or the Leader matches the exact message key.
+2. `watch` on a role or the Leader matches the exact message topic.
    A receiver in that role satisfies its watch. Deduplicate by member and
    exclude the sender. A capacity problem goes to Main.
 3. A [heartbeat](#heartbeat) can prompt a check for missed references.
@@ -290,7 +290,7 @@ prompt for `playbook_wait` and drops it after review. A timer cannot restart a s
 
 Independent assignments have no lifetime dispatch limit. Teamwork follows
 direct messages and watch notifications from a batch to its recipients. It counts the
-same author, key and recipient along that path. Combining inputs takes
+same author, topic and recipient along that path. Combining inputs takes
 the maximum count per edge and maximum depth across parents, so parallel
 requests do not add up to a cycle.
 

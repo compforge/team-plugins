@@ -8,14 +8,14 @@ export interface BoardQuery {
   task?: string
   sender?: string
   role?: string
-  key?: string
+  topic?: string
   kind?: Message['kind']
   query?: string
   before?: string
   after?: string
   limit?: number
 }
-export type MessagePreview = Pick<Message, 'id' | 'sender' | 'role' | 'createdAt' | 'kind' | 'key'> & {
+export type MessagePreview = Pick<Message, 'id' | 'sender' | 'role' | 'createdAt' | 'kind' | 'topic'> & {
   preview: string
 }
 
@@ -23,7 +23,7 @@ export type MessagePreview = Pick<Message, 'id' | 'sender' | 'role' | 'createdAt
 // projection for paging, restoring member references and reading activity.
 const projection = `SELECT seq, json_extract(payload,'$.detail.id') AS id,
   json_extract(payload,'$.member') AS sender, json_extract(payload,'$.role') AS role,
-  json_extract(payload,'$.detail.key') AS key, json_extract(payload,'$.detail.kind') AS kind,
+  json_extract(payload,'$.detail.topic') AS topic, json_extract(payload,'$.detail.kind') AS kind,
   json_extract(payload,'$.time') AS createdAt,
   substr(json_extract(payload,'$.detail.content'),1,121) AS preview,
   json_remove(payload,'$.detail.content') AS activity
@@ -31,11 +31,11 @@ const projection = `SELECT seq, json_extract(payload,'$.detail.id') AS id,
 
 export function indexPosts(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS posts (
-    seq INTEGER PRIMARY KEY, id TEXT UNIQUE, sender TEXT, role TEXT, key TEXT, kind TEXT,
+    seq INTEGER PRIMARY KEY, id TEXT UNIQUE, sender TEXT, role TEXT, topic TEXT, kind TEXT,
     createdAt TEXT, preview TEXT, activity TEXT);
     CREATE INDEX IF NOT EXISTS by_sender ON posts(sender,seq);
     CREATE INDEX IF NOT EXISTS by_role ON posts(role,seq);
-    CREATE INDEX IF NOT EXISTS by_key ON posts(key,seq);
+    CREATE INDEX IF NOT EXISTS by_topic ON posts(topic,seq);
     CREATE INDEX IF NOT EXISTS by_kind ON posts(kind,seq);
     CREATE INDEX IF NOT EXISTS goals ON operations(seq) WHERE json_extract(payload,'$.action') IN ('add','complete');
     CREATE TRIGGER IF NOT EXISTS index_post AFTER INSERT ON operations
@@ -55,7 +55,7 @@ export function readPost(db: DatabaseSync, id: string) {
 }
 
 type MessageRow = MessagePreview & { seq: number }
-const filters = ['sender', 'role', 'key', 'kind'] as const
+const filters = ['sender', 'role', 'topic', 'kind'] as const
 export function selectPosts(db: DatabaseSync, options: BoardQuery) {
   if (
     !options ||
@@ -109,7 +109,7 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
     const where = anchor === undefined ? '' : ascending ? ' AND seq>?' : ' AND seq<?'
     const order = ascending ? ' ASC' : ' DESC'
     const cap = needle ? '' : ' LIMIT ' + (limit + 1)
-    const statement = db.prepare(`SELECT seq,id,sender,role,kind,key,createdAt,preview${detail}
+    const statement = db.prepare(`SELECT seq,id,sender,role,kind,topic,createdAt,preview${detail}
       ${from}${where} ORDER BY seq${order}${cap}`)
     for (const { body, ...row } of statement.iterate(
       ...params,
@@ -156,12 +156,12 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
   function previews() {
     const messages: MessagePreview[] = []
     let remaining = 8192 - 2
-    for (const { seq, preview, key, ...meta } of rows) {
+    for (const { seq, preview, topic, ...meta } of rows) {
       if (messages.length === limit) break
       const chars = Array.from(preview)
       const post = {
         ...meta,
-        ...(key != null && { key }),
+        ...(topic != null && { topic }),
         preview: chars.length > 120 ? chars.slice(0, 120).join('') + '…' : chars.join(''),
       }
       remaining -= Buffer.byteLength(JSON.stringify(post)) + (messages.length ? 1 : 0)

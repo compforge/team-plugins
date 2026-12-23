@@ -49,7 +49,7 @@ export interface BoardPage extends BoardState {
   matched: number
   senders: string[]
   roles: string[]
-  keys: string[]
+  topics: string[]
 }
 
 const segment = /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,159}$/
@@ -189,7 +189,7 @@ export function readBoardPage(
   options: BoardQuery = {},
 ): BoardPage {
   return inspect(harness, session, playbook, (db, board) => {
-    const choices = (key: 'sender' | 'role' | 'key') =>
+    const choices = (key: 'sender' | 'role' | 'topic') =>
       db
         .prepare(
           'SELECT DISTINCT ' + key + ' AS value FROM posts WHERE value IS NOT NULL ORDER BY value',
@@ -202,7 +202,7 @@ export function readBoardPage(
       total: totalPosts(db),
       senders: choices('sender'),
       roles: choices('role'),
-      keys: choices('key'),
+      topics: choices('topic'),
     }
   })
 }

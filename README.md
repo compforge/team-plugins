@@ -12,7 +12,7 @@ It delegates specialist work by default, including simple edits.
 Members publish selected work to a shared Board. Teamwork reuses their sessions when possible.
 The current session joins as the Main Member (`main`). Only Main holds the implicit Leader role.
 Members work independently toward one outcome. Everyone can read the Board.
-A message wakes its explicit receivers and roles watching its exact key.
+A message wakes its explicit receivers and roles watching its exact topic.
 After sharing results, each member can return to idle while others continue.
 [Heartbeat](docs/architecture.md#heartbeat) checks for missed work.
 [Loop Guard](docs/architecture.md#loop-guard) lets the Leader inspect and resolve a
@@ -130,7 +130,7 @@ Board operations in **Timeline**. These views span activations and support
 filtering by Playbook. Open **Board** for one Playbook's Members, open
 Goals and original Messages. The [conversation](docs/observation.md#reading-the-board)
 opens at the latest messages. Scroll up for older posts or filter by sender,
-role, kind or message key. Export all matches as Markdown. For example, filter by
+role, kind or message topic. Export all matches as Markdown. For example, filter by
 sender `developer@api` for one member or role `developer` for all developers.
 The same member identity, `shipyard/developer/api`, can participate in two
 conversations with separate histories.

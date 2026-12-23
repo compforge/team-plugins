@@ -121,7 +121,7 @@ export class Board {
         role: id,
         asRole: id === 'main' && message.role !== 'leader' ? message.role : undefined,
         postId: message.id,
-        key: message.key,
+        topic: message.topic,
         input: message,
         subscribers,
       },

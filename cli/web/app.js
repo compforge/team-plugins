@@ -261,7 +261,7 @@ function render() {
   if (!isBoard && !names.includes(filter)) filter = ''
   scope.hidden = !names.length
   options(scope, choices, isBoard ? boardName : filter)
-  search.placeholder = isBoard ? 'Search messages, keys or IDs…' : 'Filter by member, key or ID…'
+  search.placeholder = isBoard ? 'Search messages, topics or IDs…' : 'Filter by member, topic or ID…'
   if (isBoard) {
     if (detail.board) {
       conversation = current({ ...detail, controls, openTime, conversation })
@@ -302,7 +302,7 @@ async function load(row) {
       sender: pending?.participant ?? participant.value,
       role: $('#role').value,
       kind: $('#kind').value,
-      key: pending?.category ?? category.value,
+      topic: pending?.category ?? category.value,
       query: search.value.trim(),
     }
     for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)

@@ -33,10 +33,10 @@ export class Reconciler implements MessageRouter {
   ) {
     this.members.set(main.member.id, main)
     for (const role of [playbook.leader, ...playbook.roles.values()]) {
-      for (const key of role.watch) {
-        const watchers = this.watches.get(key) ?? []
+      for (const topic of role.watch) {
+        const watchers = this.watches.get(topic) ?? []
         watchers.push(role)
-        this.watches.set(key, watchers)
+        this.watches.set(topic, watchers)
       }
     }
   }
@@ -56,7 +56,7 @@ export class Reconciler implements MessageRouter {
           : 'Review the latest reports and intervene if needed.'
       this.notice(
         PlaybookError.suspectedLoop(
-          `${loop.from} → ${loop.key ?? 'direct'} → ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`,
+          `${loop.from} → ${loop.topic ?? 'direct'} → ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`,
         ).message,
       )
     }
@@ -85,15 +85,15 @@ export class Reconciler implements MessageRouter {
   subscriptions(id: string) {
     const role = this.member(id).role
     if (id !== 'main') return this.subscriber(role) === id ? [...role.watch] : []
-    const keys = []
-    for (const [key, roles] of this.watches)
-      if (roles.some((target) => this.subscriber(target) === id)) keys.push(key)
-    return keys
+    const topics = []
+    for (const [topic, roles] of this.watches)
+      if (roles.some((target) => this.subscriber(target) === id)) topics.push(topic)
+    return topics
   }
   plan(message: Message) {
-    const { sender, receivers, key, task } = message
+    const { sender, receivers, topic, task } = message
     this.reserveReceivers(sender, receivers)
-    const roles = key ? (this.watches.get(key) ?? []) : []
+    const roles = topic ? (this.watches.get(topic) ?? []) : []
     const missing = roles.filter((role) => !this.subscriber(role))
     // Leave allocation to Main if only a subset of the missing roles would fit.
     if (missing.length <= this.freeSlots()) for (const role of missing) this.reserve(role, role.id)
@@ -122,7 +122,7 @@ export class Reconciler implements MessageRouter {
     const hint =
       author +
       ' sent a message' +
-      (post.key ? ' [' + post.key + ']' : '') +
+      (post.topic ? ' [' + post.topic + ']' : '') +
       '. Use read_msgs({"ids":["' +
       post.id +
       '"]}).'
@@ -135,7 +135,7 @@ export class Reconciler implements MessageRouter {
         kind: roles.length ? 'subscription' : 'direct',
         postId: post.id,
         by: post.sender,
-        key: post.key,
+        topic: post.topic,
       }
       const trace = this.loops.follow(this.member(post.sender).trace, id, trigger, hint)
       if (!trace) return

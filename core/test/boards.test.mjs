@@ -61,7 +61,7 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   const developer = run.sendMessage('main', { content: 'shared request', receivers: ['developer@api'] })
     .receivers[0]
   await tick()
-  run.sendMessage(developer, { key: 'changes.ready', content: 'Tests passed' })
+  run.sendMessage(developer, { topic: 'changes.ready', content: 'Tests passed' })
   await tick()
   assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
   run.board.report(developer, 'Check historic dates')
@@ -270,7 +270,7 @@ test('pages retain sender and acting role across activation and omit unrelated b
     .receivers[0]
   await tick()
   const older = run.board.report(api, 'unrelated-payload-' + 'x'.repeat(100000))
-  const candidate = run.sendMessage(api, { key: 'changes.ready', content: 'Checked patch' })
+  const candidate = run.sendMessage(api, { topic: 'changes.ready', content: 'Checked patch' })
   await tick()
   run.cover('developer', 'Member unavailable')
   const covered = run.board.report('main', 'Checked locally')
@@ -315,7 +315,7 @@ test('pages retain sender and acting role across activation and omit unrelated b
     assert.equal(newest.matched, 2)
     assert.deepEqual(newest.senders, [api, 'main'])
     assert.deepEqual(newest.roles, ['developer', 'leader'])
-    assert.deepEqual(newest.keys, ['changes.ready'])
+    assert.deepEqual(newest.topics, ['changes.ready'])
     const previous = page({ ...filter, before: newest.before })
     assert.deepEqual(previous.messages, [patch])
     assert.equal(previous.before, undefined)

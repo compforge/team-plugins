@@ -205,8 +205,8 @@ export function summarize(events: PlaybookEvent[]) {
           }
           break
         case 'loop.paused': {
-          const { loopId, from, to, key, postId, repetitions, depth } = e
-          loops.set(loopId, { id: loopId, from, to, key, postId, repetitions, depth })
+          const { loopId, from, to, topic, postId, repetitions, depth } = e
+          loops.set(loopId, { id: loopId, from, to, topic, postId, repetitions, depth })
           break
         }
         case 'loop.resumed':
