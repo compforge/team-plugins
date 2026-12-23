@@ -4,7 +4,7 @@ import { setImmediate as tick } from 'node:timers/promises'
 import {
   loadPlaybook,
   ClientRegistry,
-  PlaybookRun,
+  BoardBinding,
   guidance,
   summarize,
   ExecutionUnconfirmed,
@@ -20,7 +20,7 @@ async function team(t, work = async () => 'ok', configure = () => {}, steer) {
   const calls = [],
     notices = [],
     events = []
-  const run = new PlaybookRun(playbook, 'ship', {
+  const run = new BoardBinding(playbook, 'ship', {
     clients: new ClientRegistry(({ metadata: { id } }) => ({
       async close() {},
       steer,
@@ -546,7 +546,7 @@ test('one member reuses a client across batches and closes it once', async (t) =
       return 'ok'
     },
   }))
-  clients.register('developer', (member) => {
+  clients.register(role.identity, (member) => {
     members.push(member)
     return {
       async close() {
@@ -562,7 +562,7 @@ test('one member reuses a client across batches and closes it once', async (t) =
       },
     }
   })
-  const run = new PlaybookRun(playbook, 'ship', {
+  const run = new BoardBinding(playbook, 'ship', {
     clients,
     notify() {},
     log() {},
@@ -627,7 +627,7 @@ test('exit aborts each live client before closing it and isolates cleanup failur
       },
     }
   })
-  const run = new PlaybookRun(playbook, 'ship', {
+  const run = new BoardBinding(playbook, 'ship', {
     clients,
     log(event, detail) {
       if (event === 'client close failed') failures.push(detail)
@@ -738,7 +738,7 @@ test('late receipts cannot move the next execution to working', async (t) => {
     directory: 'examples/patch-review',
   })
   const turns = []
-  const run = new PlaybookRun(p, 'receipts', {
+  const run = new BoardBinding(p, 'receipts', {
     log() {},
     notify() {},
     clients: new ClientRegistry((member) => ({

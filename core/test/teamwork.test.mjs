@@ -13,7 +13,7 @@ import {
   PlaybookError,
   ExecutionUnconfirmed,
   ClientRegistry,
-  PlaybookRun,
+  BoardBinding,
   executionConfig,
   roleConfig,
   summarize,
@@ -35,7 +35,7 @@ async function setup(t, execute = async () => 'done', definition) {
     events = [],
     notices = []
   const playbook = definition ?? (await loadPlaybook(example))
-  const run = new PlaybookRun(playbook, 'Goal', {
+  const run = new BoardBinding(playbook, 'Goal', {
     clients: new ClientRegistry(({ metadata: { id }, spec: { role } }) => ({
       async close() {},
       run({ input, signal }) {
@@ -63,7 +63,7 @@ test('named members reuse their declaration, serialize independently and retain 
     calls = [],
     turns = []
   const playbook = await loadPlaybook(example)
-  const run = new PlaybookRun(playbook, 'Goal', {
+  const run = new BoardBinding(playbook, 'Goal', {
     clients: new ClientRegistry(({ metadata: { id }, spec: { role } }) => ({
       async close() {},
       run({ input, batchId }) {
@@ -749,7 +749,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
       },
     })),
   }
-  run = new PlaybookRun(playbook, 'Goal', host, scope)
+  run = new BoardBinding(playbook, 'Goal', host, scope)
   const api = run.sendMessage('main', { content: 'API', receivers: ['developer@api'] }).receivers[0]
   const ui = run.sendMessage('main', { content: 'UI', receivers: ['developer@ui'] }).receivers[0]
   await tick()
@@ -761,7 +761,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
   await tick()
   run.close()
   calls.length = 0
-  run = new PlaybookRun(playbook, 'Goal', host, scope)
+  run = new BoardBinding(playbook, 'Goal', host, scope)
   await tick()
   assert.deepEqual(calls, [])
   const reply = async (ref, target) => {

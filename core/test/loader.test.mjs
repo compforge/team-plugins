@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { discover, guidance, loadPlaybook, PlaybookRun } from '../dist/index.js'
+import { discover, guidance, loadPlaybook, BoardBinding } from '../dist/index.js'
 
 const manifest = '---\nspec: "0.4"\nname: demo\ndescription: Test\nroles: [editor]\n---\nLead'
 const role = '---\ndescription: Edit\n---\n'
@@ -127,7 +127,7 @@ test('members receive the selected paths for logical links across layers without
   await put(cwd, 'references/unlisted.txt', 'Supplement')
   await put(cwd, 'PLAYBOOK.md', manifest + ' [More](references/more/details(1).md)')
   const playbook = await load()
-  const run = new PlaybookRun(playbook, 'Goal', { log() {}, notify() {} })
+  const run = new BoardBinding(playbook, 'Goal', { log() {}, notify() {} })
   t.after(() => run.close())
   const id = run.sendMessage('main', { content: 'Edit', receivers: ['editor'] }).receivers[0]
   for (const member of ['main', id]) {

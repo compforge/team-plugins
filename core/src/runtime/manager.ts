@@ -13,12 +13,42 @@ export function delegationDisabled(playbook: Playbook, role: Role) {
   return role !== playbook.leader && (playbook.config.maxMembers === 0 || role.config.maxMembers === 0)
 }
 
+/** A Main Session owns the canonical role and controller indexes.
+ * Local addresses, subscriptions and limits are scoped to each roster.
+ */
+export class MemberManager {
+  private readonly roles = new Map<string, Role>()
+  private readonly controllers = new Map<string, Controller>()
+
+  register(playbook: Playbook) {
+    for (const role of [playbook.leader, ...playbook.roles.values()]) this.roles.set(role.identity, role)
+  }
+  role(identity: string) {
+    return this.roles.get(identity)
+  }
+  add(controller: Controller) {
+    const key = controller.member.metadata.identity
+    if (this.controllers.has(key)) throw new Error('Member already registered: ' + key)
+    this.controllers.set(key, controller)
+  }
+  get(identity: string) {
+    return this.controllers.get(identity)
+  }
+  remove(identity: string) {
+    this.controllers.delete(identity)
+  }
+}
+
 /** @spec Merge direct and exact watch matches before delivery.
  * @case id=overlap,desc=the same member is addressed and watching,expect=one delivery
  * @link docs/architecture.md#who-wakes-on-a-post
  */
-export class MemberManager implements MessageRouter {
-  private readonly controllers = new Map<string, Controller>()
+export class Roster implements MessageRouter {
+  private readonly addresses = new Map<string, Controller>()
+  private register(controller: Controller) {
+    this.directory.add(controller)
+    this.addresses.set(controller.id, controller)
+  }
   readonly main: Controller
   private readonly context: ControllerContext
   private readonly abort = new AbortController()
@@ -28,6 +58,7 @@ export class MemberManager implements MessageRouter {
   private readonly assigned = new Map<Role, string[]>()
   private readonly watches = new Map<string, Role[]>()
   constructor(
+    private directory: MemberManager,
     private playbook: Playbook,
     joinedAt: string,
     private store: BoardStore,
@@ -50,7 +81,7 @@ export class MemberManager implements MessageRouter {
     }
     const main = metadata(playbook.name, playbook.leader, 'main')
     this.main = new Controller(main, playbook.leader, this.context, joinedAt)
-    this.controllers.set(main.id, this.main)
+    this.register(this.main)
     for (const role of [playbook.leader, ...playbook.roles.values()]) {
       for (const topic of role.watch) {
         const watchers = this.watches.get(topic) ?? []
@@ -161,7 +192,7 @@ export class MemberManager implements MessageRouter {
   private tick() {
     if (this.closed) return
     const now = Date.now()
-    for (const m of this.controllers.values()) {
+    for (const m of this.addresses.values()) {
       if (m === this.main && !this.busy) continue
       try {
         m.heartbeat(now)
@@ -172,14 +203,16 @@ export class MemberManager implements MessageRouter {
   }
   async close() {
     this.abort.abort()
-    await Promise.all(Array.from(this.controllers.values(), (controller) => controller.close()))
+    const pending = Array.from(this.addresses.values(), (controller) => controller.close())
+    for (const m of this.addresses.values()) this.directory.remove(m.member.metadata.identity)
+    await Promise.all(pending)
   }
 
   list() {
-    return Array.from(this.controllers.values(), (m) => m.snapshot())
+    return Array.from(this.addresses.values(), (m) => m.snapshot())
   }
   diagnostics() {
-    return Array.from(this.controllers.values(), (m) => m.diagnostics())
+    return Array.from(this.addresses.values(), (m) => m.diagnostics())
   }
   /** @spec Members can discover roles before assignment. Role instructions and execution settings stay out of the directory.
    * @link docs/architecture.md#board-contract
@@ -193,7 +226,7 @@ export class MemberManager implements MessageRouter {
     })
   }
   find(id: string) {
-    return this.controllers.get(id)
+    return this.addresses.get(id)
   }
   restore(saved: NonNullable<ReturnType<BoardStore['restore']>>, now: string) {
     for (const previous of saved.members) {
@@ -208,11 +241,11 @@ export class MemberManager implements MessageRouter {
     for (const post of saved.latest) this.find(post.sender)?.remember(post)
   }
   private freeSlots() {
-    return (this.playbook.config.maxMembers ?? Infinity) - (this.controllers.size - 1)
+    return (this.playbook.config.maxMembers ?? Infinity) - (this.addresses.size - 1)
   }
   private playbookLimit() {
     const max = this.playbook.config.maxMembers
-    return max === undefined ? undefined : { max, used: this.controllers.size - 1 }
+    return max === undefined ? undefined : { max, used: this.addresses.size - 1 }
   }
   private quota(roles: string[]) {
     const disabled = roles.filter((id) => this.playbook.roles.get(id)?.config.maxMembers === 0)
@@ -229,7 +262,7 @@ export class MemberManager implements MessageRouter {
   private reserve(role: Role, name: string) {
     const member = metadata(this.playbook.name, role, name)
     const { id } = member
-    if (this.controllers.has(id)) return id
+    if (this.addresses.has(id)) return id
     const assigned = this.assigned.get(role) ?? []
     const { maxMembers } = role.config
     const roleFull = maxMembers !== undefined && assigned.length >= maxMembers
@@ -244,7 +277,7 @@ export class MemberManager implements MessageRouter {
       )
     assigned.push(id)
     this.assigned.set(role, assigned)
-    this.controllers.set(id, new Controller(member, role, this.context))
+    this.register(new Controller(member, role, this.context))
     this.record({
       type: 'member.created',
       role: id,
@@ -261,6 +294,8 @@ export class MemberManager implements MessageRouter {
   private resolveReceivers(message: Message, implicitReply: boolean) {
     const { sender, task } = message
     const resolved = message.receivers.map((receiver) => {
+      const [short, name, ...rest] = receiver.split('@')
+      if (short && name === short && !rest.length && this.addresses.has(short)) return short
       const role = this.playbook.roles.get(receiver)
       // A reply to a short address must return to the original sender.
       if (implicitReply || !role || !this.assigned.has(role)) return receiver
@@ -270,7 +305,7 @@ export class MemberManager implements MessageRouter {
     const addresses: { role: Role; name: string }[] = []
     const counts = new Map<Role, number>()
     for (const receiver of receivers) {
-      if (this.controllers.has(receiver)) continue
+      if (this.addresses.has(receiver)) continue
       const [roleId, name = roleId, ...extra] = required(receiver, 'receiver').split('@')
       const role = this.playbook.roles.get(roleId!)
       if (
@@ -315,14 +350,14 @@ export class MemberManager implements MessageRouter {
     return this.get(this.reserve(role, name))
   }
   get busy() {
-    return [...this.controllers.values()].some((m) => m.busy)
+    return [...this.addresses.values()].some((m) => m.busy)
   }
   get closed() {
     return this.signal.aborted
   }
   get(id: string) {
     this.signal.throwIfAborted()
-    const member = this.controllers.get(id)
+    const member = this.find(id)
     if (!member) throw PlaybookError.unknownMember(id)
     return member
   }
@@ -341,7 +376,7 @@ export class MemberManager implements MessageRouter {
         this.dirty = false
         if (!this.pendingNotices.length)
           this.pendingNotices.push(
-            [...this.controllers.values()].some((m) => m.faulted)
+            [...this.addresses.values()].some((m) => m.faulted)
               ? 'No runnable work remains. Check read_members for blocked members and verify prior effects.'
               : 'All members are idle. Check read_members and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
           )

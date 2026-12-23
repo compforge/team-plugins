@@ -1,6 +1,6 @@
-import type { PlaybookRun } from './index.js'
+import type { BoardBinding } from './index.js'
 export interface Seat {
-  run: PlaybookRun
+  run: BoardBinding
   id: string
 }
 export function guidance(
@@ -18,7 +18,7 @@ export function guidance(
     return `${id}${limit}: ${description}` + (topics ? ` (watches ${topics})` : '')
   })
   return [
-    `Active Playbook ${run.playbook.name}. You are ${id}. Activation goal: ${run.goal}`,
+    `Active Playbook ${run.playbook.name}. You are ${id}. Shared goal: ${run.goal ?? 'Check read_goals and the incoming work.'}`,
     leader && `Open goal limit: maxGoals=${run.board.maxGoals}.`,
     maxMembers !== undefined &&
       `Playbook maxMembers=${maxMembers} across all roles, excluding the Leader. Direct messages and watch wakeups share this limit.`,

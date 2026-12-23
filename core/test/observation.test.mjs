@@ -7,7 +7,7 @@ import { setImmediate as tick } from 'node:timers/promises'
 import {
   loadPlaybook,
   ClientRegistry,
-  PlaybookRun,
+  BoardBinding,
   journal,
   summarize,
   sessions,
@@ -33,7 +33,7 @@ test('activation records file provenance without workspace paths or definition t
     directory: 'examples/patch-review',
   })
   const log = journal('codex', 'sources', 'metadata')
-  new PlaybookRun(playbook, 'Check dates', { observe: log.record, notify() {}, log() {} }).close()
+  new BoardBinding(playbook, 'Check dates', { observe: log.record, notify() {}, log() {} }).close()
   await log.flush()
   const {
     events: [event],
@@ -59,7 +59,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
     directory: 'examples/patch-review',
   })
   const log = journal('codex', 'session', 'full')
-  const run = new PlaybookRun(playbook, 'Goal', {
+  const run = new BoardBinding(playbook, 'Goal', {
     observe: log.record,
     clients: new ClientRegistry(({ spec: { role } }) => ({
       async close() {},
@@ -117,7 +117,7 @@ test('live and recorded rosters follow actual membership across receipts and lat
   t.mock.timers.enable({ apis: ['Date'] })
   const events = []
   let turn = Promise.withResolvers()
-  const run = new PlaybookRun(playbook, 'Goal', {
+  const run = new BoardBinding(playbook, 'Goal', {
     observe: (e) => events.push(e),
     clients: new ClientRegistry(() => ({ async close() {}, run: () => turn.promise })),
     notify() {},
@@ -184,7 +184,7 @@ test('activity, published progress and reminders have independent clocks', async
   t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   const events = []
   const turn = Promise.withResolvers()
-  const run = new PlaybookRun(playbook, 'Goal', {
+  const run = new BoardBinding(playbook, 'Goal', {
     observe: (event) => events.push(event),
     clients: new ClientRegistry(() => ({ async close() {}, run: () => turn.promise })),
     notify() {},
@@ -249,7 +249,7 @@ test('goal history replays creation times and completion without disclosing omit
   })
   const full = journal('codex', 'full', 'full')
   const metadata = journal('codex', 'metadata', 'metadata')
-  const run = new PlaybookRun(playbook, 'shared initial goal', {
+  const run = new BoardBinding(playbook, 'shared initial goal', {
     observe(e) {
       full.record(e)
       metadata.record(e)
@@ -384,7 +384,7 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
     directory: 'examples/patch-review',
   })
   const events = []
-  const run = new PlaybookRun(playbook, 'Goal', {
+  const run = new BoardBinding(playbook, 'Goal', {
     observe: (e) => {
       if (e.type === 'member.queued') throw new Error('write failed')
       events.push(e)

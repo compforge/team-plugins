@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
   ClientRegistry,
-  PlaybookRun,
+  BoardBinding,
   loadPlaybook,
   readBoard,
   readBoardCounts,
@@ -58,7 +58,7 @@ test('reopening preserves evidence and identity without replaying deliveries or 
       },
     })),
   }
-  let run = new PlaybookRun(playbook, 'Check dates', runtime, scope)
+  let run = new BoardBinding(playbook, 'Check dates', runtime, scope)
   const first = run.id
   const developer = run.sendMessage('main', { content: 'shared request', receivers: ['developer@api'] })
     .receivers[0]
@@ -77,7 +77,7 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   assert.equal(previous.members[0].role, 'leader')
   const late = run.board
   run.close()
-  run = new PlaybookRun(playbook, 'Check offsets', runtime, scope)
+  run = new BoardBinding(playbook, 'Check offsets', runtime, scope)
   try {
     assert.throws(() => late.report('main', 'Late post'))
     await tick()
@@ -116,17 +116,17 @@ test('reopening preserves evidence and identity without replaying deliveries or 
 test('same member on separate Boards has no shared context across sessions, harnesses or Playbooks', () => {
   assert.deepEqual(listBoards('codex'), [])
   assert.throws(snapshot)
-  assert.throws(() => new PlaybookRun(playbook, 'Test', host, { ...scope, session: '..' }))
-  const first = new PlaybookRun(playbook, 'Original', host, scope)
+  assert.throws(() => new BoardBinding(playbook, 'Test', host, { ...scope, session: '..' }))
+  const first = new BoardBinding(playbook, 'Original', host, scope)
   first.board.report('main', 'First only')
-  assert.throws(() => new PlaybookRun(playbook, 'Conflict', host, scope), /already active/)
+  assert.throws(() => new BoardBinding(playbook, 'Conflict', host, scope), /already active/)
   first.close()
   for (const [pb, location] of [
     [playbook, { ...scope, session: 'thread-two' }],
     [playbook, { ...scope, harness: 'dsh' }],
     [{ ...playbook, name: 'another' }, scope],
   ]) {
-    const run = new PlaybookRun(pb, 'Second', host, location)
+    const run = new BoardBinding(pb, 'Second', host, location)
     const board = readBoard(location.harness, location.session, pb.name)
     assert.equal(board.members[0].identity, pb.name + '/leader/main')
     assert.deepEqual(board.messages, [])
@@ -149,8 +149,8 @@ test('same member on separate Boards has no shared context across sessions, harn
 test('a full Board can be resumed without silently evicting a goal', async () => {
   const pb = { ...playbook, config: { ...playbook.config, maxGoals: 1 } }
   const notices = []
-  new PlaybookRun(pb, 'First', host, scope).close()
-  const run = new PlaybookRun(
+  new BoardBinding(pb, 'First', host, scope).close()
+  const run = new BoardBinding(
     pb,
     'Later',
     {
@@ -180,8 +180,8 @@ test('a dead host leaves committed Board writes and no live claim', () => {
       '--input-type=module',
       '-e',
       `
-    import { loadPlaybook, PlaybookRun } from '${new URL('../dist/index.js', import.meta.url).href}'
-    const run=new PlaybookRun(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){},notify(){}},${JSON.stringify(scope)})
+    import { loadPlaybook, BoardBinding } from '${new URL('../dist/index.js', import.meta.url).href}'
+    const run=new BoardBinding(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){},notify(){}},${JSON.stringify(scope)})
     run.board.report('main','Before crash')
     process.exit(0)
   `,
@@ -190,7 +190,7 @@ test('a dead host leaves committed Board writes and no live claim', () => {
   )
   assert.equal(child.status, 0, child.stderr)
   assert.equal(snapshot().members[0].role, 'leader')
-  const run = new PlaybookRun(playbook, 'New', host, scope)
+  const run = new BoardBinding(playbook, 'New', host, scope)
   assert.deepEqual(
     run.board.goals('main').map((g) => g.text),
     ['Original', 'New'],
@@ -204,7 +204,7 @@ const page = (options) => readBoardPage(scope.harness, scope.session, playbook.n
 
 test('Board previews page both ways in publication order, even with identical timestamps and long Unicode inputs', (t) => {
   t.mock.timers.enable({ apis: ['Date'] })
-  const run = new PlaybookRun(playbook, 'Check reports', host)
+  const run = new BoardBinding(playbook, 'Check reports', host)
   try {
     const posts = Array.from({ length: 55 }, (_, i) =>
       run.board.report('main', '📦报告"\n'.repeat(100) + 'Éclair ' + i),
@@ -247,7 +247,7 @@ test('Board previews page both ways in publication order, even with identical ti
 })
 
 test('pages retain sender and role across activation and omit unrelated bodies from summaries', async (t) => {
-  let run = new PlaybookRun(
+  let run = new BoardBinding(
     playbook,
     'Check reports',
     {
@@ -291,7 +291,7 @@ test('pages retain sender and role across activation and omit unrelated bodies f
     assert.ok(!String(value).includes('unrelated-payload-'), 'unexpected history hydration')
     return parse(value, ...rest)
   })
-  run = new PlaybookRun(playbook, 'Check reports', host, scope)
+  run = new BoardBinding(playbook, 'Check reports', host, scope)
   try {
     assert.deepEqual(readBoardCounts(...args), { members: 3, goals: 1, messages: 5 })
     const activity = readBoardActivity(...args)
@@ -335,7 +335,7 @@ test('pages retain sender and role across activation and omit unrelated bodies f
 })
 
 test('invalid filters and foreign or ambiguous cursors fail without recording a read', () => {
-  const run = new PlaybookRun(playbook, 'Check reports', host, scope)
+  const run = new BoardBinding(playbook, 'Check reports', host, scope)
   try {
     const { id } = run.board.report('main', 'Checked')
     const count = snapshot().history.length
@@ -366,10 +366,10 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
       '--input-type=module',
       '-e',
       `
-    import {loadPlaybook,PlaybookRun,ClientRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
+    import {loadPlaybook,BoardBinding,ClientRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
     const pb = await loadPlaybook(${JSON.stringify(definition)})
     pb.roles.get('developer').config={harness:'codex',model:'test'}
-    const run = new PlaybookRun(pb,'Original',{cwd:'/project',log(){},notify(){},clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
+    const run = new BoardBinding(pb,'Original',{cwd:'/project',log(){},notify(){},clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
     for (const name of ['api','ui']) run.bound(run.sendMessage('main',{content:'old task',receivers:['developer@'+name]}).receivers[0],'acp','private-'+name)
     process.exit(0)
   `,
@@ -381,7 +381,7 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
   const open = (harness = 'codex', model = 'test', cwd = '/project', session = scope.session) => {
     const roles = new Map(playbook.roles)
     roles.set('developer', { ...roles.get('developer'), config: { harness, model } })
-    return new PlaybookRun({ ...playbook, roles }, 'Original', { ...host, cwd }, { ...scope, session })
+    return new BoardBinding({ ...playbook, roles }, 'Original', { ...host, cwd }, { ...scope, session })
   }
   const id = 'developer@api'
   for (const args of [['other'], ['codex', 'other'], ['codex', 'test', '/other']]) {
@@ -410,7 +410,7 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
 })
 
 test('a reserved member is visible immediately but never restored before joining', async () => {
-  const run = new PlaybookRun(playbook, 'assign', host, scope)
+  const run = new BoardBinding(playbook, 'assign', host, scope)
   const post = run.sendMessage('main', { content: 'not started', receivers: ['developer@api'] })
   const live = snapshot().members[1]
   assert.equal(live.id, 'developer@api')
@@ -421,7 +421,7 @@ test('a reserved member is visible immediately but never restored before joining
     snapshot().members.map((m) => m.id),
     ['main'],
   )
-  const next = new PlaybookRun(playbook, 'assign', host, scope)
+  const next = new BoardBinding(playbook, 'assign', host, scope)
   try {
     const view = next.readMembers('main')
     assert.deepEqual(

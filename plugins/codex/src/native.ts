@@ -9,7 +9,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
 import {
   ExecutionUnconfirmed,
-  type PlaybookRun,
+  type BoardBinding,
   type Role,
   type Member,
   type Client,
@@ -47,7 +47,7 @@ class Inbox {
   constructor(
     readonly id: string,
     readonly role: Role,
-    private run: PlaybookRun,
+    private run: BoardBinding,
     private requestChild: () => void,
     private retire: () => void,
   ) {
@@ -110,7 +110,7 @@ class Inbox {
           throw new Error('Report the current batch with exactly one result or failure')
         if (report.failure) current.done.reject(new Error(report.failure))
         else current.done.resolve(report.result!)
-        // Let PlaybookRun drain the next queued batch before parking this member.
+        // Let BoardBinding drain the next queued batch before parking this member.
         await setImmediate()
       }
       if (this.run.closed || this.lost) throw new Error('Playbook exited or member disconnected')
@@ -145,7 +145,7 @@ class Inbox {
  */
 export function nativeMembers(
   endpoint: Awaited<ReturnType<typeof listenMcp>>,
-  run: PlaybookRun,
+  run: BoardBinding,
   leader: string,
   instructions: (id: string, role: Role) => string,
   requestChild: () => void,

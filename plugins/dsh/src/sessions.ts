@@ -7,7 +7,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import {
   delegationDisabled,
-  PlaybookRun,
+  BoardBinding,
   ClientRegistry,
   type Member,
   type RunInput,
@@ -36,7 +36,7 @@ interface Child extends Seat {
  */
 export function nativeSessions(ctx: Context) {
   const acp = acpProvider(ctx)
-  const leaders = new Map<Agent, PlaybookRun>()
+  const leaders = new Map<Agent, BoardBinding>()
   const children = new Map<SessionId, Child>()
   const settling = new WeakSet<Agent>()
   const owned = new WeakMap<Agent, Set<SessionId>>()
@@ -233,7 +233,7 @@ export function nativeSessions(ctx: Context) {
         else ctx.logger.info('teamwork %s %s %s', run.id, event, detail)
       },
     }
-    const run = new PlaybookRun(playbook, goal, host, { harness: 'dsh', session: parent.id })
+    const run = new BoardBinding(playbook, goal, host, { harness: 'dsh', session: parent.id })
     registerAcpClients(
       host.clients,
       commands,

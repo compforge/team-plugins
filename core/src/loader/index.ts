@@ -16,6 +16,7 @@ export interface RoleConfig extends ExecutionConfig {
   maxMembers?: number
 }
 export interface Role {
+  readonly identity: string
   config: RoleConfig
   id: string
   description: string
@@ -189,6 +190,7 @@ export async function loadPlaybook(entry: Entry): Promise<Playbook> {
       await addLinks(files, links, filename, instructions)
       const role: Role = {
         id,
+        identity: entry.name + '/' + id,
         config: id === 'leader' ? {} : await loadConfig(files, filename, roleConfig),
         description,
         instructions,

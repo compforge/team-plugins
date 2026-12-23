@@ -28,7 +28,7 @@ export interface Client {
 
 export type ClientFactory = (member: Member) => Client
 
-/** @spec Bind backends per activation. Named members of a role share a factory, never a client.
+/** @spec Bind backends by qualified role identity in one Main Session. Named members of a role share a factory, never a client.
  * @link docs/architecture.md#dispatch
  */
 export class ClientRegistry {
@@ -41,7 +41,7 @@ export class ClientRegistry {
   }
 
   create(member: Member): Client {
-    const factory = this.byRole.get(member.spec.role.id) ?? this.native
+    const factory = this.byRole.get(member.spec.role.identity) ?? this.native
     return factory(member)
   }
 }

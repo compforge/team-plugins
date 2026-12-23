@@ -14,7 +14,7 @@ Hosting that conversation and running a member are separate responsibilities.
 For example, selecting Codex for a DSH developer leaves the user talking to
 the DSH Leader.
 
-| Leader conversation | Where PlaybookRun lives | Where members run |
+| Leader conversation | Where BoardBinding lives | Where members run |
 | --- | --- | --- |
 | Codex thread | Local stdio MCP server started by the plugin | Native Codex subagents by default, optional ACP |
 | DeepSeek Harness (DSH) root | In-process Cordis plugin | Native DSH children by default, Codex via ACP for selected roles |
@@ -76,7 +76,7 @@ independently, even if they use the same plugin process.
 
 Codex can start a separate stdio plugin process for every child. The
 [native adapter](../plugins/codex/src/native.ts) creates a private local
-socket for each activation so every member reaches the same PlaybookRun. The
+socket for each activation so every member reaches the same BoardBinding. The
 Leader and members share message tools. Only the Leader writes goals. A subscription changes
 who receives work, while the child remains under its original Codex parent.
 
@@ -150,7 +150,7 @@ and an eligible `resumeThread` when available.
 
 ## The host contract
 
-[PlaybookRun](../core/src/runtime/index.ts) sees a logical member and an inbox.
+[BoardBinding](../core/src/runtime/index.ts) sees a logical member and an inbox.
 The host looks up the model, harness and tools by role. It routes work by
 activation and member address. Use `receivers: ["developer@api"]` to assign
 work and reuse the same address for follow-ups. A reply defaults to the original
@@ -214,7 +214,7 @@ backend admission only. The model may still fail before acting.
 Register client factories on `Host.clients` for this activation. Each factory
 receives a `Member` and returns a Client dedicated to that member.
 Reuse it across turns. Clear turn-specific handles when each turn settles.
-On exit, `PlaybookRun.close()` aborts work and waits for each Client to release
+On exit, `BoardBinding.close()` aborts work and waits for each Client to release
 resources, including any connection still being established.
 The member's Controller passes the batch ID, input and abort signal to `run`
 as a single `RunInput` object. The returned promise
