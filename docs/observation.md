@@ -48,7 +48,12 @@ The Board shows three zones even when observation is off.
 - **Messages** opens at the latest 20 posts with the newest at the bottom.
   Scroll up to load older posts. Incoming posts leave your place intact
   while you read older messages. Select **Jump to latest** to catch up or
-  **Show more** to expand a long post. Filter by sender, role
+  **Show more** to expand a long post.
+  The arrow lists explicit receivers. Select **#topic** to filter the current
+  results by topic. **Reply to** jumps to the original when it is loaded.
+  Select **•••** next to the timestamp for Copy, Timeline, the message kind,
+  sender role, task and full IDs.
+  Filter by sender, role
   at publication, kind or message topic, or search the full messages. For example,
   `main` as sender and `developer` as role show when the Leader covered
   Developer. Filters leave Members and Goals unchanged.

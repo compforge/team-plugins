@@ -491,42 +491,95 @@ th:first-child {
   white-space: nowrap;
 }
 article {
-  padding: 16px 22px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 14px 20px;
   overflow-wrap: anywhere;
 }
 article + article {
   border-top: 1px solid var(--line);
 }
-article time {
-  margin-left: auto;
+article:focus {
+  background: #f3f9f5;
+  outline: 2px solid #8eb7a3;
+  outline-offset: -2px;
+}
+.avatar,
+.post-head strong {
+  color: var(--sender);
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 12%, white);
+  font-weight: 700;
+}
+.post-head {
+  gap: 2px 9px;
 }
 .post-head small {
-  margin-left: 0;
+  font-weight: 400;
+}
+.post-head .muted {
+  font-size: 14px;
+}
+.topic {
+  font-size: 13px;
+  min-height: 26px;
+  padding: 2px 7px;
+  background: #edf6f0;
+  border-radius: 6px;
+  text-align: left;
+}
+.post-tools {
+  margin-left: auto;
+  gap: 6px;
+}
+.post-tools time {
+  font-size: 12px;
+}
+.post-tools button {
+  color: var(--muted);
+  border-radius: 6px;
+  min-width: 32px;
+  min-height: 28px;
+}
+.post-tools button:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: #edf1ef;
+  color: var(--green);
+}
+.reply {
+  font-size: 13px;
+  padding: 3px 0;
+}
+.reply:disabled {
+  color: var(--muted);
+  opacity: 1;
+  text-decoration: none;
 }
 .post-body {
-  margin: 6px 0;
+  margin-top: 3px;
 }
 .post-body:not(.expanded) {
   max-height: 12em;
   overflow: hidden;
 }
-.origin {
-  gap: 16px;
+.post-details {
+  gap: 2px 14px;
+  padding: 6px 0;
   font-size: 13px;
 }
-.origin small {
-  font:
-    12px ui-monospace,
-    monospace;
+.post-details button,
+.post-body + button {
+  min-height: 28px;
 }
-.field {
-  margin: 6px 0;
-}
-.field > strong {
-  color: var(--green);
-  font:
-    600 13px ui-monospace,
-    monospace;
+.post-details small {
+  margin-left: 0;
 }
 .prose {
   line-height: 1.72;
@@ -717,8 +770,13 @@ pre {
   .switch {
     flex-shrink: 0;
   }
-  article time {
-    margin-left: 0;
+  article {
+    padding: 12px;
+    gap: 9px;
+  }
+  .avatar {
+    width: 30px;
+    font-size: 14px;
   }
   .card p {
     overflow-wrap: anywhere;
