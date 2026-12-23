@@ -96,7 +96,6 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   assert.equal(stats.delegation.assignments, 2)
   assert.equal(stats.delegation.subscriptions, 2)
   assert.equal(stats.queued, 0)
-  assert.deepEqual(stats.loops, [])
   assert.deepEqual(
     stats.batches[1].triggers.map((t) => t.postId),
     posts.map((p) => p.id),
@@ -108,7 +107,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   assert.equal((await stat(join(root, 'session/events.jsonl'))).mode & 0o777, 0o600)
 })
 
-test('live and recorded rosters follow actual membership across receipts and recovery', async (t) => {
+test('live and recorded rosters follow actual membership across receipts and later work', async (t) => {
   const playbook = await loadPlaybook({
     source: 'project',
     name: 'patch-review',
@@ -156,12 +155,8 @@ test('live and recorded rosters follow actual membership across receipts and rec
   assert.ok(apiMember.lastWakeAt > joined.joinedAt)
   t.mock.timers.tick(10)
   run.received(api)
-  run.fault(api, 'disconnected')
   turn.resolve('done')
   await tick()
-  assert.equal(check()[0].phase, 'faulted')
-  run.recover(api, run.status().members.find((m) => m.id === api).fault.id)
-  run.bound(api, 'test', 'replacement')
   const { current, ...prior } = apiMember
   assert.deepEqual(check()[0], { ...prior, phase: 'idle', lastActiveAt: new Date().toISOString() })
   turn = Promise.withResolvers()
@@ -216,18 +211,14 @@ test('activity, published progress and reminders have independent clocks', async
   await tick()
 })
 
-test('delegation counts pending work and ends coverage at the next switch or last observation in that activation', () => {
+test('delegation counts pending work without counting heartbeat reminders', () => {
   const [first, second] = summarize(
     [
-      { type: 'main.cover', role: 'developer', reason: 'No slot' },
       {
         type: 'member.queued',
         queueId: 'q',
         trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
       },
-      { type: 'main.cover', role: 'editor' },
-      { type: 'main.cover', role: 'leader' },
-      { type: 'main.cover', role: 'editor', activationId: 'second' },
       {
         type: 'member.queued',
         queueId: 'a',
@@ -244,40 +235,8 @@ test('delegation counts pending work and ends coverage at the next switch or las
     })),
   )
   assert.equal(first.delegation.assignments, 1)
-  assert.equal(first.delegation.coverCount, 2)
-  assert.equal(first.delegation.coverMs, 3000)
-  assert.deepEqual(
-    first.delegation.covers.map((c) => [c.role, c.durationMs, c.reason]),
-    [
-      ['developer', 2000, 'No slot'],
-      ['editor', 1000, undefined],
-    ],
-  )
   assert.equal(second.delegation.assignments, 0)
   assert.equal(second.delegation.subscriptions, 0)
-  assert.equal(second.delegation.coverMs, 1000)
-})
-
-test('only unresolved pauses appear in the summary, isolated by activation', () => {
-  const edge = { from: 'author', to: 'editor', postId: 'p', topic: 'draft', repetitions: 5, depth: 9 }
-  const event = (type, loopId, activationId = 'one') => ({
-    ...edge,
-    type,
-    loopId,
-    activationId,
-    time: '2026-01-01T00:00:00Z',
-    id: type + loopId,
-  })
-  const [first, second] = summarize([
-    event('loop.warning', 'warning'),
-    event('loop.paused', 'a'),
-    event('loop.paused', 'b'),
-    event('loop.paused', 'a', 'two'),
-    event('loop.resumed', 'a'),
-    event('loop.stopped', 'b'),
-  ])
-  assert.deepEqual(first.loops, [])
-  assert.deepEqual(second.loops, [{ id: 'a', ...edge }])
 })
 
 test('goal history replays creation times and completion without disclosing omitted text', async (t) => {
@@ -300,21 +259,19 @@ test('goal history replays creation times and completion without disclosing omit
   })
   const entry = run.board.addGoal('main', 'updated goal')
   run.board.completeGoal('main', run.board.goals('main')[0])
-  run.cover('developer', 'Backend unavailable secret=private')
   const post = run.progress('main', undefined, 'shared progress')
   run.close()
   await Promise.all([full.flush(), metadata.flush()])
   const { events } = await readEvents('codex', 'full')
   const [stats] = summarize(events)
   assert.deepEqual(stats.goals, [entry])
-  assert.equal(stats.roster[0].role, 'developer')
-  assert.equal(stats.delegation.covers[0].reason, 'Backend unavailable secret=[redacted]')
+  assert.equal(stats.roster[0].role, 'leader')
   assert.equal(stats.roster[0].latestProgress, 'shared progress')
   assert.equal(stats.roster[0].lastProgressAt, post.createdAt)
   const { events: omitted } = await readEvents('codex', 'metadata')
   assert.doesNotMatch(
     JSON.stringify(omitted),
-    /shared initial goal|updated goal|shared progress|Backend unavailable|"input"/,
+    /shared initial goal|updated goal|shared progress|"input"/,
   )
   const [summary] = summarize(omitted)
   assert.deepEqual(JSON.parse(JSON.stringify(summary.goals)), [{ createdAt: entry.createdAt }])
@@ -322,8 +279,6 @@ test('goal history replays creation times and completion without disclosing omit
   assert.equal(summary.roster[0].latestProgress, undefined)
   assert.equal(summary.roster[0].lastProgressAt, post.createdAt)
   assert.equal(summary.dispatches, 0)
-  assert.equal(summary.delegation.coverCount, 1)
-  assert.equal(summary.delegation.covers[0].reason, undefined)
   assert.deepEqual(summarize([events[0]])[0].goals, [])
 })
 

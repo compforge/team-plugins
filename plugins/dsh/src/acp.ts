@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { delegationDepthOf, type SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { memberSessions, diagnostic } from '@compforge/teamwork-acp'
-import type { PlaybookRun, RunInput } from '@compforge/teamwork'
+import { ExecutionUnconfirmed, type PlaybookRun, type RunInput } from '@compforge/teamwork'
 
 type Job = { parent: Agent; execute: (cwd: string, signal: AbortSignal) => Promise<string> }
 
@@ -74,17 +74,16 @@ export function acpProvider(ctx: Context) {
       instructions: string,
     ) {
       const label = randomUUID()
+      let unconfirmed: ExecutionUnconfirmed | undefined
       jobs.set(label, {
         parent,
         async execute(cwd, active) {
-          return sessions.dispatch(
-            run,
-            memberId,
-            command,
-            cwd,
-            { ...turn, signal: active },
-            instructions,
-          )
+          return sessions
+            .dispatch(run, memberId, command, cwd, { ...turn, signal: active }, instructions)
+            .catch((error) => {
+              if (error instanceof ExecutionUnconfirmed) unconfirmed = error
+              throw error
+            })
         },
       })
       try {
@@ -98,6 +97,7 @@ export function acpProvider(ctx: Context) {
           maxDepth: ctx.subagents.resolveMaxDepth(),
         })
         const result = await activation.result
+        if (unconfirmed) throw unconfirmed
         if (result.stopReason !== 'completed') throw new Error(result.diagnostic ?? result.stopReason)
         return result.output
           .filter((b) => b.type === 'text')

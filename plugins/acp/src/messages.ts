@@ -63,7 +63,7 @@ export const messageTools = [
   ),
   tool(
     'read_members',
-    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Use members for direct addresses and current activity, including queued work. Main also receives results, faults and held loops.',
+    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Use members for direct addresses and current activity, including queued work. Main also receives results and faults.',
     {},
     ({ run, id }) => run.readMembers(id),
   ),

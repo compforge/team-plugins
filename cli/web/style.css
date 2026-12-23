@@ -522,9 +522,6 @@ article:focus {
 .post-head {
   gap: 2px 9px;
 }
-.post-head small {
-  font-weight: 400;
-}
 .post-head .muted {
   font-size: 14px;
 }
@@ -681,8 +678,7 @@ pre {
 .legend .point:before,
 .legend .progress:before,
 .legend .heartbeat:before,
-.legend .loop:before,
-.legend .recovered:before {
+.legend .loop:before {
   border-radius: 50%;
   width: 10px;
 }
@@ -739,10 +735,6 @@ pre {
 .progress,
 .lanes circle.progress {
   --tone: #1678aa;
-}
-.recovered,
-.lanes circle.recovered {
-  --tone: #0d7368;
 }
 .heartbeat,
 .lanes circle.heartbeat {

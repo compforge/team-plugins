@@ -44,7 +44,7 @@ test('a message arriving during a turn links to the next batch', () => {
   ])
 })
 
-test('Overview groups queued triggers by declared role and keeps roles covered only by Main', () => {
+test('Overview groups queued triggers by declared role', () => {
   const events = [
     { type: 'member.created', role: 'writer@api', definition: 'writer', name: 'api' },
     {
@@ -67,23 +67,19 @@ test('Overview groups queued triggers by declared role and keeps roles covered o
       trigger: { kind: 'heartbeat', postIds: ['request'] },
     },
     { type: 'member.queued', role: 'editor', queueId: 'e' },
-    { type: 'main.cover', role: 'writer', reason: 'No slot' },
-    { type: 'main.cover', role: 'artist' },
-    { type: 'main.cover', role: 'leader' },
   ].map((e, i) => ({ activationId: 'one', id: String(i), time: new Date(i * 1000).toISOString(), ...e }))
   const runs = summarize(events)
   const { delegation } = project({ events, runs, boards: [] })
   assert.deepEqual(
-    delegation.map((r) => [r.role, r.assignments, r.subscriptions, r.covers.length, r.coverMs]),
+    delegation.map((r) => [r.role, r.assignments, r.subscriptions]),
     [
-      ['writer', 2, 0, 1, 1000],
-      ['editor', 0, 1, 0, 0],
-      ['artist', 0, 0, 1, 1000],
+      ['writer', 2, 0],
+      ['editor', 0, 1],
     ],
   )
   assert.deepEqual(
     runs[0].delegation.byRole,
-    delegation.map(({ playbook, covers, ...r }) => ({ ...r, coverCount: covers.length })),
+    delegation.map(({ playbook, ...r }) => r),
   )
 })
 
@@ -318,7 +314,6 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     kind: 'message',
     topic: 'exhibit.ready',
     role: 'main',
-    asRole: 'curator',
     postId: 'p',
     subscribers: ['editor'],
     input: {
@@ -471,9 +466,8 @@ test(
     const scope = { harness: 'codex', session: 'thread' }
     const first = new PlaybookRun(playbook, 'Original goal', host, scope)
     first.board.completeGoal('main', first.board.goals('main')[0])
-    first.cover('developer', 'Backend unavailable')
-    assert.match(run('thread').stdout, /patch-review\/leader\/main · main · developer · idle · Joined /)
-    assert.match(run('thread', '--history').stdout, /leader\/main · developer · members · cover/)
+    assert.match(run('thread').stdout, /patch-review\/leader\/main · main · leader · idle · Joined /)
+    assert.match(run('thread', '--history').stdout, /leader\/main · leader · goals · complete/)
     const message = first.sendMessage('main', {
       topic: 'changes.ready',
       content: 'Summer **exhibit**\n~~~\nsecond',
@@ -496,17 +490,14 @@ test(
     assert.equal(current.members[0].identity, 'patch-review/leader/main')
     assert.equal(current.history, undefined)
     const md = run('thread').stdout
-    assert.match(md, /main as developer/)
+    assert.match(md, /main as leader/)
     assert.match(md, /~~~~text\nSummer \*\*exhibit\*\*\n~~~\nsecond\n~~~~/)
     assert.doesNotMatch(md, /Original goal|Other harness/)
     assert.deepEqual(
       json('thread', '--kind', 'progress', '--sender', 'main', '--role', 'leader').messages,
       [progress],
     )
-    assert.deepEqual(
-      json('thread', '--role', 'developer').messages.map((p) => p.id),
-      [message.id],
-    )
+    assert.deepEqual(json('thread', '--role', 'developer').messages, [])
     assert.equal(run('thread', '--member', 'main').status, 1)
     assert.equal(run('thread', '--history', '--sender', 'main').status, 1)
     assert.equal(json('thread', '--kind', 'message').messages.length, 1)
@@ -657,7 +648,6 @@ test('Main Session joins Board actions to their journal entries once, even with 
   }
   const first = new PlaybookRun(pb, 'First goal', host, scope)
   first.board.completeGoal('main', first.board.goals('main')[0])
-  first.cover('developer', 'Backend unavailable')
   const post = first.board.report('main', 'Evidence')
   first.close()
   const second = new PlaybookRun(pb, 'Next goal', host, scope)
@@ -676,9 +666,6 @@ test('Main Session joins Board actions to their journal entries once, even with 
   other.board.report('main', 'Other evidence')
   other.close()
   const boards = [pb.name, 'other'].map((p) => readBoard('codex', 'work', p))
-  // Exercise the cover commit clock boundary deterministically.
-  const cover = events.find((e) => e.type === 'main.cover')
-  cover.time = new Date(Date.parse(cover.time) + 1).toISOString()
   const reads = events.filter((e) => e.via === 'read')
   const readOps = boards[0].history.filter((op) => op.zone === 'messages' && op.action === 'read')
   reads[1].time = readOps[1].time = reads[0].time
@@ -687,12 +674,7 @@ test('Main Session joins Board actions to their journal entries once, even with 
   assert.equal(groups.length, 2)
   assert.notEqual(label(groups[0], 'main'), label(groups[1], 'main'))
   assert.equal(merged.filter((e) => e.type === 'board.published').length, 3)
-  const covers = merged.filter((e) => e.type === 'main.cover')
-  assert.equal(covers.length, 1)
-  assert.equal(delegation[0].covers.length, 1)
   assert.equal(delegation[0].assignments, 1)
-  assert.equal(covers[0].reason, 'Backend unavailable')
-  assert.equal(covers[0].durationMs, Date.parse(data.runs[0].updated) - Date.parse(covers[0].time))
   assert.equal(merged.filter((e) => e.via === 'read').length, 2)
   assert.equal(merged.filter((e) => e.operation).length, boards.flatMap((b) => b.history).length)
   assert.equal(merged.find((e) => e.type === 'board.goal_completed').operation.detail.text, 'First goal')
@@ -722,29 +704,6 @@ test('Main Session joins Board actions to their journal entries once, even with 
       runs: data.runs,
     }),
     { members: 3, goals: 2, messages: 3 },
-  )
-})
-
-test('Board-only coverage uses its own activation bounds and supports older switches without a reason', () => {
-  const history = ['developer', 'editor', 'leader', 'editor'].map((role, i) => ({
-    action: 'cover',
-    role,
-    member: 'main',
-    zone: 'members',
-    activationId: i === 3 ? 'second' : 'first',
-    time: new Date(i * 1000).toISOString(),
-    detail: i ? { role } : { role, reason: 'No slot' },
-  }))
-  const board = { playbook: 'demo', members: [], messages: [], history }
-  const { events } = project({ events: [], runs: [], boards: [board] })
-  assert.deepEqual(
-    events.map((e) => [e.role, e.durationMs, e.reason]),
-    [
-      ['developer', 1000, 'No slot'],
-      ['editor', 1000, undefined],
-      ['leader', undefined, undefined],
-      ['editor', 0, undefined],
-    ],
   )
 })
 

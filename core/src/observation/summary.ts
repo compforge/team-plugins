@@ -1,9 +1,8 @@
 import type { BoardMember } from '../board/index.js'
 import { memberActivity, identity } from '../runtime/member.js'
-import type { FaultReason, Observation, PlaybookEvent, Trigger } from './events.js'
+import type { FaultReason, PlaybookEvent, Trigger } from './events.js'
 
 type Queued = Extract<PlaybookEvent, { type: 'member.queued' }>
-type Loop = Omit<Extract<Observation, { loopId: string }>, 'type' | 'loopId'> & { id: string }
 type RecordedMember = BoardMember & { latestProgress?: string }
 type Membership = Omit<
   RecordedMember,
@@ -43,28 +42,14 @@ export function summarize(events: PlaybookEvent[]) {
     const definitions = new Map(activation?.roles.map((p) => [p.id, p]))
     const participants = new Map(definitions)
     const membership = new Map<string, Membership>()
-    const loops = new Map<string, Loop>()
-    const covers: { role: string; reason?: string; started: string; durationMs: number }[] = []
-    const byRole = new Map<
-      string,
-      { role: string; assignments: number; subscriptions: number; coverCount: number; coverMs: number }
-    >()
+    const byRole = new Map<string, { role: string; assignments: number; subscriptions: number }>()
     function activity(role: string) {
       let row = byRole.get(role)
       if (!row) {
-        row = { role, assignments: 0, subscriptions: 0, coverCount: 0, coverMs: 0 }
+        row = { role, assignments: 0, subscriptions: 0 }
         byRole.set(role, row)
       }
       return row
-    }
-    let mainRole = 'leader'
-    function finishCover(time: string) {
-      const active = covers.at(-1)
-      if (mainRole === 'leader' || !active) return
-      active.durationMs = elapsed(active.started, time)
-      const row = activity(mainRole)
-      row.coverCount++
-      row.coverMs += active.durationMs
     }
     const hasMain = activation?.roles[0]?.id === 'main'
     if (hasMain) membership.set('main', { joinedAt: activation.time, lastActiveAt: activation.time })
@@ -96,12 +81,6 @@ export function summarize(events: PlaybookEvent[]) {
       )
         member.lastActiveAt = e.time
       switch (e.type) {
-        case 'main.cover':
-          finishCover(e.time)
-          mainRole = e.role
-          if (mainRole !== 'leader')
-            covers.push({ role: e.role, reason: e.reason, started: e.time, durationMs: 0 })
-          break
         case 'board.goal_completed':
           goals.splice(e.index, 1)
           break
@@ -141,10 +120,6 @@ export function summarize(events: PlaybookEvent[]) {
           if (b) b.fault = e.reason
           break
         }
-        case 'member.recovered':
-          faults.delete(e.role)
-          bindings.delete(e.role)
-          break
         case 'member.heartbeat':
           if (member) member.lastHeartbeatAt = e.time
           break
@@ -209,15 +184,6 @@ export function summarize(events: PlaybookEvent[]) {
             if (batch) batch.progressAt = e.time
           }
           break
-        case 'loop.paused': {
-          const { loopId, from, to, topic, postId, repetitions, depth } = e
-          loops.set(loopId, { id: loopId, from, to, topic, postId, repetitions, depth })
-          break
-        }
-        case 'loop.resumed':
-        case 'loop.stopped':
-          loops.delete(e.loopId)
-          break
         case 'playbook.closed':
           closed = e.reason
           break
@@ -240,7 +206,7 @@ export function summarize(events: PlaybookEvent[]) {
             role.name ?? role.id,
           ),
           name: role.name ?? role.id,
-          role: hasMain && role.id === 'main' ? mainRole : (role.role ?? role.id),
+          role: hasMain && role.id === 'main' ? 'leader' : (role.role ?? role.id),
           joinedAt: member.joinedAt,
           lastWakeAt: member.lastWakeAt,
           lastActiveAt: member.lastActiveAt,
@@ -270,7 +236,6 @@ export function summarize(events: PlaybookEvent[]) {
     })
     const first = group[0]!
     const updated = group.at(-1)!.time
-    finishCover(updated)
     const activityByRole = [...byRole.values()]
     return {
       activationId: first.activationId,
@@ -282,12 +247,8 @@ export function summarize(events: PlaybookEvent[]) {
         assignments: activityByRole.reduce((n, r) => n + r.assignments, 0),
         subscriptions: activityByRole.reduce((n, r) => n + r.subscriptions, 0),
         byRole: activityByRole,
-        coverCount: covers.length,
-        coverMs: covers.reduce((sum, c) => sum + c.durationMs, 0),
-        covers,
       },
       closed,
-      loops: [...loops.values()],
       maxMembers: activation?.maxMembers,
       roster,
       goals,

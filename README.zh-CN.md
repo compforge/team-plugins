@@ -6,14 +6,19 @@
 
 Teamwork 让 Codex 和 DeepSeek Harness（DSH）按 Playbook 持续推进工作，直到完成。
 Playbook 记录一类工作怎么做、什么时候需要人参与。直接与你对话的 Agent 对结果负责，
-默认将专业工作委派给相应角色的成员，简单修改也一样。
+已有匹配角色且能委派时，Leader 以协调为主，简单修改也交给对应成员。
+没有匹配角色或确实无法委派时，Leader 在自身权限内直接处理。
 
 每位成员独立安排自己的工作，通过共享 Board 共同完成一次交付。当前会话以主成员（`main`）加入团队。
 只有主成员担任 Leader，负责判断目标是否达成。Teamwork 尽量复用每位成员的会话。
 所有成员都能读取 Board。消息会唤醒指定的收件人，以及订阅了该消息主题的角色。
 每位成员分享结果后即可自行回到空闲状态，其他成员可以继续工作。
 [Heartbeat](docs/architecture.md#heartbeat) 兜底检查遗漏的工作。
-遇到反复自动唤醒时，[Loop Guard](docs/architecture.md#loop-guard) 让 Leader 单独处理可疑的订阅链，其他工作继续。
+[Loop Guard](docs/architecture.md#loop-guard) 会停止重复触发的自动唤醒并通知 Leader。消息仍可读取，其他工作继续。
+
+用 `playbook_list`、`playbook_activate` 和 `playbook_exit` 管理 Playbook 生命周期。
+成员通过 `read_goals`、`write_goal`（仅 Leader）、`read_members`、`read_messages` 和 `post_message` 协作。
+Codex 另有两个宿主专用的桥接工具，子 Agent 使用 `codex_inbox`，Leader 使用 `codex_wait`。
 
 [Playbook Spec](https://github.com/compforge/playbooks) 定义了可跨宿主复用的工作规范。
 Teamwork 要求声明 `spec: "0.4"`，并实现了该草案的 [Board 协作契约](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.zh-CN.md#board)。
@@ -44,7 +49,7 @@ Leader 优先复用合适的已有成员，成员忙时将后续任务排队。
 遇到相互独立的任务，例如分析两家公司的财报，可以分别派给 `researcher@acme` 和 `researcher@contoso`。
 在 `PLAYBOOK.md` 同级的 `config.json` 中写入 `{"maxMembers":10}`，每块 Board 各角色合计最多 10 位成员，Leader 不计入。
 另在 `roles/researcher/config.json` 写入 `{"maxMembers":1}`，则其中最多有一位研究员。
-省略某一层上限时，该层不限人数。设为 0 时，该范围内不启动成员。只有在确实无法委派时，主成员才[临时顶岗](docs/architecture.md#from-an-inbox-to-a-turn)，并在 Board 历史中记录原因。独立检查要求仍然有效。
+省略某一层上限时，该层不限人数。设为 0 时，该范围内不启动成员。合适的成员正忙时可以排队。确实无法委派时，Leader 应说明限制。人工审批和独立检查要求仍然有效。
 
 Playbook 配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个，初始目标也计入。
 达到上限后，Leader 须先完成并移除已有目标，再添加新目标。
@@ -75,8 +80,7 @@ codex plugin add teamwork@teamwork
 同一项目中的另一段对话有自己独立的 Board。请只使用可信的 Playbook。
 
 Leader [等待必要任务](docs/architecture.md#codex-leader)时，单次最多等待 45 秒。
-成员处理完自己的队列就结束当前轮。Codex 需要腾出并发名额时，Leader 可以
-[释放空闲子 Agent](docs/sessions.md#releasing-an-idle-child)。可选任务能在后台继续。
+成员处理完自己的队列就结束当前轮。Codex 可以自动回收空闲子 Agent。可选任务能在后台继续。
 当前轮结束后，Leader 收到新输入才能读取积压通知。
 
 本地开发时先在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，
@@ -219,7 +223,7 @@ dsh teamwork
 ## 当前范围
 
 - 每个根会话同时激活一个 Playbook。Codex、DSH 和 ACP 均支持[同一角色并行分工](docs/architecture.md#from-an-inbox-to-a-turn)。
-  Codex 原生成员还可在保留 Board 的情况下[单独恢复故障成员](docs/sessions.md#recovering-one-member)。
+  各后端[尽量恢复兼容的会话，无法恢复时新建](docs/sessions.md#recovering-one-member)。失败的批次不会重放。若无法确认旧执行已停止，Teamwork 会阻断该成员并通知 Leader。
 - 退出 Playbook 或插件进程结束后，Board 继续保留。再次激活后，成员有新任务时才尝试恢复原会话并重新绑定。旧问题和任务不会重放。
 - 研发流程由示例 Playbook 定义，交付质量取决于各 Agent 的判断。安装和激活不会授予推送、合并或部署权限。
 - [运行机制](docs/architecture.md) 说明了 Board 权限、订阅、调度以及测试覆盖范围。

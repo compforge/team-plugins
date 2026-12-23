@@ -5,6 +5,7 @@ import { isAbsolute } from 'node:path'
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
+  ExecutionUnconfirmed,
   PlaybookRun,
   RunnerRegistry,
   journal,
@@ -95,21 +96,22 @@ class Activation {
       try {
         return await sessions.dispatch(run, id, command, cwd, turn, instructions)
       } catch (error) {
+        if (error instanceof ExecutionUnconfirmed) throw error
         throw new Error(diagnostic(error), { cause: error })
       }
     })
   }
 
-  /** @spec Recover guidance for the current role, including temporary coverage, without reactivating. */
+  /** @spec Recover guidance for the Leader without reactivating. */
   instructions() {
     const instructions = guidance(
       { run: this.run, id: 'main' },
       skills(this.run.role('main')),
       (this.native
-        ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from read_members before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
+        ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call codex_inbox. Resume only idle bindings using codex_inbox without arguments. Codex manages idle child slots. A fault blocks that member. Verify the old execution has stopped and check effects before any new assignment in a fresh activation. Never replay failed work automatically. '
         : '') +
-        'Check native actions after post_message and playbook_wait. Use read_members for results or fault details. ' +
-        'For required work call playbook_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
+        'Check native actions after post_message and codex_wait. Use read_members for results or fault details. ' +
+        'For required work call codex_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use codex_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
     )
     return readInstructions + '\n\n' + instructions
   }
@@ -119,22 +121,13 @@ class Activation {
     this.wake?.()
   }
 
-  status() {
-    const status = this.run.status()
-    return {
-      ...status,
-      native: this.native?.bindings(status),
-      releasable: this.native?.releasable(status),
-    }
-  }
-
   /**
    * @spec Only a live wait consumes notices. Pending actions stay visible until handled.
    * @case id=parked-resume,desc=`a subscriber wakes before the next wait`,expect=`return its binding immediately`
    * @link docs/architecture.md#codex-leader
    */
   async wait(signal: AbortSignal, seconds: number) {
-    if (this.wake) throw new Error('A playbook_wait call is already pending for this Playbook')
+    if (this.wake) throw new Error('A codex_wait call is already pending for this Playbook')
     const needsChild =
       this.childRequested && this.native?.bindings().some((m) => 'invitation' in m || m.state === 'idle')
     if (
@@ -160,13 +153,12 @@ class Activation {
     }
     signal.throwIfAborted()
     if (this.run.closed) throw new Error('Playbook exited')
-    const current = this.run.status()
-    const native = this.native?.bindings(current).filter((m) => m.state !== 'joined') ?? []
+    const native = this.native?.bindings().filter((m) => m.state !== 'joined') ?? []
     this.childRequested = false
     const notices = this.notices.splice(0)
     if (this.heartbeat && this.run.mainReminderDue) notices.push(this.heartbeat)
     this.heartbeat = undefined
-    return { busy: this.run.busy, notices, native, loops: current.loops }
+    return { busy: this.run.busy, notices, native }
   }
 
   async close(reason: string) {
@@ -233,7 +225,6 @@ server.registerTool(
           id,
           (id, role) => guidance({ run: seat.run, id }, skills(role)),
           () => seat.requestChild(),
-          commands,
         )
     } catch (error) {
       await endpoint?.close()
@@ -266,69 +257,10 @@ server.registerTool(
 )
 
 server.registerTool(
-  'playbook_cover',
+  'codex_wait',
   {
     description:
-      'Main only. Cover a role temporarily only when delegation is unavailable. Give a brief non-sensitive reason for Board history. Restore leader without a reason.',
-    inputSchema: z.strictObject({ role: str, reason: str.optional() }),
-  },
-  ({ role, reason }, ctx) => {
-    const seat = active(ctx)
-    seat.run.cover(role, reason)
-    return output({ role, instructions: seat.instructions() })
-  },
-)
-server.registerTool(
-  'playbook_release',
-  {
-    description:
-      'Leader only. When Codex needs a slot, copy a releasable member and thread from read_members. Close that child in Codex only after success. Board membership and subscriptions persist.',
-    inputSchema: z.strictObject({ member: str, thread: str }),
-  },
-  ({ member, thread }, ctx) => {
-    const { native } = active(ctx)
-    if (!native) throw new Error('No native members')
-    native.release(member, thread)
-    return output({ released: member, thread })
-  },
-)
-server.registerTool(
-  'playbook_recover',
-  {
-    description:
-      'Leader only. After stopping the old child and checking side effects, release one faulted native member by full ID (role or role@name). Only queued work continues. Use the current members[].fault.id from read_members.',
-    inputSchema: z.strictObject({
-      member: str,
-      faultId: str,
-      childStopped: z.literal(true),
-      effectsChecked: z.literal(true),
-    }),
-  },
-  ({ member, faultId }, ctx) => {
-    const seat = active(ctx)
-    if (!seat.native) throw new Error('No native members')
-    seat.native.recover(member, faultId)
-    return output(seat.status())
-  },
-)
-server.registerTool(
-  'playbook_resolve_loop',
-  {
-    description:
-      'Leader only. Resume or stop one held subscription chain by its ID from read_members.loops.',
-    inputSchema: z.strictObject({ id: str, action: z.enum(['resume', 'stop']) }),
-  },
-  ({ id, action }, ctx) => {
-    const seat = active(ctx)
-    seat.run.resolveLoop(id, action)
-    return output(seat.status())
-  },
-)
-server.registerTool(
-  'playbook_wait',
-  {
-    description:
-      'Wait for required work with no arguments (45 seconds). Returns busy, notices, native actions (start, resume, fault) and held loops. Repeat on timeout while busy. Use read_members for results and diagnostics. Use seconds 0 only on a new turn or member update.',
+      'Private Codex Leader bridge. Wait for required work with no arguments (45 seconds). Returns busy, notices and native actions (start, resume, fault). Repeat on timeout while busy. Use read_members for results and diagnostics. Use seconds 0 only on a new turn or member update.',
     annotations: { readOnlyHint: true },
     inputSchema: z.object({ seconds: z.number().int().min(0).max(45).optional() }),
   },
@@ -360,7 +292,6 @@ boardTools(
     return {
       instructions: includeInstructions ? seat.instructions() : undefined,
       native: seat.native?.bindings(),
-      releasable: seat.native?.releasable(),
     }
   },
 )
