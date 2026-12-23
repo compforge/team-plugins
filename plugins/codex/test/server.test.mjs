@@ -211,7 +211,7 @@ test(
   },
 )
 
-for (const correction of ['use UTC', 'decline', 'uncertain'])
+for (const correction of ['use UTC', 'decline', 'uncertain', 'missing outcome'])
   test(
     'ACP steerTurn handles a same-task correction once: ' + correction,
     { timeout: 15000 },
@@ -230,9 +230,7 @@ for (const correction of ['use UTC', 'decline', 'uncertain'])
         messages.map((m) => m.preview),
         [
           'ready for steer',
-          correction === 'decline'
-            ? 'followup ' + message.id
-            : 'received ' + message.id + ' ' + correction,
+          ...(correction === 'decline' ? [] : ['received ' + message.id + ' ' + correction]),
         ],
       )
       await call('playbook_exit')
@@ -243,13 +241,10 @@ for (const correction of ['use UTC', 'decline', 'uncertain'])
         .trim()
         .split('\n')
         .map(JSON.parse)
-      assert.equal(
-        events.filter((e) => e.type === 'member.dispatched').length,
-        correction === 'decline' ? 2 : 1,
-      )
+      assert.equal(events.filter((e) => e.type === 'member.dispatched').length, 1)
       assert.equal(
         events.find((e) => e.type === 'member.steered')?.outcome,
-        correction === 'decline' ? undefined : correction === 'uncertain' ? 'unknown' : 'accepted',
+        correction === 'use UTC' ? 'accepted' : 'unknown',
       )
     },
   )

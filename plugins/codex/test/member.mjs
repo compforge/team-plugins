@@ -58,6 +58,7 @@ async function handle(method, params) {
     assert.equal(params._meta.steering.idleBehavior, 'promptRequired')
     injected.resolve(message)
     if (message.content === 'decline') return { outcome: 'idle' }
+    if (message.content === 'missing outcome') return {}
     if (message.content === 'uncertain') throw new Error('reply lost')
     return { outcome: 'injected' }
   }
@@ -72,7 +73,7 @@ async function handle(method, params) {
     })
     return { stopReason: 'end_turn' }
   }
-  if (message.content === 'decline') {
+  if (['decline', 'missing outcome'].includes(message.content)) {
     await call('post_message', { receivers: ['main'], content: 'followup ' + message.id })
     return { stopReason: 'end_turn' }
   }

@@ -265,6 +265,37 @@ test('steered replies keep loop ancestry within the same pair of running batches
   assert.equal(calls.length, 2)
 })
 
+test('loop protection counts a reply sent before steer returns', async (t) => {
+  const work = Promise.withResolvers()
+  let deliveries = 0
+  const { run, events } = await team(
+    t,
+    () => work.promise,
+    undefined,
+    async (input) => {
+      const post = JSON.parse(input)
+      // Bound the test even if the loop guard lets every message through.
+      if (++deliveries < 30)
+        run.sendMessage(post.receivers[0], {
+          receivers: [post.sender],
+          task: post.task,
+          content: 'correction',
+        })
+      await tick()
+      return true
+    },
+  )
+  run.sendMessage('main', { receivers: ['developer', 'reviewer'], task: 'x', content: 'start' })
+  await tick()
+  run.sendMessage('developer', { receivers: ['reviewer'], task: 'x', content: 'correction' })
+  for (let i = 0; i < 30; i++) await tick()
+  const stopped = events.find((e) => e.type === 'loop.stopped')
+  work.resolve('done')
+  await tick()
+  assert.equal(deliveries, 8)
+  assert.equal(stopped?.repetitions, 5)
+})
+
 for (const outcome of ['accepted', 'declined', 'unknown', 'unconfirmed']) {
   test('steer settlement races with a completed run: ' + outcome, async (t) => {
     const work = Promise.withResolvers()
