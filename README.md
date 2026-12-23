@@ -11,14 +11,15 @@ It delegates specialist work by default, including simple edits.
 
 Members publish selected work to a shared Board. Teamwork reuses their sessions when possible.
 The current session joins as the Main Member (`main`). Only Main holds the implicit Leader role.
-A collaboration post can wake a subscriber directly. Progress reports are
-visible to everyone without waking subscribers. [Heartbeat](docs/architecture.md#heartbeat)
-prompts active members to share updates and the Leader to review outstanding work.
+Members work independently toward one outcome. Everyone can read the Board.
+A message wakes its explicit receivers and roles watching its exact topic.
+After sharing results, each member can return to idle while others continue.
+[Heartbeat](docs/architecture.md#heartbeat) checks for missed work.
 [Loop Guard](docs/architecture.md#loop-guard) lets the Leader inspect and resolve a
 repeating subscription chain while unrelated work continues.
 
 The [Playbook Spec](https://github.com/compforge/playbooks) defines the portable format.
-Teamwork follows draft 0.3 for local collaboration, including the
+Teamwork requires `spec: "0.4"` and implements the
 [Board contract](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.md#board). [See the example](examples/patch-review/PLAYBOOK.md) ·
 [Read the architecture](docs/architecture.md)
 
@@ -39,11 +40,10 @@ Each name appears once. Teamwork checks `.agents/playbooks/<name>` from
 the working directory up to the nearest Git root, closest first, then checks
 your home directory. Outside Git, only the working directory and home apply.
 Only activate in trusted workspaces. [Project files](docs/architecture.md#playbook-layers)
-can change instructions, tools and authority even when `PLAYBOOK.md` comes from home.
+can change instructions, watches and authority even when `PLAYBOOK.md` comes from home.
 
 Each Playbook name has its own Board in the Main Session. Returning to that
-name reopens the same Board. For existing installations, [move the definitions](docs/sessions.md#upgrading-to-draft-03)
-when upgrading both the plugin and CLI.
+name reopens the same Board.
 
 ## Configure a role
 
@@ -73,8 +73,10 @@ without specifying a model uses the selected harness's default model.
 
 Override the model or harness for a role such as `shipyard/steward` in
 `~/.teamwork/config.json`. See [role harnesses](docs/sessions.md#role-harnesses)
-for example commands and [upgrading to draft 0.3](docs/sessions.md#upgrading-to-draft-03)
-for the directory and host settings changes. Only the host supplies commands.
+for example commands. Only the host supplies commands. Members use `post_message`
+and `read_messages` to [share messages on the Board](docs/sessions.md#board-messages).
+Use `read_members` to check role capacity (`roles`) and see who is assigned
+and what they are doing (`members`).
 Native Codex relies on the Leader to pass the invitation's model to spawn.
 MCP cannot independently confirm the model used.
 
@@ -130,7 +132,7 @@ Board operations in **Timeline**. These views span activations and support
 filtering by Playbook. Open **Board** for one Playbook's Members, open
 Goals and original Messages. The [conversation](docs/observation.md#reading-the-board)
 opens at the latest messages. Scroll up for older posts or filter by sender,
-role, kind or topic. Export all matches as Markdown. For example, filter by
+role, kind or message topic. Export all matches as Markdown. For example, filter by
 sender `developer@api` for one member or role `developer` for all developers.
 The same member identity, `shipyard/developer/api`, can participate in two
 conversations with separate histories.
@@ -153,7 +155,7 @@ Click **Human inputs** in Overview to read them in Timeline. They stay in
 the local recording and are never posted automatically to the Board.
 Use `TEAMWORK_OBSERVATION=metadata` to keep counts without message text.
 
-The plugin records shared goals, messages, questions and results locally by default.
+The plugin records shared goals, messages and results locally by default.
 See [observation](docs/observation.md) for metadata-only mode, disabling
 recording and reading the same data from the command line.
 
@@ -191,8 +193,8 @@ pnpm teamwork list
 pnpm teamwork validate ./examples/patch-review
 ```
 
-Listing reads the catalog. Validation also checks role definitions, tools
-and subscriptions. Invalid Playbooks produce a nonzero exit code.
+Listing reads the catalog. Validation also checks role definitions, configuration
+and watches. Invalid Playbooks produce a nonzero exit code.
 
 `pnpm smoke:git` tests the prebuilt package in a temporary Git repository.
 The [distribution workflow](.github/workflows/dsh.yml) runs this check on pull
@@ -263,7 +265,7 @@ checkout first.
   without replacing the Board.
 - Exiting or losing the plugin ends the activation. The Board survives.
   On reentry, Teamwork tries each member's saved session when new work arrives.
-  Each member needs a new binding. Pending work and questions are never replayed.
+  Each member needs a new binding. Pending work is never replayed.
 - The example is a collaboration recipe. Review quality and delivery decisions
   depend on the agents. Neither installation nor activation grants approval
   to push, merge or deploy.

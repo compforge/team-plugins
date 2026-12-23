@@ -1,4 +1,4 @@
-import { batchPrompt, resolveHarnesses } from '@compforge/teamwork-acp'
+import { resolveHarnesses, registerAcpRunners } from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -8,6 +8,9 @@ import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagen
 import {
   delegationDisabled,
   PlaybookRun,
+  RunnerRegistry,
+  type Member,
+  type RunInput,
   type Host,
   type Playbook,
   type Seat,
@@ -30,7 +33,7 @@ interface Child extends Seat {
  * @why Only a rejected inbox admission can safely move the same input to a fresh child.
  * @link docs/sessions.md#native-dsh-children
  */
-export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: string) => string) {
+export function nativeSessions(ctx: Context) {
   const acp = acpProvider(ctx)
   const leaders = new Map<Agent, PlaybookRun>()
   const children = new Map<SessionId, Child>()
@@ -92,101 +95,92 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
       owned.set(parent, ids)
       ids.add(id)
     }
-    const host: Host = {
-      cwd: ctx.workingDirectory.get(parent.session),
-      nativeModel: parent.model.current()?.model,
-      async run(role, task, signal, batchId, memberId) {
-        signal.throwIfAborted()
-        const input = batchPrompt(batchId, task)
-        const command = commands.get(role.id)
-        if (command) {
-          const skills = role.skills.length
-            ? 'Check your own skill catalog for ' +
-              role.skills.join(', ') +
-              '. Report unavailable skills to the Leader.'
-            : ''
-          const instructions =
-            guidance({ run, id: memberId }, skills) +
-            '\nUse the teamwork MCP tools for collaboration. Report any denied permission or missing MCP connection.'
-          return acp.dispatch(parent, run, memberId, command, input, instructions, signal)
-        }
-        const saved = reusable && run.previousSession(memberId, 'dsh')
-        if (saved) {
-          const previous = SessionId(saved)
-          const restoring = !children.has(previous)
-          if (restoring) bind(previous, memberId)
-          const child = children.get(previous)!
-          const pending = Promise.withResolvers<SubagentRunEndInfo>()
-          child.pending = pending
-          try {
-            const [, result] = await Promise.all([
-              ctx.subagents
-                .sendMessage(parent, previous, [{ type: 'text', text: input }], { signal })
-                .then(() => {
-                  if (restoring) run.bound(memberId, 'dsh', previous)
-                  run.received(memberId)
-                }),
-              pending.promise,
-            ])
-            if (result.stopReason !== 'completed')
-              throw new Error(memberId + ' stopped: ' + result.stopReason)
-            return (result.lastAssistantMessage ?? [])
-              .filter((b) => b.type === 'text')
-              .map((b) => b.text)
-              .join('\n')
-          } catch (error) {
-            if (
-              !(error instanceof SubagentError) ||
-              (error.code !== 'NOT_RESUMABLE' && error.code !== 'NOT_CONTINUABLE')
-            )
-              throw error
-            signal.throwIfAborted()
-            children.delete(previous)
-            run.released(memberId, previous)
-            ctx.logger.warn(
-              'teamwork %s %s replacing DSH session %s: %s',
-              run.id,
-              memberId,
-              previous,
-              error.code,
-            )
-            this.notify(
-              memberId +
-                ' could not resume its DSH session. Starting a fresh child without prior private context.',
-            )
-          } finally {
-            child.pending = undefined
-          }
-        }
-        const childId = SessionId(randomUUID())
-        bind(childId, memberId)
+    async function runNative(
+      { spec: { role }, metadata: { id: memberId } }: Member,
+      { input, signal, batchId }: RunInput,
+    ) {
+      signal.throwIfAborted()
+      const saved = reusable && run.previousSession(memberId, 'dsh')
+      if (saved) {
+        const previous = SessionId(saved)
+        const restoring = !children.has(previous)
+        if (restoring) bind(previous, memberId)
+        const child = children.get(previous)!
+        const pending = Promise.withResolvers<SubagentRunEndInfo>()
+        child.pending = pending
         try {
-          const text = run.newSessionPrompt(memberId, input)
-          const activation = await ctx.subagents.startActivation({
-            childId,
-            parent,
-            provider: 'spawn',
-            agentOptions: role.config.model ? { model: role.config.model } : undefined,
-            label: playbook.name + ' / ' + memberId,
-            signal,
-            prompt: [{ type: 'text', text }],
-            delivery: 'caller',
-            maxDepth: ctx.subagents.resolveMaxDepth(),
-          })
-          run.bound(memberId, 'dsh', childId)
-          run.received(memberId)
-          const result = await activation.result
+          const [, result] = await Promise.all([
+            ctx.subagents
+              .sendMessage(parent, previous, [{ type: 'text', text: input }], { signal })
+              .then(() => {
+                if (restoring) run.bound(memberId, 'dsh', previous)
+                run.received(memberId, batchId)
+              }),
+            pending.promise,
+          ])
           if (result.stopReason !== 'completed')
             throw new Error(memberId + ' stopped: ' + result.stopReason)
-          return result.output
+          return (result.lastAssistantMessage ?? [])
             .filter((b) => b.type === 'text')
             .map((b) => b.text)
             .join('\n')
+        } catch (error) {
+          if (
+            !(error instanceof SubagentError) ||
+            (error.code !== 'NOT_RESUMABLE' && error.code !== 'NOT_CONTINUABLE')
+          )
+            throw error
+          signal.throwIfAborted()
+          children.delete(previous)
+          run.released(memberId, previous)
+          ctx.logger.warn(
+            'teamwork %s %s replacing DSH session %s: %s',
+            run.id,
+            memberId,
+            previous,
+            error.code,
+          )
+          host.notify(
+            memberId +
+              ' could not resume its DSH session. Starting a fresh child without prior private context.',
+          )
         } finally {
-          if (!reusable || run.closed || run.previousSession(memberId, 'dsh') !== childId)
-            children.delete(childId)
+          child.pending = undefined
         }
-      },
+      }
+      const childId = SessionId(randomUUID())
+      bind(childId, memberId)
+      try {
+        const text = run.newSessionPrompt(memberId, input)
+        const activation = await ctx.subagents.startActivation({
+          childId,
+          parent,
+          provider: 'spawn',
+          agentOptions: role.config.model ? { model: role.config.model } : undefined,
+          label: playbook.name + ' / ' + memberId,
+          signal,
+          prompt: [{ type: 'text', text }],
+          delivery: 'caller',
+          maxDepth: ctx.subagents.resolveMaxDepth(),
+        })
+        run.bound(memberId, 'dsh', childId)
+        run.received(memberId, batchId)
+        const result = await activation.result
+        if (result.stopReason !== 'completed')
+          throw new Error(memberId + ' stopped: ' + result.stopReason)
+        return result.output
+          .filter((b) => b.type === 'text')
+          .map((b) => b.text)
+          .join('\n')
+      } finally {
+        if (!reusable || run.closed || run.previousSession(memberId, 'dsh') !== childId)
+          children.delete(childId)
+      }
+    }
+    const host: Host = {
+      cwd: ctx.workingDirectory.get(parent.session),
+      nativeModel: parent.model.current()?.model,
+      runners: new RunnerRegistry((member) => ({ run: (turn) => runNative(member, turn) })),
       notify(text, kind) {
         if (leaders.get(parent) !== run) return
         const message = createUserMessage({
@@ -209,6 +203,9 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
       },
     }
     const run = new PlaybookRun(playbook, goal, host, { harness: 'dsh', session: parent.id })
+    registerAcpRunners(host.runners, commands, run, (id, turn, command, instructions) =>
+      acp.dispatch(parent, run, id, command, turn, instructions),
+    )
     leaders.set(parent, run)
 
     ctx.logger.info('teamwork activated %s %s', playbook.name, run.id)
@@ -249,17 +246,14 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
     // Attach context only to the current batch's next model step. Steering could start a new turn.
     const child = children.get(agent.id)
     if (child) {
-      const updates = child.run.takeUpdates(child.id)
-      const reminder = child.run.takeReminder(child.id)
-      const text = updates && `Updates for batch ${updates.batch}\n${updates.messages.join('\n\n')}`
-      for (const item of [text, reminder])
-        if (item)
-          messages.push(
-            createUserMessage({
-              content: [{ type: 'text', text: item }],
-              source: { kind: 'teamwork', activation: child.run.id },
-            }),
-          )
+      const item = child.run.takeReminder(child.id)
+      if (item)
+        messages.push(
+          createUserMessage({
+            content: [{ type: 'text', text: item }],
+            source: { kind: 'teamwork', activation: child.run.id },
+          }),
+        )
     }
     return { ...decision, messages }
   })

@@ -7,6 +7,8 @@ import { historyMarkdown, messagesMarkdown } from './board.js'
 import { inspect } from './inspect.js'
 import {
   discover,
+  isMessageKind,
+  messageKinds,
   listBoards,
   loadPlaybook,
   readBoard,
@@ -23,7 +25,7 @@ const usage = `Usage: teamwork <command>
   sessions              List recorded Codex sessions
   board [session] [--playbook <name>] [--harness codex|dsh] [--format markdown|json]
                         List Boards, or show Current for one session and Playbook
-    [--kind progress|collaboration] [--sender <id>] [--role <name>] [--search <text>]
+    [--kind message|progress|question|answer] [--sender <id>] [--role <name>] [--search <text>]
                         Filter Current messages by kind, sender, role or content
     --history [--zone members|goals|messages] [--action <name>]
               [--member <id>] [--search <text>]
@@ -76,8 +78,8 @@ function board(args: string[]) {
   const harness = harnessName(values.harness)
   if (values.format !== 'markdown' && values.format !== 'json')
     throw new Error('Expected markdown or json')
-  if (values.kind !== undefined && values.kind !== 'progress' && values.kind !== 'collaboration')
-    throw new Error('Expected progress or collaboration')
+  if (values.kind !== undefined && !isMessageKind(values.kind))
+    throw new Error('Expected one of ' + messageKinds.join(', '))
   if (values.zone !== undefined && !['members', 'goals', 'messages'].includes(values.zone))
     throw new Error('Expected members, goals or messages')
   if (values.history && (values.kind || values.sender || values.role))

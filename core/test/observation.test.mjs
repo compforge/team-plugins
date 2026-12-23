@@ -4,7 +4,15 @@ import { appendFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
-import { loadPlaybook, PlaybookRun, journal, summarize, sessions, readEvents } from '../dist/index.js'
+import {
+  loadPlaybook,
+  RunnerRegistry,
+  PlaybookRun,
+  journal,
+  summarize,
+  sessions,
+  readEvents,
+} from '../dist/index.js'
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'tw-events-'))
@@ -53,22 +61,24 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   const log = journal('codex', 'session', 'full')
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: log.record,
-    run: async (role) => {
-      run.received(role.id)
-      return 'done'
-    },
+    runners: new RunnerRegistry(({ spec: { role } }) => ({
+      async run() {
+        run.received(role.id)
+        return 'done'
+      },
+    })),
     notify() {},
     log() {},
   })
-  run.delegate('developer', 'start', 'developer')
+  run.sendMessage('main', { content: 'start', receivers: ['developer'] }).receivers[0]
   await tick()
-  const submit = (text) => run.board.publish('developer', 'submit-change', { text })
+  const submit = (text) => run.sendMessage('developer', { topic: 'changes.ready', content: text })
   assert.throws(() => submit(''))
   const posts = [submit('a'), submit('b')]
   await tick()
   run.board.read('reviewer', posts[0].id)
   run.board.list('reviewer', { query: 'b' })
-  run.delegate('developer', 'next', 'developer')
+  run.sendMessage('main', { content: 'next', receivers: ['developer'] }).receivers[0]
   await tick()
   run.close()
   await log.flush()
@@ -80,7 +90,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   assert.equal(events.at(-1).type, 'playbook.closed')
   assert.equal(stats.playbook, 'patch-review')
   assert.equal(stats.closed, 'exit')
-  assert.equal(stats.posts, 2)
+  assert.equal(stats.posts, 4)
   assert.equal(stats.dispatches, 3)
   assert.equal(stats.bySource.subscription, 1)
   assert.equal(stats.delegation.assignments, 2)
@@ -109,7 +119,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
   let turn = Promise.withResolvers()
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: (e) => events.push(e),
-    run: () => turn.promise,
+    runners: new RunnerRegistry(() => ({ run: () => turn.promise })),
     notify() {},
     log() {},
   })
@@ -120,15 +130,21 @@ test('live and recorded rosters follow actual membership across receipts and rec
     assert.equal(members[0].id, 'main')
     return members.slice(1)
   }
-  const api = run.delegate('developer', 'test', 'api')
-  run.delegate('developer', 'review', 'developer')
+  const api = run.sendMessage('main', { content: 'test', receivers: ['developer@api'] }).receivers[0]
+  run.sendMessage('main', { content: 'review', receivers: ['developer'] }).receivers[0]
   await tick()
-  assert.deepEqual(check(), [])
+  assert.deepEqual(
+    check().map((m) => [m.id, m.phase, m.current.phase, m.joinedAt]),
+    [
+      [api, 'running', 'dispatched', undefined],
+      ['developer', 'running', 'dispatched', undefined],
+    ],
+  )
   run.bound(api, 'test', 'first')
   const [joined] = check()
   assert.equal(joined.id, api)
   assert.equal(joined.role, 'developer')
-  assert.equal(joined.state, 'dispatched')
+  assert.equal(joined.current.phase, 'dispatched')
   assert.equal(joined.lastWakeAt, undefined)
   t.mock.timers.tick(10)
   run.received(api)
@@ -136,20 +152,21 @@ test('live and recorded rosters follow actual membership across receipts and rec
   const [apiMember, developer] = check()
   assert.equal(developer.id, 'developer')
   assert.equal(developer.lastWakeAt, developer.joinedAt)
-  assert.equal(apiMember.state, 'working')
+  assert.equal(apiMember.current.phase, 'working')
   assert.ok(apiMember.lastWakeAt > joined.joinedAt)
   t.mock.timers.tick(10)
   run.received(api)
   run.fault(api, 'disconnected')
   turn.resolve('done')
   await tick()
-  assert.equal(check()[0].state, 'faulted')
+  assert.equal(check()[0].phase, 'faulted')
   run.recover(api, run.status().members.find((m) => m.id === api).fault.id)
   run.bound(api, 'test', 'replacement')
-  assert.deepEqual(check()[0], { ...apiMember, state: 'idle', lastActiveAt: new Date().toISOString() })
+  const { current, ...prior } = apiMember
+  assert.deepEqual(check()[0], { ...prior, phase: 'idle', lastActiveAt: new Date().toISOString() })
   turn = Promise.withResolvers()
-  run.delegate('developer', 'follow-up', 'api')
-  assert.equal(check()[0].state, 'queued')
+  run.sendMessage('main', { content: 'follow-up', receivers: ['developer@api'] }).receivers[0]
+  assert.equal(check()[0].phase, 'queued')
   await tick()
   assert.equal(check()[0].lastWakeAt, apiMember.lastWakeAt)
   run.received(api)
@@ -158,7 +175,7 @@ test('live and recorded rosters follow actual membership across receipts and rec
   const final = check()[0]
   assert.equal(final.joinedAt, joined.joinedAt)
   assert.ok(final.lastWakeAt > apiMember.lastWakeAt)
-  assert.equal(final.state, 'idle')
+  assert.equal(final.phase, 'idle')
   assert.deepEqual(run.board.members(api).slice(1), check())
 })
 
@@ -173,22 +190,22 @@ test('activity, published progress and reminders have independent clocks', async
   const turn = Promise.withResolvers()
   const run = new PlaybookRun(playbook, 'Goal', {
     observe: (event) => events.push(event),
-    run: () => turn.promise,
+    runners: new RunnerRegistry(() => ({ run: () => turn.promise })),
     notify() {},
     log() {},
   })
   t.after(() => run.close())
-  const id = run.delegate('developer', 'test', 'api')
+  const id = run.sendMessage('main', { content: 'test', receivers: ['developer@api'] }).receivers[0]
   await tick()
   run.received(id)
-  const batch = run.status().members[1].batchId
+  const batch = run.status().members[1].current.batchId
   const report = run.progress(id, batch, 'Running tests')
   t.mock.timers.tick(1000)
   run.progress(id, batch)
   const signal = new Date().toISOString()
   t.mock.timers.tick(600_000)
   const [stats] = summarize(events)
-  assert.equal(stats.posts, 1)
+  assert.equal(stats.posts, 2)
   assert.equal(stats.dispatches, 1)
   assert.equal(stats.roster[1].lastActiveAt, signal)
   assert.equal(stats.roster[1].latestProgress, 'Running tests')
@@ -203,11 +220,20 @@ test('delegation counts pending work and ends coverage at the next switch or las
   const [first, second] = summarize(
     [
       { type: 'main.cover', role: 'developer', reason: 'No slot' },
-      { type: 'member.queued', queueId: 'q', trigger: { kind: 'assignment' } },
+      {
+        type: 'member.queued',
+        queueId: 'q',
+        trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
+      },
       { type: 'main.cover', role: 'editor' },
       { type: 'main.cover', role: 'leader' },
       { type: 'main.cover', role: 'editor', activationId: 'second' },
-      { type: 'member.queued', queueId: 'a', trigger: { kind: 'answer' }, activationId: 'second' },
+      {
+        type: 'member.queued',
+        queueId: 'a',
+        trigger: { kind: 'heartbeat', postIds: ['request'] },
+        activationId: 'second',
+      },
       { type: 'playbook.closed', reason: 'exit' },
     ].map((e, i) => ({
       activationId: 'first',
@@ -268,7 +294,7 @@ test('goal history replays creation times and completion without disclosing omit
       full.record(e)
       metadata.record(e)
     },
-    run: async () => 'done',
+    runners: new RunnerRegistry(() => ({ run: async () => 'done' })),
     notify() {},
     log() {},
   })
@@ -299,8 +325,6 @@ test('goal history replays creation times and completion without disclosing omit
   assert.equal(summary.delegation.coverCount, 1)
   assert.equal(summary.delegation.covers[0].reason, undefined)
   assert.deepEqual(summarize([events[0]])[0].goals, [])
-  const legacy = { ...events[0], type: 'board.goals', role: 'leader', input: ['Earlier goal'] }
-  assert.deepEqual(summarize([legacy])[0].goals, [{ text: 'Earlier goal', createdAt: legacy.time }])
 })
 
 test('human prompts mask complete credential values before the journal writes them', async (t) => {
@@ -368,11 +392,11 @@ test('recording is private, tolerates an incomplete UTF-8 tail and isolates sess
     time: new Date().toISOString(),
     role: 'main',
     id: 'a',
-    kind: 'collaboration',
+    kind: 'message',
     topic: 'requests.recorded',
     postId: 'p',
     subscribers: [],
-    input: { text: '消息', apiKey: 'private', extra: 'Bearer abc tw-abcABC.' + 'b'.repeat(36) },
+    input: { content: '消息', apiKey: 'private', extra: 'Bearer abc tw-abcABC.' + 'b'.repeat(36) },
   }
   for (const mode of ['off', 'metadata', 'full']) {
     const log = journal('codex', mode, mode)
@@ -391,7 +415,7 @@ test('recording is private, tolerates an incomplete UTF-8 tail and isolates sess
   await appendFile(path, saved.subarray(cut))
   await appendFile(path, 'corrupt\n')
   const rest = await readEvents('codex', 'full', partial.offset)
-  assert.equal(rest.events[0].input.text, '消息')
+  assert.equal(rest.events[0].input.content, '消息')
   assert.equal(rest.skipped, 1)
   await assert.rejects(readEvents('codex', '../other'), /Invalid session/)
 })
@@ -409,13 +433,15 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
       if (e.type === 'member.queued') throw new Error('write failed')
       events.push(e)
     },
-    run: async () => {
-      throw new Error('member failed')
-    },
+    runners: new RunnerRegistry(() => ({
+      async run() {
+        throw new Error('member failed')
+      },
+    })),
     notify() {},
     log() {},
   })
-  run.delegate('developer', 'test', 'developer')
+  run.sendMessage('main', { content: 'test', receivers: ['developer'] }).receivers[0]
   await tick()
   run.close()
   const [stats] = summarize(events)

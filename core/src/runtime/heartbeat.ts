@@ -32,4 +32,4 @@ export class Heartbeat {
 export const reviewReminder =
   'Playbook heartbeat: review open goals, members and their progress. Check questions and missing updates. While covering, remember the wider playbook. Act only where needed.'
 export const progressReminder =
-  'Playbook heartbeat: check your assignment. Share meaningful progress with playbook_progress using text, or raise a blocker with playbook_ask.'
+  'Playbook heartbeat: check your assignment. Use post_message with kind progress for updates or address a blocker to main.'

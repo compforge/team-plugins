@@ -62,7 +62,7 @@ function timelineEvents(events, board) {
         via: op.zone === 'messages' ? op.action : op.zone,
         postIds: op.detail?.postIds ?? [],
       }),
-      ...(post && { postId: post.id, topic: post.topic, kind: post.kind, input: post.input }),
+      ...(post && { postId: post.id, topic: post.topic, kind: post.kind, input: post }),
       operation: op,
     }
     const original = recorded.get(key(e))?.shift()
@@ -88,10 +88,8 @@ function linkPosts(events, batches, saved) {
   }
   for (const b of batches)
     for (const t of b.triggers)
-      if (t.kind === 'subscription')
-        posts
-          .get(key(b, t.postId))
-          ?.batches.push({ role: b.role, batchId: b.batchId, steeredAt: t.steeredAt })
+      if (t.kind === 'subscription' || t.kind === 'direct')
+        posts.get(key(b, t.postId))?.batches.push({ role: b.role, batchId: b.batchId })
   return [...posts.values()]
 }
 
@@ -120,8 +118,8 @@ function group(playbook, board, runs, recorded) {
       })
     }
   for (const m of board?.members ?? []) {
-    const role = roles.get(m.id) ?? { id: m.id, subscribe: [], dispatched: 0, failed: 0 }
-    roles.set(m.id, { ...role, state: m.state })
+    const role = roles.get(m.id) ?? { id: m.id, watch: [], dispatched: 0, failed: 0 }
+    roles.set(m.id, { ...role, phase: m.phase })
   }
   const main = roles.has('leader') && !roles.has('main') ? 'leader' : 'main'
   const latest = runs.at(-1)

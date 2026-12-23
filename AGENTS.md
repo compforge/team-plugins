@@ -14,9 +14,13 @@ activations. Never share messages, grants or wakeups across Boards. Codex uses n
 
 ```text
 core/src/
-  loader/                 Discovery, roles, authority and writer schemas
-  runtime/                PlaybookRun, member queues, Leader notices and guidance
-  board/                  Members, goals, messages, scoped writes and subscriptions
+  loader/                 Discovery, roles, authority and message watches
+  runtime/index.ts        PlaybookRun, activation and session bindings
+  runtime/member.ts       Member metadata, spec and status
+  runtime/manager.ts      MemberManager, capacity, routing and heartbeat timer
+  runtime/controller.ts   One member's inbox, status and serial execution
+  runtime/runner.ts       Single-turn Runner interface and backend registry
+  board/                  Roster, goals, message definitions and storage
   observation/            Event contract, session journals and batch summaries
 plugins/
   codex/
@@ -38,8 +42,9 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   a patch and what counts as evidence, in the Playbook. Keep the core independent
   of role names, delivery stages and harness SDKs.
 - Activation binds one validated Playbook and shared goal to a live conversation.
-  `PlaybookRun` queues assignments, Board notifications and answers by member.
-  Hosts bind sessions to member addresses and select tools and harnesses by role.
+  MemberManager routes references. Each Controller reconciles one member's inbox.
+  Hosts register factories in a per-activation `RunnerRegistry`. Backends
+  supply a fresh `Runner` per turn and manage reusable sessions and tools.
   Keep ordering, permissions and routing in core so both hosts behave consistently.
 - Plugins and the CLI consume the public Core entry point. Keep the CLI
   independent of host SDKs. Listing and validating Playbooks leave sessions untouched.
@@ -51,8 +56,7 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   under DSH, start in `plugins/dsh/src/acp.ts` and `plugins/acp/src/`.
   Changes to how a Codex conversation leads belong in `plugins/codex/`.
 - Resolve the acting member and role from the host binding. Scope work to
-  the activation so late results cannot reach its successor. Role write tools
-  govern collaboration only. Execution permissions stay with the harness.
+  the activation so late results cannot reach its successor. Board access governs collaboration only. Execution permissions stay with the harness.
 
 ## Verification
 

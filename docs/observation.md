@@ -38,8 +38,9 @@ appear. Missing data is marked in the relevant view.
 
 The Board shows three zones even when observation is off.
 
-- **Members** shows local addresses, global identities, states and activity
-  times. Select a member to see their operations in Timeline. The Leader
+- **Members** shows local addresses, global identities, phases and activity
+  times. A queued member may still be waiting to join. During a turn,
+  the batch shows whether the member has received the work. Select a member to see their operations in Timeline. The Leader
   keeps the address `main` and identity `<playbook>/leader/main` while
   covering another role.
 - **Goals** lists open goals in creation order. Completed goals remain
@@ -48,7 +49,7 @@ The Board shows three zones even when observation is off.
   Scroll up to load older posts. Incoming posts leave your place intact
   while you read older messages. Select **Jump to latest** to catch up or
   **Show more** to expand a long post. Filter by sender, role
-  at publication, kind or topic, or search the full messages. For example,
+  at publication, kind or message topic, or search the full messages. For example,
   `main` as sender and `developer` as role show when the Leader covered
   Developer. Filters leave Members and Goals unchanged.
   Copy one post or use **Export messages (.md)** to download all matches,
@@ -87,7 +88,7 @@ A `playbook.closed` event marks the end of the run. The Inspector keeps batch ti
 pending work scoped to their originating activation. Reading a recording or Board never wakes a member.
 DSH supports Boards without enabling the recorder.
 
-- **Overview** shows batch counts, queued inputs, questions and paused
+- **Overview** shows batch counts, queued inputs and paused
   notification chains. Select a chain’s post or loop ID to review its origin
   or timeline. Other chains can keep running. Member models are requested
   settings. The native Codex child controls its effective model. A missing close event leaves
@@ -95,7 +96,7 @@ DSH supports Boards without enabling the recorder.
   under **Observation coverage** to check which layer supplied each file.
   Older recordings may lack this information.
 - **Graph** groups relationships by Playbook. Collaboration shows the causes of
-  dispatched batches, questions and optional hook events. Board graph links
+  dispatched batches and optional hook events. Board graph links
   publishers, topics and participants. Dashed subscription lines come from
   the Playbook definition. A dispatched edge requires a recorded batch trigger.
   Select a node or expand a route for its events and posts.
@@ -120,8 +121,7 @@ sessions or Playbooks resets both.
 Filter by participant, zone or event type. To find completed goals, choose
 **Goals** and `board.goal_completed`. Expand an entry to inspect the actor,
 timestamp and details. Links to messages open their originating Board.
-The CLI's `--history` option and the `board_history` tool still return the
-underlying operations in append order.
+The CLI's `--history` option returns the underlying operations in append order.
 
 **Context usage** shows only participants with samples in its range. Each
 row shows the last sampled token count and, when available, its percentage of
@@ -167,10 +167,9 @@ keeps its own outcome.
 ## Delegation and temporary coverage
 
 Overview groups delegation by Playbook and role across activations. It counts
-one direct assignment or subscription wakeup per recorded `member.queued`
-trigger, including pending work and inputs added to a running batch. Answers
-contribute to neither count. Two posts can wake the same member twice in a
-single batch. **Dispatch sources** counts batches separately. Board history
+one direct delivery or watch wakeup per recorded `member.queued` trigger,
+including pending work. Heartbeat checks count separately. Two messages
+for one member can share a batch. **Dispatch sources** counts batches separately. Board history
 alone cannot show how many tasks entered a queue.
 
 Expand Main coverage to see reasons and follow a switch to Timeline.
@@ -227,16 +226,16 @@ redaction apply only to the recording. Keep secrets out of Board content.
 Removing the event journal leaves Boards intact. Removing a session directory
 also discards every Board saved under it.
 
-The default recording includes coverage reasons, Board goals and messages, member results, failures
-and questions and answers. With Leader hooks enabled it also includes human
-submissions. It omits raw assignments, assembled model prompts, private
+The default recording includes coverage reasons, Board goals and messages,
+member results and failures. Leader hooks also record human submissions.
+It omits assembled model prompts, private
 transcripts, command lines and child invitations. The writer masks known
 credential fields, invitation strings, bearer tokens and common key/value
 secrets in submitted text and coverage reasons. Free text can still
 contain sensitive data. Only share recordings after checking them.
 
 Set `TEAMWORK_OBSERVATION=metadata` in the **MCP server environment** to omit
-human input text, coverage reasons, goals, message payloads, results and question text, or `off` to disable the journal.
+human input text, coverage reasons, goals, message payloads and results, or `off` to disable the journal.
 An environment variable in a parent shell must reach that server to take effect.
 The CLI reads existing data in either case. Files are owner-only on creation.
 There is no automatic expiry. To discard a recording, remove that thread's
@@ -258,21 +257,20 @@ A `board.published` event records the creation time in `time` and the
 publisher’s member ID in `role`. During coverage the event records `main`
 in `role` and the covered role in `asRole`. The corresponding [Board
 post](architecture.md#reading-messages) uses `sender` for the member ID
-and `role` for the role used to publish. Progress
-posts have kind `progress` and carry text in `input.text` in full mode.
-They trigger no subscriptions. Other posts have kind `collaboration`.
+and `role` for the role used to publish. In full mode `input` holds the
+message, including `input.content`. The event records `kind` (`message`,
+`question`, `answer` or `progress`) and the optional routing `topic`.
+A progress report with no receivers, topic or reply stays quiet.
 
 When the Leader [releases an idle Codex child](sessions.md#releasing-an-idle-child),
 `member.released` clears the matching session binding in the summary. The
 member's history remains available across bindings.
 
-A subscription ties a post ID to a queue ID. `member.dispatched` records the
-initial queue IDs of a batch. `member.steered` associates later inputs with
-that same batch when an adapter takes them. These triggers carry `steeredAt`
-in the summary and appear separately on the graph and timeline. They leave
-the queue without adding a dispatch or changing the original source and
-pickup time. The same batch ID follows native delivery, completion and failure. A question and its answer share an ID. Observation records the
-Leader's answer without assuming who provided it.
+A direct delivery or topic watch links a message ID to a queue ID.
+`member.dispatched` records the queue IDs in a batch. New work arriving
+during a turn stays queued for the next batch. The same batch ID follows
+native delivery, completion and failure. Replies use `replyTo` to reference
+the original message.
 
 The recorder serializes appends off the scheduling path and drains on normal
 shutdown. A write failure disables that recorder and logs a diagnostic.

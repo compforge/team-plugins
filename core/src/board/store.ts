@@ -2,15 +2,9 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import type { BoardMember, Goal, Post } from './index.js'
-import {
-  indexPosts,
-  operation,
-  prepareQueries,
-  readPost,
-  selectPosts,
-  type BoardQuery,
-} from './messages.js'
+import type { Message } from './message.js'
+import type { BoardMember, Goal } from './index.js'
+import { indexPosts, operation, readPost, selectPosts, type BoardQuery } from './messages.js'
 
 export interface BoardScope {
   harness: string
@@ -44,11 +38,11 @@ interface BoardState extends BoardInfo {
   goals: Goal[]
 }
 export interface BoardSnapshot extends BoardState {
-  messages: Post[]
+  messages: Message[]
   history: BoardOperation[]
 }
 export interface BoardPage extends BoardState {
-  messages: Post[]
+  messages: Message[]
   before?: string
   after?: string
   total: number
@@ -56,10 +50,6 @@ export interface BoardPage extends BoardState {
   senders: string[]
   roles: string[]
   topics: string[]
-}
-
-export function identity(playbook: string, role: string, name: string) {
-  return [playbook, role, name].join('/')
 }
 
 const segment = /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,159}$/
@@ -106,13 +96,18 @@ function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
   // Session references share the roster commit but never enter public Board views.
   const stored: (BoardMember & { sessionRef?: MemberSession })[] = JSON.parse(meta.members)
   const sessions = new Map<string, MemberSession>()
-  const members = stored.map(({ sessionRef, ...member }) => {
-    if (sessionRef) sessions.set(member.identity, sessionRef)
-    return member
-  })
-  if (!active(meta.owner))
+  const live = active(meta.owner)
+  const members = stored
+    .filter((m) => live || m.joinedAt)
+    .map(({ sessionRef, ...member }) => {
+      if (sessionRef) sessions.set(member.identity, sessionRef)
+      return member
+    })
+  if (!live)
     for (const member of members) {
-      member.state = 'idle'
+      member.phase = 'idle'
+      member.pending = 0
+      delete member.current
       if (member.id === 'main') member.role = 'leader'
     }
   const goals: Goal[] = []
@@ -153,7 +148,6 @@ function inspect<T>(
   const db = open(scope, playbook, true)
   try {
     db.exec('BEGIN')
-    prepareQueries(db)
     return read(db, state(db, scope, playbook).board)
   } finally {
     db.close()
@@ -166,7 +160,7 @@ export function readBoard(harness: string, session: string, playbook: string): B
       .prepare('SELECT payload FROM operations ORDER BY seq')
       .all()
       .map((row) => operation(row.payload))
-    const messages = history.filter((op) => op.action === 'publish').map((op) => op.detail as Post)
+    const messages = history.filter((op) => op.action === 'publish').map((op) => op.detail as Message)
     return { ...board, history, messages }
   })
 }
@@ -202,7 +196,9 @@ export function readBoardPage(
   return inspect(harness, session, playbook, (db, board) => {
     const choices = (key: 'sender' | 'role' | 'topic') =>
       db
-        .prepare('SELECT DISTINCT ' + key + ' AS value FROM posts ORDER BY value')
+        .prepare(
+          'SELECT DISTINCT ' + key + ' AS value FROM posts WHERE value IS NOT NULL ORDER BY value',
+        )
         .all()
         .map((row) => String(row.value))
     return {
@@ -283,23 +279,44 @@ export class BoardStore {
     this.sessions = sessions
     const latest = this.db
       .prepare(
-        'SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind)',
+        "SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind='progress')",
       )
-      .all() as Pick<Post, 'sender' | 'kind' | 'id'>[]
+      .all() as Pick<Message, 'sender' | 'kind' | 'id'>[]
     return { ...board, lastGoalTime, latest }
   }
 
+  // Use the latest explicit assignment from Main on this Board. The address is
+  // checked against the active roster, including after a role limit changes.
+  assigned(role: string, task: string) {
+    const row = this.db
+      .prepare(
+        `SELECT json_extract(payload,'$.detail.receivers') AS ids
+         FROM posts JOIN operations USING(seq)
+         WHERE sender='main' AND kind='message'
+           AND json_extract(payload,'$.detail.task')=?
+           AND json_type(payload,'$.detail.receivers')='array'
+           AND EXISTS (SELECT 1 FROM json_each(payload,'$.detail.receivers')
+                       WHERE value=? OR instr(value,? || '@')=1)
+         ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(task, role, role)
+    if (!row) return
+    const ids = (JSON.parse(String(row.ids)) as unknown[]).filter(
+      (id): id is string => typeof id === 'string' && (id === role || id.startsWith(role + '@')),
+    )
+    if (ids.length === 1) return ids[0]
+  }
+
   /** Resolve replies from this Board's original posts, including those before reentry. */
-  publisher(role: string, task: string, revision?: string) {
+  publisher(role: string, task: string) {
     const authors = this.db
       .prepare(
         `SELECT DISTINCT sender FROM posts JOIN operations USING(seq)
-         WHERE role=? AND kind='collaboration' AND sender!='main'
-           AND json_extract(payload,'$.detail.input.task')=?
-           AND (? IS NULL OR json_extract(payload,'$.detail.input.revision')=?)
+         WHERE role=? AND kind='message' AND sender!='main'
+           AND json_extract(payload,'$.detail.task')=?
          LIMIT 2`,
       )
-      .all(role, task, revision ?? null, revision ?? null)
+      .all(role, task)
     if (authors.length === 1) return String(authors[0]!.sender)
   }
 
@@ -309,16 +326,6 @@ export class BoardStore {
 
   list(options: BoardQuery) {
     return selectPosts(this.db, options).previews()
-  }
-
-  history(after: number) {
-    if (!this.scope) throw new Error('Board history requires a Main Session')
-    const rows = this.db
-      .prepare('SELECT seq,payload FROM operations WHERE seq>? ORDER BY seq LIMIT 31')
-      .all(after)
-    const next = rows.length > 30 ? Number(rows[29]!.seq) : undefined
-    const operations = rows.slice(0, 30).map((row) => operation(row.payload))
-    return { operations, next }
   }
 
   save(members: BoardMember[], operation?: BoardOperation) {

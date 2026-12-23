@@ -1,0 +1,388 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { setImmediate as tick } from 'node:timers/promises'
+import { loadPlaybook, RunnerRegistry, PlaybookRun, guidance } from '../dist/index.js'
+
+async function team(t, work = async () => 'ok', configure = () => {}) {
+  const playbook = await loadPlaybook({
+    name: 'patch-review',
+    source: 'project',
+    directory: 'examples/patch-review',
+  })
+  configure(playbook)
+  const calls = [],
+    notices = [],
+    events = []
+  const run = new PlaybookRun(playbook, 'ship', {
+    runners: new RunnerRegistry(({ metadata: { id } }) => ({
+      async run({ input }) {
+        calls.push({ id, input })
+        run.received(id)
+        return work(id, input)
+      },
+    })),
+    notify: (text) => notices.push(text),
+    observe: (e) => events.push(e),
+    log() {},
+  })
+  t.after(() => run.close())
+  return { run, calls, playbook, events, notices }
+}
+
+test('messages share context across roles and coalesce direct and exact watches', async (t) => {
+  const { run, calls, playbook, notices } = await team(t, undefined, (p) => {
+    p.roles.get('developer').watch = []
+  })
+  assert.equal(playbook.spec, '0.4')
+  assert.doesNotMatch(guidance({ run, id: 'main' }, ''), /playbook_delegate|board_list/)
+  const sent = run.sendMessage('main', {
+    content: 'implement',
+    receivers: ['developer@api', 'developer@api', 'reviewer@one'],
+    topic: 'changes.ready',
+    task: 'csv',
+  })
+  await tick()
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    ['developer@api', 'reviewer@one'],
+  )
+  assert.deepEqual(sent.receivers, ['developer@api', 'reviewer@one'])
+  const note = run.sendMessage('main', {
+    content: 'share only',
+    topic: 'changes.ready.extra',
+    kind: 'progress',
+  })
+  assert.equal(run.readMessage('developer@api', note.id).content, 'share only')
+  const reply = run.sendMessage('developer@api', { content: 'question', replyTo: sent.id })
+  assert.equal(run.readMessage('reviewer@one', sent.id).topic, 'changes.ready')
+  assert.deepEqual(
+    run.board.list('main', { topic: 'changes.ready' }).messages.map((m) => m.id),
+    [sent.id],
+  )
+  assert.equal(reply.task, 'csv')
+  assert.deepEqual(reply.receivers, ['main'])
+  await tick()
+  assert.equal(calls.length, 2)
+  assert.ok(notices.some((n) => n.includes(reply.id)))
+  assert.deepEqual(
+    run.board.list('reviewer@one', { receiver: 'developer@api', task: 'csv' }).messages.map((m) => m.id),
+    [sent.id],
+  )
+  assert.throws(() => run.board.addGoal('developer@api', 'replace'), /Leader/)
+})
+
+test('busy members keep every new reference despite a concurrent read, then return to idle', async (t) => {
+  const gate = Promise.withResolvers()
+  const { run, calls } = await team(t, () => gate.promise)
+  const first = run.sendMessage('main', { content: 'review', topic: 'changes.ready', task: 'one' })
+  await tick()
+  const second = run.sendMessage('main', { content: 'next', topic: 'changes.ready', task: 'one' })
+  const third = run.sendMessage('main', { content: 'also', receivers: ['reviewer'], kind: 'progress' })
+  run.readMessage('reviewer', second.id)
+  assert.equal(run.status().members[1].pending, 2)
+  assert.equal(calls.length, 1)
+  gate.resolve('done')
+  await tick()
+  assert.equal(calls.length, 2)
+  assert.ok(calls[0].input.includes(first.id))
+  for (const m of [second, third]) assert.ok(calls[1].input.includes(m.id))
+  assert.equal(run.board.members('main')[1].phase, 'idle')
+})
+
+test('invalid fanout is atomic and feedback follows the named task owner', async (t) => {
+  const { run, calls, playbook } = await team(t)
+  playbook.config.maxMembers = 3
+  for (const receivers of [
+    ['developer@api', 'unknown'],
+    ['developer@api', 'developer@developer'],
+    ['developer', 'reviewer', 'developer@a', 'developer@b'],
+  ]) {
+    assert.throws(() => run.sendMessage('main', { content: 'bad', receivers }))
+  }
+  assert.equal(run.status().members.length, 1)
+  assert.equal(run.board.list('main').messages.length, 0)
+  for (const name of ['ui', 'api'])
+    run.sendMessage('main', { content: 'make', receivers: ['developer@' + name], task: name })
+  run.sendMessage('main', { content: 'check', receivers: ['reviewer'] })
+  await tick()
+  run.sendMessage('reviewer', { content: 'fix', topic: 'reviews.changes_requested', task: 'api' })
+  await tick()
+  assert.equal(calls.length, 4)
+  assert.equal(calls.at(-1).id, 'developer@api')
+})
+
+test('heartbeat checks only missed originals once and never restarts failed or finished work', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+  const { run, calls } = await team(t, async (id) => {
+    if (id === 'developer@failed') throw Error('interrupted')
+  })
+  const msg = run.sendMessage('main', {
+    content: 'check',
+    receivers: ['developer@failed', 'developer@missed', 'developer@done'],
+  })
+  await tick()
+  run.readMessage('developer@done', msg.id)
+  t.mock.timers.tick(600000)
+  await tick()
+  assert.equal(calls.length, 4)
+  assert.equal(calls.at(-1).id, 'developer@missed')
+  assert.ok(calls.at(-1).input.includes(msg.id))
+  t.mock.timers.tick(3600000)
+  await tick()
+  assert.equal(calls.length, 4)
+})
+
+test('watches work without publishers and reject ambiguous or malformed declarations', async (t) => {
+  const { mkdtemp, writeFile, mkdir, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const directory = await mkdtemp(join(tmpdir(), 'tw-watch-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await mkdir(join(directory, 'roles', 'reader'), { recursive: true })
+  await writeFile(
+    join(directory, 'PLAYBOOK.md'),
+    '---\nspec: "0.4"\nname: news\ndescription: news\nroles: [reader]\n---\nShare news.',
+  )
+  const definition = async (header) => {
+    await writeFile(
+      join(directory, 'roles', 'reader', 'ROLE.md'),
+      '---\ndescription: read\n' + header + '\n---\nRead news.',
+    )
+    return loadPlaybook({ name: 'news', directory, source: 'project' })
+  }
+  const pb = await definition('watch: [news]')
+  assert.deepEqual(pb.roles.get('reader').watch, ['news'])
+  for (const header of ['watch: news', 'watch: [news, news]', 'watch: [" "]'])
+    await assert.rejects(definition(header), /watch/)
+  await assert.rejects(definition('subscribe: [news.new]'), /subscribe/)
+})
+
+test('an explicit member request and a different watched role both run, with no self wake', async (t) => {
+  const { run, calls } = await team(t)
+  run.sendMessage('main', { receivers: ['developer'], content: 'work' })
+  await tick()
+  run.sendMessage('developer', { receivers: ['developer'], content: 'revision', topic: 'changes.ready' })
+  await tick()
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    ['developer', 'reviewer'],
+  )
+  run.sendMessage('main', { receivers: ['developer'], content: 'more', topic: 'changes.ready' })
+  await tick()
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    ['developer', 'reviewer', 'developer', 'reviewer'],
+  )
+})
+
+test('resuming a held direct reply preserves its trigger and task', async (t) => {
+  let relay = false
+  let result
+  const { run, events } = await team(t, async (id) => {
+    if (relay)
+      run.sendMessage(id, {
+        content: 'pass',
+        receivers: [id === 'developer' ? 'reviewer' : 'developer'],
+      })
+    else result = run.sendMessage(id, { content: 'finished' })
+  })
+  run.sendMessage('main', { receivers: ['reviewer'], content: 'join' })
+  await tick()
+  relay = true
+  run.sendMessage('main', { receivers: ['developer'], content: 'start', task: 'export' })
+  await tick()
+  const [held] = run.status().loops
+  assert.ok(held)
+  relay = false
+  run.resolveLoop(held.id, 'resume')
+  await tick()
+  assert.equal(result.task, 'export')
+  const queued = events.findLast((e) => e.type === 'member.queued')
+  assert.equal(queued.trigger.kind, 'direct')
+  assert.equal(queued.trigger.postId, held.postId)
+})
+
+test('message kinds describe shared content and answers reference a stored message', async (t) => {
+  const { run, calls } = await team(t)
+  const post = run.sendMessage('main', { content: 'background' })
+  assert.equal(post.kind, 'message')
+  const original = run.readMessage('main', post.id)
+  assert.equal(original.content, 'background')
+  assert.ok(!('input' in original))
+  assert.ok(!('topic' in original))
+  const invalid = { kind: 'answer', content: 'no', receivers: ['developer@api'] }
+  assert.throws(() => run.sendMessage('main', invalid), /replyTo/)
+  assert.throws(
+    () => run.sendMessage('main', { ...invalid, replyTo: 'missing' }),
+    /Unknown Board message/,
+  )
+  assert.equal(run.status().members.length, 1)
+  assert.equal(run.board.list('main').messages.length, 1)
+  const q = run.sendMessage('main', {
+    kind: 'question',
+    content: 'Which format?',
+    task: 'export',
+    receivers: ['developer@api'],
+  })
+  await tick()
+  assert.equal(calls.length, 1)
+  const answer = run.sendMessage('developer@api', { kind: 'answer', replyTo: q.id, content: 'CSV' })
+  assert.deepEqual(answer.receivers, ['main'])
+  assert.equal(answer.task, 'export')
+  assert.equal(run.readMessage('main', answer.id).replyTo, q.id)
+  for (const m of [q, answer])
+    assert.deepEqual(
+      run.board.list('main', { kind: m.kind }).messages.map((p) => p.id),
+      [m.id],
+    )
+})
+
+test('one stable member gets a fresh backend runner for each queued batch', async (t) => {
+  const playbook = await loadPlaybook({
+    name: 'patch-review',
+    source: 'project',
+    directory: 'examples/patch-review',
+  })
+  const role = playbook.roles.get('developer')
+  const gate = Promise.withResolvers()
+  const members = []
+  const turns = []
+  const executions = []
+  const runners = new RunnerRegistry(() => ({
+    run: async () => {
+      executions.push('native')
+      return 'ok'
+    },
+  }))
+  runners.register('developer', (member) => {
+    members.push(member)
+    return {
+      async run(turn) {
+        turns.push(turn)
+        executions.push(turn.batchId)
+        run.received(member.metadata.id, turn.batchId)
+        if (turn === turns[0]) await gate.promise
+        return 'ok'
+      },
+    }
+  })
+  const run = new PlaybookRun(playbook, 'ship', {
+    runners,
+    notify() {},
+    log() {},
+  })
+  t.after(() => run.close())
+  const send = (content) => run.sendMessage('main', { content, receivers: ['developer@api'] })
+  const first = send('first')
+  await tick()
+  const second = send('second')
+  await tick()
+  assert.equal(members.length, 1)
+  assert.equal(turns.length, 1)
+  gate.resolve()
+  await tick()
+  assert.equal(turns.length, 2)
+  const [a, b] = turns
+  assert.equal(members.length, 2)
+  assert.equal(members[0], members[1])
+  assert.equal(members[0].metadata.identity, 'patch-review/developer/api')
+  assert.equal(members[0].spec.role, role)
+  assert.ok(Object.isFrozen(members[0]))
+  assert.ok(a.input.includes(first.id))
+  assert.ok(!a.input.includes(second.id))
+  assert.ok(!b.input.includes(first.id))
+  assert.ok(a.signal instanceof AbortSignal)
+  assert.equal(b.signal.aborted, false)
+  assert.ok(!('member' in a))
+  assert.notEqual(a.batchId, b.batchId)
+  assert.ok(b.input.includes(second.id))
+  run.sendMessage('main', { receivers: ['reviewer'], content: 'review' })
+  await tick()
+  assert.deepEqual(executions, [a.batchId, b.batchId, 'native'])
+  assert.equal(run.busy, false)
+})
+
+test('read_members separates role capacity from assigned identities and private diagnostics', async (t) => {
+  const { run } = await team(
+    t,
+    async () => 'private result',
+    (p) => {
+      p.config.maxMembers = 2
+      p.roles.get('developer').config.maxMembers = 3
+      p.roles.get('reviewer').config.maxMembers = 0
+    },
+  )
+  const before = run.readMembers('main')
+  assert.equal(before.maxMembers, 2)
+  assert.deepEqual(
+    before.members.map((m) => m.id),
+    ['main'],
+  )
+  assert.deepEqual(
+    before.roles.find((r) => r.id === 'developer'),
+    { id: 'developer', assigned: 0, maxMembers: 3 },
+  )
+  assert.deepEqual(
+    before.roles.find((r) => r.id === 'reviewer'),
+    { id: 'reviewer', assigned: 0, maxMembers: 0 },
+  )
+  const api = 'developer@api'
+  run.sendMessage('main', { receivers: [api], content: 'begin' })
+  const queued = run.readMembers('main')
+  assert.equal(queued.roles.find((r) => r.id === 'developer').assigned, 1)
+  assert.equal(queued.members[1].phase, 'queued')
+  assert.equal(queued.members[1].joinedAt, undefined)
+  assert.equal(queued.members[1].pending, 1)
+  await tick()
+  run.cover('developer', 'No more available capacity')
+  const view = run.readMembers(api)
+  assert.deepEqual(view.roles, queued.roles)
+  assert.equal(view.members[0].role, 'developer')
+  assert.equal(view.members[1].phase, 'idle')
+  assert.ok(view.members[1].joinedAt)
+  assert.equal(view.members[1].pending, 0)
+  assert.equal(run.readMembers('main').members[1].lastResult, 'private result')
+  assert.ok(!('lastResult' in view.members[1]))
+  assert.ok(!('config' in view.members[1]))
+  assert.ok(!('loops' in view))
+})
+
+test('late receipts cannot move the next execution to working', async (t) => {
+  const p = await loadPlaybook({
+    name: 'patch-review',
+    source: 'project',
+    directory: 'examples/patch-review',
+  })
+  const turns = []
+  const run = new PlaybookRun(p, 'receipts', {
+    log() {},
+    notify() {},
+    runners: new RunnerRegistry((member) => ({
+      run(input) {
+        const gate = Promise.withResolvers()
+        turns.push({ member, input, gate })
+        return gate.promise
+      },
+    })),
+  })
+  t.after(() => run.close())
+  const post = () => run.sendMessage('main', { content: 'check', receivers: ['developer'] })
+  post()
+  await tick()
+  post()
+  assert.equal(turns[0].member.status.pending, 1)
+  turns[0].gate.resolve('done')
+  await tick()
+  const { member, input, gate } = turns[1]
+  run.received('developer', turns[0].input.batchId)
+  assert.equal(member.status.current.phase, 'dispatched')
+  assert.equal(member.status.joinedAt, undefined)
+  run.received('developer', input.batchId)
+  const snapshot = member.status
+  assert.equal(snapshot.current.phase, 'working')
+  assert.equal(snapshot.phase, 'running')
+  gate.resolve('done')
+  await tick()
+  assert.equal(member.status.phase, 'idle')
+  assert.equal(snapshot.phase, 'running')
+})

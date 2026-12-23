@@ -26,7 +26,7 @@ export function overview({ groups, label, events, batches, delegation, openTime,
   metrics(
     ['Members', members, 'Joined across Playbooks'],
     ['Open goals', boards.length ? goals.length : '—', boards.length + ' saved Boards'],
-    ['Messages', groups.reduce((n, g) => n + g.posts.length, 0), 'Progress and collaboration'],
+    ['Messages', groups.reduce((n, g) => n + g.posts.length, 0), 'Shared messages'],
     [
       'Dispatches',
       recorded ? batches.length : '—',
@@ -54,7 +54,7 @@ export function overview({ groups, label, events, batches, delegation, openTime,
     panel(
       'Delegation',
       table(
-        ['Playbook', 'Role', 'Direct assignments', 'Subscription wakeups', 'Main coverage · duration'],
+        ['Playbook', 'Role', 'Direct messages', 'Watch wakeups', 'Main coverage · duration'],
         delegation.map((r) => {
           const counts = recordedPlaybooks.has(r.playbook)
             ? [r.assignments, r.subscriptions]
@@ -100,7 +100,7 @@ export function overview({ groups, label, events, batches, delegation, openTime,
         written ? button(String(written), () => openBoard(g, '', p.id), 'count') : 0,
         g.posts.filter((e) => e.readers.includes(p.id)).length,
         work.length ? duration(work.reduce((a, b) => a + b.workMs, 0)) : '—',
-        p.state ??
+        p.phase ??
           active?.fault ??
           (active?.inFlight ? 'Unfinished' : p.dispatched ? 'Recorded' : 'Declared'),
       ]
@@ -133,10 +133,10 @@ export function overview({ groups, label, events, batches, delegation, openTime,
     panel(
       'Paused chains',
       table(
-        ['From', 'Topic', 'To', 'Repetitions', 'Depth', 'Post', 'Loop'],
+        ['From', 'Key', 'To', 'Repetitions', 'Depth', 'Post', 'Loop'],
         loops.map(({ g, loop }) => [
           role(label(g, loop.from)),
-          loop.topic,
+          loop.topic ?? '—',
           role(label(g, loop.to)),
           loop.repetitions,
           loop.depth,
@@ -166,9 +166,9 @@ export function overview({ groups, label, events, batches, delegation, openTime,
     panel(
       'Dispatch sources',
       table(
-        ['Assignments', 'Subscriptions', 'Answers', 'Mixed', 'Unknown'],
+        ['Direct messages', 'Watches', 'Heartbeats', 'Mixed', 'Unknown'],
         [
-          ['assignment', 'subscription', 'answer', 'mixed', 'unknown'].map(
+          ['direct', 'subscription', 'heartbeat', 'mixed', 'unknown'].map(
             (k) => batches.filter((b) => b.source === k).length,
           ),
         ],
@@ -199,13 +199,11 @@ export function overview({ groups, label, events, batches, delegation, openTime,
   panel(
     'Observation coverage',
     table(
-      ['Playbook', 'Board', 'Recorded activations', 'Questions raised', 'Pending questions'],
+      ['Playbook', 'Board', 'Recorded activations'],
       groups.map((g) => [
         g.playbook,
         g.board ? button('Open Board →', () => openBoard(g)) : 'Unavailable',
         g.runs.length,
-        g.runs.length ? g.events.filter((e) => e.type === 'question.raised').length : '—',
-        g.active?.openQuestions ?? '—',
       ]),
     ),
     small(
@@ -273,31 +271,28 @@ function routes(r, events, posts, board) {
   if (board) {
     for (const p of posts) {
       const ref = { postId: p.postId, time: p.time }
-      add(p.role, p.topic, 'Published', ref)
-      for (const reader of p.readers) add(p.topic, reader, 'Read', ref)
+      add(p.role, p.topic ?? 'No topic', 'Published', ref)
+      for (const reader of p.readers) add(p.topic ?? 'No topic', reader, 'Read', ref)
       for (const b of p.batches)
-        add(p.topic, b.role, b.steeredAt ? 'Steered' : 'Dispatched', {
+        add(p.topic ?? 'No topic', b.role, 'Dispatched', {
           ...ref,
-          time: b.steeredAt ?? ref.time,
           batchId: b.batchId,
         })
     }
     for (const member of r.runs.at(-1)?.roles ?? [])
-      for (const topic of member.subscribe) add(topic, member.id, 'Declared', { topic })
+      for (const topic of member.watch) add(topic, member.id, 'Declared', { topic })
   } else {
     const main = r.main
     for (const b of r.batches)
       for (const t of b.triggers)
         add(
-          t.by ?? main,
+          t.kind === 'heartbeat' ? 'Heartbeat' : (t.by ?? main),
           b.role,
-          t.steeredAt ? t.kind + ' (steered)' : t.kind,
-          { ...t, batchId: b.batchId, time: t.steeredAt ?? b.started },
+          t.kind,
+          { ...t, batchId: b.batchId, time: b.started },
           t.topic,
         )
     for (const e of events) {
-      if (e.type === 'question.raised')
-        add(e.role, main, 'question', { time: e.time, questionId: e.questionId })
       if (e.type === 'leader.action')
         add(main, e.role, e.action, { time: e.time, batchId: e.batchId, event: e.id })
       if (e.type === 'user.input') add('Human', main, 'input', { time: e.time, event: e.id })
@@ -313,7 +308,8 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
   const topics = new Map()
   const all = modes.map((_, i) =>
     groups.flatMap((g) => {
-      for (const p of g.posts) topics.set(label(g, p.topic), { group: g, topic: p.topic })
+      for (const p of g.posts)
+        topics.set(label(g, p.topic ?? 'No topic'), { group: g, topic: p.topic, postId: p.id })
       return routes(g, g.events, g.posts, i).map((e) => ({
         ...e,
         group: g,
@@ -347,7 +343,7 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
     small(
       boardMode
         ? 'Publishers → topics → participants. Dashed lines show declared subscriptions. Reads include lists and searches.'
-        : 'Solid lines show runtime handoffs and questions. Dashed lines show native coordination or prompt submissions.',
+        : 'Solid lines show message handoffs. Dashed lines show native coordination or prompt submissions.',
     ),
   )
   if (!edges.length) {
@@ -393,13 +389,13 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
     for (const t of e.traces) {
       const links = el('div', 'row foot', small(t.time ? date(t.time) : 'Playbook definition'))
       const topic = t.topic ?? e.topic
-      if (t.postId || e.group.posts.some((p) => p.topic === topic))
+      if (t.postId || e.group.posts.some((p) => (p.topic ?? 'No topic') === topic))
         links.append(
           button(t.postId ? 'Post ' + short(t.postId) : topic, () =>
             openBoard(e.group, t.postId ?? '', undefined, t.postId ? undefined : topic),
           ),
         )
-      const id = t.event ?? t.batchId ?? t.questionId
+      const id = t.event ?? t.batchId
       if (id) links.append(button('Timeline →', () => openTime(e.group, id)))
       row.append(links)
     }
@@ -433,7 +429,10 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
       )
       interactive(rect, declaredOnly ? id + ' · No recorded posts' : id, () => {
         if (!topic) return openTime(null, '', id)
-        if (!declaredOnly) return openBoard(topics.get(id).group, '', undefined, topics.get(id).topic)
+        if (!declaredOnly) {
+          const item = topics.get(id)
+          return openBoard(item.group, item.topic ? '' : item.postId, undefined, item.topic)
+        }
         const row = declarations.get(id)
         row.open = true
         row.scrollIntoView({ block: 'nearest' })
@@ -456,9 +455,12 @@ function eventSummary(e) {
   }
   if (e.type === 'user.input') return humanPreview(e)
   if (e.loopId)
-    return [e.from + ' → ' + e.to, e.topic, e.repetitions + ' repetitions', 'depth ' + e.depth].join(
-      ' · ',
-    )
+    return [
+      e.from + ' → ' + e.to,
+      e.topic ?? 'direct',
+      e.repetitions + ' repetitions',
+      'depth ' + e.depth,
+    ].join(' · ')
   if (e.action) return '→ ' + e.role + ' · ' + e.action
   return e.topic ?? e.reason ?? short(e.batchId) ?? ''
 }
@@ -471,10 +473,7 @@ function humanPreview(e) {
 
 function actor(e, main) {
   if (e.type === 'user.input') return 'Human'
-  if (
-    ['leader.action', 'question.answered', 'main.cover', 'loop.resumed', 'loop.stopped'].includes(e.type)
-  )
-    return main
+  if (['leader.action', 'main.cover', 'loop.resumed', 'loop.stopped'].includes(e.type)) return main
   return e.operation?.member ?? e.role ?? e.from ?? main
 }
 // @spec An unfinished phase ends at the last observation, even after the process exits.
@@ -676,9 +675,6 @@ export function activityLanes({ participants, events, visible, who, start, end, 
     ['board.published', 'point'],
     ['playbook.activated', 'point'],
     ['playbook.closed', 'point'],
-    ['question.raised', 'point'],
-    ['question.answered', 'point'],
-    ['member.steered', 'point'],
     ['member.failed', 'error'],
     ['member.heartbeat', 'heartbeat'],
     ['main.cover', 'point'],
@@ -792,7 +788,7 @@ export function timeline({
   const box = panel('Event timeline')
   const related = focus?.b
   const fault = lanes.faults.get(related?.batchId)
-  const references = new Set(related?.triggers.flatMap((t) => [t.postId, t.questionId]).filter(Boolean))
+  const references = new Set(related?.triggers.flatMap((t) => t.postIds ?? [t.postId]).filter(Boolean))
   const queue = new Set(
     events.flatMap((e) => (related && e.batchId === related.batchId ? (e.queueIds ?? []) : [])),
   )
@@ -804,12 +800,11 @@ export function timeline({
       (match(e) ||
         (fault && e.faultId === fault.faultId) ||
         references.has(e.postId) ||
-        references.has(e.questionId) ||
         queue.has(e.queueId)),
   )
   if (!selected.length) box.append(small('No matching events.'))
   for (const e of selected) {
-    const ids = e.postIds ?? [e.postId ?? e.trigger?.postId].filter(Boolean)
+    const ids = e.postIds ?? e.trigger?.postIds ?? [e.postId ?? e.trigger?.postId].filter(Boolean)
     const row = detail(
       e.id,
       [el('time', '', date(e.time)), role(who(e)), e.type, small(eventSummary(e))],
@@ -928,7 +923,7 @@ function activityChart(
       e.type === 'user.input'
         ? humanPreview(e)
         : e.loopId
-          ? e.type + ' · ' + e.topic
+          ? e.type + ' · ' + (e.topic ?? e.kind)
           : e.type === 'main.cover'
             ? coverSummary(e)
             : (e.action ?? e.topic ?? e.reason ?? e.type)

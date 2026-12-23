@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
+  RunnerRegistry,
   PlaybookRun,
   loadPlaybook,
   readBoard,
@@ -35,9 +36,11 @@ afterEach(() => {
 const host = {
   log() {},
   notify() {},
-  async run() {
-    throw Error('Unexpected dispatch')
-  },
+  runners: new RunnerRegistry(() => ({
+    async run() {
+      throw Error('Unexpected dispatch')
+    },
+  })),
 }
 const snapshot = () => readBoard(scope.harness, scope.session, playbook.name)
 
@@ -45,21 +48,24 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   const deliveries = []
   const runtime = {
     ...host,
-    async run(_role, _input, _signal, _batch, id) {
-      deliveries.push(id)
-      run.received(id)
-      return 'private result'
-    },
+    runners: new RunnerRegistry(({ metadata: { id } }) => ({
+      async run() {
+        deliveries.push(id)
+        run.received(id)
+        return 'private result'
+      },
+    })),
   }
   let run = new PlaybookRun(playbook, 'Check dates', runtime, scope)
   const first = run.id
-  const developer = run.delegate('developer', 'private assignment', 'api')
+  const developer = run.sendMessage('main', { content: 'shared request', receivers: ['developer@api'] })
+    .receivers[0]
   await tick()
-  run.board.publish(developer, 'submit-change', { text: 'Tests passed' })
+  run.sendMessage(developer, { topic: 'changes.ready', content: 'Tests passed' })
   await tick()
   assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
   run.board.report(developer, 'Check historic dates')
-  run.ask(developer, 'private question')
+  run.sendMessage(developer, { content: 'shared question', receivers: ['main'] })
   assert.throws(() => run.cover('reviewer', ' '), /reason/)
   assert.ok(!snapshot().history.some((op) => op.action === 'cover'))
   run.cover('reviewer', '  Backend unavailable token=private  ')
@@ -78,13 +84,12 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     await tick()
     assert.notEqual(run.id, first)
     assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
-    assert.deepEqual(run.status().questions, {})
     const [main, api] = run.board.members('main')
     assert.equal(main.role, 'leader')
     assert.equal(api.identity, 'patch-review/developer/api')
     assert.deepEqual(snapshot().members[1], previous.members[1])
     assert.ok(api.lastWakeAt)
-    assert.match(run.newSessionPrompt(developer, 'Continue'), /latest collaboration post/)
+    assert.match(run.newSessionPrompt(developer, 'Continue'), /read_messages/)
     assert.deepEqual(
       run.board.goals('main').map((g) => g.text),
       ['Check offsets'],
@@ -92,7 +97,7 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     run.board.read('main', previous.messages[0].id)
     const current = snapshot()
     assert.deepEqual(current.messages, previous.messages)
-    assert.equal(current.messages.length, 3)
+    assert.equal(current.messages.length, 5)
     assert.deepEqual(current.history.find((op) => op.action === 'complete').detail, goal)
     const cover = current.history.find((op) => op.action === 'cover')
     assert.equal(cover.identity, main.identity)
@@ -100,16 +105,11 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     assert.equal(current.history.at(-1).activationId, run.id)
     assert.equal(current.history.at(-1).action, 'read')
     assert.doesNotMatch(JSON.stringify(current), /private|Late post/)
-    assert.throws(() => run.history('unknown'))
-    assert.throws(() => run.history(developer, -1))
-    for (let i = 0; i < 31; i++) run.board.goals(developer)
-    const firstPage = run.history(developer)
-    assert.ok(firstPage.next)
-    const secondPage = run.history(developer, firstPage.next)
-    assert.equal(secondPage.next, undefined)
-    assert.deepEqual([...firstPage.operations, ...secondPage.operations], snapshot().history)
     assert.deepEqual(snapshot().members, current.members)
-    assert.equal(run.delegate('developer', 'Follow up', 'api'), developer)
+    assert.equal(
+      run.sendMessage('main', { content: 'Follow up', receivers: ['developer@api'] }).receivers[0],
+      developer,
+    )
     await tick()
     assert.equal(deliveries.at(-1), developer)
   } finally {
@@ -257,17 +257,20 @@ test('pages retain sender and acting role across activation and omit unrelated b
     'Check reports',
     {
       ...host,
-      async run(_role, _input, _signal, _batch, id) {
-        run.received(id)
-        return 'ok'
-      },
+      runners: new RunnerRegistry(({ metadata: { id } }) => ({
+        async run() {
+          run.received(id)
+          return 'ok'
+        },
+      })),
     },
     scope,
   )
-  const api = run.delegate('developer', 'Check API', 'api')
+  const api = run.sendMessage('main', { content: 'Check API', receivers: ['developer@api'] })
+    .receivers[0]
   await tick()
   const older = run.board.report(api, 'unrelated-payload-' + 'x'.repeat(100000))
-  const patch = run.board.publish(api, 'submit-change', { text: 'Checked patch' })
+  const candidate = run.sendMessage(api, { topic: 'changes.ready', content: 'Checked patch' })
   await tick()
   run.cover('developer', 'Member unavailable')
   const covered = run.board.report('main', 'Checked locally')
@@ -276,10 +279,13 @@ test('pages retain sender and acting role across activation and omit unrelated b
   run.close()
   const args = [scope.harness, scope.session, playbook.name]
   const all = snapshot()
-  assert.deepEqual(all.messages, [older, patch, covered, leader])
+  const [request, , patch] = all.messages
+  assert.equal(patch.id, candidate.id)
+  assert.deepEqual(all.messages, [request, older, patch, covered, leader])
   assert.deepEqual(
     all.messages.map((p) => [p.sender, p.role]),
     [
+      ['main', 'leader'],
       [api, 'developer'],
       [api, 'developer'],
       ['main', 'developer'],
@@ -293,32 +299,29 @@ test('pages retain sender and acting role across activation and omit unrelated b
   })
   run = new PlaybookRun(playbook, 'Check reports', host, scope)
   try {
-    assert.deepEqual(readBoardCounts(...args), { members: 3, goals: 1, messages: 4 })
+    assert.deepEqual(readBoardCounts(...args), { members: 3, goals: 1, messages: 5 })
     const activity = readBoardActivity(...args)
     assert.ok(!('messages' in activity))
     assert.deepEqual(
       activity.history.filter((op) => op.action === 'publish').map((op) => op.detail),
-      all.messages.map(({ input, ...metadata }) => metadata),
+      all.messages.map(({ content, ...metadata }) => metadata),
     )
     const filter = { role: 'developer', query: 'checked', limit: 1 }
     const newest = page(filter)
     assert.deepEqual(newest.messages, [covered])
     assert.equal(newest.before, covered.id)
     assert.equal(newest.after, undefined)
-    assert.equal(newest.total, 4)
+    assert.equal(newest.total, 5)
     assert.equal(newest.matched, 2)
     assert.deepEqual(newest.senders, [api, 'main'])
     assert.deepEqual(newest.roles, ['developer', 'leader'])
-    assert.deepEqual(newest.topics, ['changes.ready', 'progress'])
+    assert.deepEqual(newest.topics, ['changes.ready'])
     const previous = page({ ...filter, before: newest.before })
     assert.deepEqual(previous.messages, [patch])
     assert.equal(previous.before, undefined)
     assert.equal(previous.after, patch.id)
     assert.deepEqual(page({ ...filter, after: previous.after }).messages, [covered])
-    assert.deepEqual(
-      page({ sender: 'main', role: 'developer', kind: 'progress', topic: 'progress' }).messages,
-      [covered],
-    )
+    assert.deepEqual(page({ sender: 'main', role: 'developer', kind: 'progress' }).messages, [covered])
     assert.deepEqual(page({ query: patch.id }).messages, [patch])
     assert.deepEqual(page({ sender: api, role: 'leader' }).messages, [])
     assert.deepEqual(
@@ -364,11 +367,11 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
       '--input-type=module',
       '-e',
       `
-    import {loadPlaybook,PlaybookRun} from '${new URL('../dist/index.js', import.meta.url).href}'
+    import {loadPlaybook,PlaybookRun,RunnerRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
     const pb = await loadPlaybook(${JSON.stringify(definition)})
     pb.roles.get('developer').config={harness:'codex',model:'test'}
-    const run = new PlaybookRun(pb,'Original',{cwd:'/project',log(){},notify(){},async run(){}},${JSON.stringify(scope)})
-    for (const name of ['api','ui']) run.bound(run.delegate('developer','old task',name),'acp','private-'+name)
+    const run = new PlaybookRun(pb,'Original',{cwd:'/project',log(){},notify(){},runners:new RunnerRegistry(()=>({run: async()=>{}}))},${JSON.stringify(scope)})
+    for (const name of ['api','ui']) run.bound(run.sendMessage('main',{content:'old task',receivers:['developer@'+name]}).receivers[0],'acp','private-'+name)
     process.exit(0)
   `,
     ],
@@ -388,7 +391,7 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
     run.close()
   }
   const other = open('codex', 'test', '/project', 'other')
-  other.delegate('developer', 'new task', 'api')
+  other.sendMessage('main', { content: 'new task', receivers: ['developer@api'] }).receivers[0]
   assert.equal(other.previousSession(id, 'acp'), undefined)
   other.close()
   let run = open()
@@ -405,4 +408,32 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
   assert.equal(run.previousSession(id, 'acp'), 'replacement')
   assert.equal(run.previousSession('developer@ui', 'acp'), 'private-ui')
   run.close()
+})
+
+test('a reserved member is visible immediately but never restored before joining', async () => {
+  const run = new PlaybookRun(playbook, 'assign', host, scope)
+  const post = run.sendMessage('main', { content: 'not started', receivers: ['developer@api'] })
+  const live = snapshot().members[1]
+  assert.equal(live.id, 'developer@api')
+  assert.equal(live.phase, 'queued')
+  assert.equal(live.joinedAt, undefined)
+  run.close()
+  assert.deepEqual(
+    snapshot().members.map((m) => m.id),
+    ['main'],
+  )
+  const next = new PlaybookRun(playbook, 'assign', host, scope)
+  try {
+    const view = next.readMembers('main')
+    assert.deepEqual(
+      view.members.map((m) => m.id),
+      ['main'],
+    )
+    assert.equal(view.roles.find((r) => r.id === 'developer').assigned, 0)
+    assert.equal(next.readMessage('main', post.id).content, 'not started')
+    await tick()
+    assert.equal(next.busy, false)
+  } finally {
+    next.close()
+  }
 })

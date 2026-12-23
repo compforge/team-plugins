@@ -1,0 +1,90 @@
+import { messageKinds, type Seat } from '@compforge/teamwork'
+import { z } from 'zod'
+
+const str = z.string().min(1)
+const opt = str.optional()
+const kind = z.enum(messageKinds).optional()
+
+// One schema and handler per operation for MCP and DSH. Identity always comes from the binding.
+function tool<S extends z.ZodRawShape>(
+  name: string,
+  description: string,
+  shape: S,
+  invoke: (seat: Seat, args: z.infer<z.ZodObject<S>>) => object,
+) {
+  const inputSchema = z.strictObject(shape)
+  return {
+    name,
+    description,
+    inputSchema,
+    call: (seat: Seat, input: unknown) => {
+      return invoke(seat, inputSchema.parse(input))
+    },
+  }
+}
+
+export const messageTools = [
+  tool(
+    'post_message',
+    'Post a message to the shared Board. Every member can read it. Address member IDs or supply a watched topic to request work. Only main can start new members (role or role@name). kind defaults to message. Use question for a question, answer with replyTo for a response, or progress for an update. A reply defaults to the original sender. For quiet progress omit receivers, topic and replyTo.',
+    {
+      content: str,
+      kind,
+      topic: opt,
+      receivers: z.array(str).optional(),
+      task: opt,
+      replyTo: opt,
+    },
+    ({ run, id }, args) => ({ message: run.sendMessage(id, args) }),
+  ),
+  tool(
+    'read_messages',
+    'Read full shared messages by ids, or list chronological previews with optional filters and substring query. Use before or after for another page. Reads never consume work.',
+    {
+      ids: z.array(str).min(1).max(50).optional(),
+      kind,
+      topic: opt,
+      sender: opt,
+      receiver: opt,
+      task: opt,
+      role: opt,
+      query: opt,
+      before: opt,
+      after: opt,
+      limit: z.number().int().min(1).max(50).optional(),
+    },
+    ({ run, id }, { ids, ...filters }) => {
+      if (ids) {
+        if (Object.keys(filters).length) throw new Error('Use ids alone')
+        return { messages: ids.map((message) => run.readMessage(id, message)) }
+      }
+      return run.board.list(id, filters)
+    },
+  ),
+  tool(
+    'read_members',
+    'Read role capacity and all registered members, including queued work. Main also receives results, faults and held loops.',
+    {},
+    ({ run, id }) => run.readMembers(id),
+  ),
+  tool('read_goals', 'Read open goals in creation order.', {}, ({ run, id }) => ({
+    goals: run.board.goals(id),
+  })),
+  tool(
+    'write_goal',
+    'Leader only. Add a goal or complete one by copying text and createdAt from read_goals. Neither wakes members.',
+    {
+      action: z.enum(['add', 'complete']),
+      text: str,
+      createdAt: opt,
+    },
+    ({ run, id }, { action, text, createdAt }) => {
+      if (action === 'complete') {
+        if (!createdAt) throw new Error('Copy createdAt from read_goals')
+        return { goal: run.board.completeGoal(id, { text, createdAt }) }
+      }
+      if (createdAt) throw new Error('Only complete takes createdAt')
+      return { goal: run.board.addGoal(id, text) }
+    },
+  ),
+]

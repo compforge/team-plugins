@@ -1,11 +1,14 @@
-import { memberState, type BoardMember } from '../board/index.js'
-import { identity } from '../board/store.js'
+import type { BoardMember } from '../board/index.js'
+import { memberActivity, identity } from '../runtime/member.js'
 import type { FaultReason, Observation, PlaybookEvent, Trigger } from './events.js'
 
 type Queued = Extract<PlaybookEvent, { type: 'member.queued' }>
 type Loop = Omit<Extract<Observation, { loopId: string }>, 'type' | 'loopId'> & { id: string }
 type RecordedMember = BoardMember & { latestProgress?: string }
-type Membership = Omit<RecordedMember, 'id' | 'name' | 'role' | 'state' | 'identity'>
+type Membership = Omit<
+  RecordedMember,
+  'id' | 'name' | 'role' | 'phase' | 'pending' | 'current' | 'identity'
+>
 
 interface Batch {
   role: string
@@ -19,7 +22,7 @@ interface Batch {
   pickupMs?: number
   workMs?: number
   outcome?: 'completed' | 'failed'
-  triggers: (Trigger & { steeredAt?: string })[]
+  triggers: Trigger[]
   source: Trigger['kind'] | 'mixed' | 'unknown'
 }
 const elapsed = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from))
@@ -68,7 +71,6 @@ export function summarize(events: PlaybookEvent[]) {
     const goals: { text?: string; createdAt: string }[] = []
     const pending = new Map<string, Queued>()
     const byId = new Map<string, Batch>()
-    const questions = new Set<string>()
     const faults = new Map<string, FaultReason>()
     const bindings = new Map<string, { backend: string; session?: string }>()
     const coordination = { inputs: 0, messages: 0, followups: 0, interrupts: 0 }
@@ -76,7 +78,8 @@ export function summarize(events: PlaybookEvent[]) {
       closed: string | undefined
     for (const e of group) {
       if (e.type === 'member.bound' || e.type === 'member.received') {
-        const member = membership.get(e.role) ?? { joinedAt: e.time }
+        const member = membership.get(e.role) ?? {}
+        member.joinedAt ??= e.time
         if (e.type === 'member.received') {
           member.lastWakeAt = e.time
           member.lastActiveAt = e.time
@@ -89,7 +92,6 @@ export function summarize(events: PlaybookEvent[]) {
         (e.type === 'member.progress' ||
           e.type === 'member.completed' ||
           e.type === 'member.failed' ||
-          e.type === 'question.raised' ||
           (e.type !== 'board.read' && e.type.startsWith('board.')))
       )
         member.lastActiveAt = e.time
@@ -99,10 +101,6 @@ export function summarize(events: PlaybookEvent[]) {
           mainRole = e.role
           if (mainRole !== 'leader')
             covers.push({ role: e.role, reason: e.reason, started: e.time, durationMs: 0 })
-          break
-        case 'board.goals':
-          goals.length = 0
-          for (const text of e.input ?? []) goals.push({ text, createdAt: e.time })
           break
         case 'board.goal_completed':
           goals.splice(e.index, 1)
@@ -119,6 +117,7 @@ export function summarize(events: PlaybookEvent[]) {
           if (e.action === 'interrupt') coordination.interrupts++
           break
         case 'member.created': {
+          membership.set(e.role, {})
           const definition = definitions.get(e.definition)
           if (e.first) participants.delete(e.definition)
           participants.set(e.role, {
@@ -126,7 +125,7 @@ export function summarize(events: PlaybookEvent[]) {
             id: e.role,
             name: e.name ?? e.role.slice(e.definition.length + 1),
             role: e.definition,
-            subscribe: e.first && definition ? definition.subscribe : [],
+            watch: e.first && definition ? definition.watch : [],
           })
           break
         }
@@ -155,25 +154,17 @@ export function summarize(events: PlaybookEvent[]) {
           break
         }
         case 'member.queued': {
-          // Count each input once, including pending and steered work, regardless of batch boundaries.
+          // Count each input once, including pending work, regardless of batch boundaries.
           const role = participants.get(e.role)?.role ?? e.role?.split('@', 1)[0] ?? 'Unknown'
-          if (e.trigger?.kind === 'assignment') activity(role).assignments++
+          if (e.trigger?.kind === 'direct') activity(role).assignments++
           if (e.trigger?.kind === 'subscription') activity(role).subscriptions++
           pending.set(e.queueId, e)
           break
         }
-        case 'member.steered':
         case 'member.dispatched': {
           const inputs = e.queueIds.map((id) => pending.get(id)).filter((x) => x !== undefined)
           for (const id of e.queueIds) pending.delete(id)
           const triggers = inputs.map((i) => i.trigger).filter(Boolean)
-          if (e.type === 'member.steered') {
-            // Late inputs belong to the open batch and leave its original source and latency intact.
-            const batch = byId.get(e.batchId)
-            if (batch)
-              for (const trigger of triggers) batch.triggers.push({ ...trigger, steeredAt: e.time })
-            break
-          }
           const kinds = new Set(triggers.map((t) => t.kind))
           const source =
             triggers.length !== e.queueIds.length
@@ -213,19 +204,10 @@ export function summarize(events: PlaybookEvent[]) {
           posts++
           if (e.kind === 'progress' && member) {
             member.lastProgressAt = e.time
-            const input = e.input
-            if (input && typeof input === 'object' && 'text' in input && typeof input.text === 'string')
-              member.latestProgress = input.text
-            else delete member.latestProgress
+            member.latestProgress = e.input?.content
             const batch = e.batchId && byId.get(e.batchId)
             if (batch) batch.progressAt = e.time
           }
-          break
-        case 'question.raised':
-          questions.add(e.questionId)
-          break
-        case 'question.answered':
-          questions.delete(e.questionId)
           break
         case 'loop.paused': {
           const { loopId, from, to, topic, postId, repetitions, depth } = e
@@ -265,7 +247,15 @@ export function summarize(events: PlaybookEvent[]) {
           lastProgressAt: member.lastProgressAt,
           lastHeartbeatAt: member.lastHeartbeatAt,
           ...(member.latestProgress !== undefined && { latestProgress: member.latestProgress }),
-          state: memberState({ fault, running: !!active, receivedAt: active?.received, queue }),
+          ...memberActivity(
+            queue.length,
+            !!fault,
+            active && {
+              batchId: active.batchId,
+              receivedAt: active.received,
+              progressAt: active.progressAt,
+            },
+          ),
         })
       }
       return {
@@ -303,7 +293,6 @@ export function summarize(events: PlaybookEvent[]) {
       goals,
       posts,
       coordination: Object.values(coordination).some(Boolean) ? coordination : undefined,
-      openQuestions: questions.size,
       queued: pending.size,
       roles,
       batches,

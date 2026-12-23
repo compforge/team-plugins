@@ -1,32 +1,14 @@
 import { PlaybookError } from '../errors.js'
-import { randomUUID } from 'node:crypto'
+import { createMessage, type Message, type MessageInput } from './message.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
 import type { BoardStore } from './store.js'
 import type { BoardQuery } from './messages.js'
 import type { Observation } from '../observation/events.js'
 
-export function memberState(member: {
-  fault?: unknown
-  running: boolean
-  receivedAt?: string
-  queue: readonly unknown[]
-}) {
-  if (member.fault) return 'faulted'
-  if (member.running) return member.receivedAt ? 'working' : 'dispatched'
-  return member.queue.length ? 'queued' : 'idle'
-}
+import type { MemberMetadata, MemberStatus } from '../runtime/member.js'
 
-export interface BoardMember {
-  identity: string
-  id: string
-  name: string
+export interface BoardMember extends MemberMetadata, Omit<MemberStatus, 'fault'> {
   role: string
-  state: ReturnType<typeof memberState>
-  joinedAt: string
-  lastWakeAt?: string
-  lastActiveAt?: string
-  lastProgressAt?: string
-  lastHeartbeatAt?: string
 }
 
 export interface Goal {
@@ -34,14 +16,9 @@ export interface Goal {
   createdAt: string
 }
 
-export interface Post {
-  kind: 'progress' | 'collaboration'
-  createdAt: string
-  id: string
-  topic: string
-  sender: string
-  role: string
-  input: unknown
+// A publication is visible to readers before any recipient can run.
+export interface MessageRouter {
+  plan(message: Message): { subscribers: string[]; deliver(): void }
 }
 
 /**
@@ -53,44 +30,36 @@ export class Board {
   readonly maxGoals: number
   private readonly openGoals: Goal[] = []
   private lastGoalTime = -1
-  private readonly topics = new Map<string, Set<Role>>()
   constructor(
     playbook: Playbook,
     private store: BoardStore,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
-    private subscriber: (role: Role, post?: Post) => string | undefined,
-    private reserveSubscribers: (missing: Role[]) => void,
-    private deliver: (id: string, post: Post, roles: string[]) => void,
+    private router: MessageRouter,
     private record: (
       event: Extract<
         Observation,
         { type: 'board.published' | 'board.read' | 'board.goal_added' | 'board.goal_completed' }
       >,
       time?: string,
-      detail?: Goal | Post,
+      detail?: Goal | Message,
     ) => void,
   ) {
     this.maxGoals = playbook.config.maxGoals ?? 5
-    const roles = [playbook.leader, ...playbook.roles.values()]
-    for (const role of roles)
-      for (const writer of role.writers.values()) this.topics.set(writer.topic, new Set())
-    for (const role of roles) for (const topic of role.subscribe) this.topics.get(topic)!.add(role)
   }
 
-  members(id: string) {
+  reviewMembers(id: string) {
     this.role(id)
     this.record({ type: 'board.read', role: id, via: 'members', postIds: [] })
+  }
+  members(id: string) {
+    this.reviewMembers(id)
     return this.roster()
   }
 
   restore(saved: { goals: Goal[]; lastGoalTime: number }) {
     this.openGoals.push(...saved.goals)
     this.lastGoalTime = saved.lastGoalTime
-  }
-
-  get hasGoals() {
-    return this.openGoals.length > 0
   }
 
   goals(id: string) {
@@ -127,67 +96,29 @@ export class Board {
     return completed
   }
 
-  publish(id: string, name: string, input: unknown) {
-    const role = this.role(id)
-    const tool = role.writers.get(name)
-    if (!tool) throw new Error(id + ' cannot write with ' + name)
-    if (!tool.validate(input)) {
-      const issue = tool.validate.errors?.[0]
-      throw new Error(
-        name + ' ' + (issue?.instancePath ?? '') + ' ' + (issue?.message ?? 'invalid input'),
-      )
-    }
-    const post = this.post(id, role, 'collaboration', tool.topic, input)
-    const roles = [...this.topics.get(post.topic)!]
-    this.reserveSubscribers(roles.filter((role) => !this.subscriber(role)))
-    // A Leader can receive the same post on behalf of several roles, excluding only the authoring role.
-    const recipients = new Map<string, string[]>()
-    for (const target of roles) {
-      const recipient = this.subscriber(target, post) ?? 'main'
-      if (recipient === id && target === role) continue
-      const matches = recipients.get(recipient) ?? []
-      matches.push(target.id)
-      recipients.set(recipient, matches)
-    }
-    this.append(post, [...recipients.keys()])
-    for (const [recipient, roles] of recipients) this.deliver(recipient, post, roles)
-    return structuredClone(post)
-  }
-
-  /** @spec A progress report is readable by all members and never routed to topic subscribers. */
-  report(id: string, text: string) {
-    const post = this.post(id, this.role(id), 'progress', 'progress', { text: required(text, 'text') })
-    this.append(post, [])
-    return structuredClone(post)
-  }
-
-  private post(id: string, role: Role, kind: Post['kind'], topic: string, input: unknown): Post {
-    return {
-      id: randomUUID(),
-      sender: id,
-      role: role.id,
-      kind,
-      createdAt: new Date().toISOString(),
-      topic,
-      input: structuredClone(input),
-    }
-  }
-
-  private append(post: Post, subscribers: string[]) {
+  publish(id: string, input: MessageInput, activeTask?: string) {
+    const message = createMessage(id, this.role(id).id, input, (ref) => this.store.read(ref), activeTask)
+    const { subscribers, deliver } = this.router.plan(message)
     this.record(
       {
         type: 'board.published',
-        kind: post.kind,
-        role: post.sender,
-        asRole: post.sender === 'main' && post.role !== 'leader' ? post.role : undefined,
-        postId: post.id,
-        topic: post.topic,
-        input: post.input,
+        kind: message.kind,
+        role: id,
+        asRole: id === 'main' && message.role !== 'leader' ? message.role : undefined,
+        postId: message.id,
+        topic: message.topic,
+        input: message,
         subscribers,
       },
-      post.createdAt,
-      post,
+      message.createdAt,
+      message,
     )
+    deliver()
+    return message
+  }
+
+  report(id: string, text: string) {
+    return this.publish(id, { kind: 'progress', content: text })
   }
 
   read(id: string, message: string) {
@@ -197,15 +128,6 @@ export class Board {
     return post
   }
 
-  subscriptions(id: string) {
-    const role = this.role(id)
-    if (id !== 'main') return this.subscriber(role) === id ? [...role.subscribe] : []
-    const subscriptions = []
-    for (const [topic, roles] of this.topics)
-      if ([...roles].some((target) => this.subscriber(target) === id)) subscriptions.push(topic)
-    return subscriptions
-  }
-
   /**
    * @spec Board queries return chronological previews. Before and after are exclusive
    * post IDs in publication order, independent of timestamps and current role changes.
@@ -213,10 +135,8 @@ export class Board {
    * @link docs/architecture.md#board-contract
    */
   list(id: string, options: BoardQuery = {}) {
-    const subscriptions = this.subscriptions(id)
-    const { topic, query } = options
-    if (topic !== undefined && topic !== 'progress' && !this.topics.has(topic))
-      throw new Error('Unknown Board topic')
+    this.role(id)
+    const { query } = options
     const page = this.store.list(options)
     this.record({
       type: 'board.read',
@@ -224,6 +144,6 @@ export class Board {
       via: query === undefined ? 'list' : 'search',
       postIds: page.messages.map((m) => m.id),
     })
-    return { topics: [...this.topics.keys()], subscriptions, ...page }
+    return page
   }
 }

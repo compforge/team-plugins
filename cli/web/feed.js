@@ -74,7 +74,13 @@ export function current({ board, path, read, controls, openTime, conversation })
               el('br', ''),
               small(m.identity),
             ),
-            el('span', 'badge ' + (m.state === 'idle' ? 'quiet' : ''), m.state),
+            el(
+              'span',
+              'badge ' + (m.phase === 'idle' ? 'quiet' : ''),
+              [m.phase, m.current?.phase, m.pending ? m.pending + ' pending' : '']
+                .filter(Boolean)
+                .join(' · '),
+            ),
             el('div', '', boardTime(m.joinedAt), el('br', ''), small(boardTime(m.lastWakeAt))),
             el('div', '', boardTime(m.lastActiveAt), el('br', ''), small(boardTime(m.lastHeartbeatAt))),
             boardTime(m.lastProgressAt),
@@ -124,14 +130,14 @@ function message(board, post, openTime) {
     'row post-head',
     role(post.sender),
     small('as ' + post.role),
-    ...(post.topic === post.kind ? [] : [el('code', 'topic', post.topic)]),
+    ...(post.topic ? [el('code', 'topic', post.topic)] : []),
     el('span', 'badge', post.kind),
     boardTime(post.createdAt),
   )
   const body = el('div', 'post-body')
-  const values = fields(post.input)
+  const values = fields(post)
   for (const [name, value] of values) {
-    if (values.length === 1 && name === 'text') body.append(valueNode(value))
+    if (values.length === 1 && name === 'content') body.append(valueNode(value))
     else body.append(el('div', 'field', el('strong', '', name), valueNode(value)))
   }
   const expand = button('Show more', () => {

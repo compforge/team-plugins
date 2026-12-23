@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { codexContext } from './codex-context.js'
 import {
+  isMessageKind,
   listBoards,
   readBoardActivity,
   readBoardCounts,
@@ -28,8 +29,7 @@ async function describe(harness: string, session: string) {
 
 function boardQuery(params: URLSearchParams): BoardQuery {
   const kind = params.get('kind') ?? undefined
-  if (kind !== undefined && kind !== 'progress' && kind !== 'collaboration')
-    throw new Error('Invalid message kind')
+  if (kind !== undefined && !isMessageKind(kind)) throw new Error('Invalid message kind')
   return {
     sender: params.get('sender') ?? undefined,
     role: params.get('role') ?? undefined,

@@ -1,16 +1,20 @@
+import type { Message } from '../board/message.js'
 import { createHash } from 'node:crypto'
 import type { RoleConfig, Playbook } from '../loader/index.js'
 
-export type Trigger =
-  | { kind: 'assignment' }
-  | { kind: 'subscription'; postId: string; by: string; topic: string }
-  | { kind: 'answer'; questionId: string }
+export interface MessageTrigger {
+  kind: 'direct' | 'subscription'
+  postId: string
+  by: string
+  topic?: string
+}
+export type Trigger = MessageTrigger | { kind: 'heartbeat'; postIds: string[] }
 
 export interface Participant extends RoleConfig {
   id: string
   name?: string
   role?: string
-  subscribe: string[]
+  watch: string[]
 }
 
 export type FaultReason = 'disconnected' | 'pickup-timeout' | 'stalled'
@@ -37,11 +41,11 @@ export type Observation =
   | {
       type: 'board.published'
       role: string
-      kind: 'progress' | 'collaboration'
+      kind: Message['kind']
       postId: string
       asRole?: string
-      topic: string
-      input?: unknown
+      topic?: string
+      input?: Message
       subscribers: string[]
       batchId?: string
     }
@@ -61,28 +65,25 @@ export type Observation =
   | { type: 'member.heartbeat'; role: string; batchId?: string }
   | { type: 'member.progress'; role: string; batchId: string }
   | { type: 'member.queued'; role: string; queueId: string; trigger: Trigger }
-  | { type: 'member.dispatched' | 'member.steered'; role: string; batchId: string; queueIds: string[] }
+  | { type: 'member.dispatched'; role: string; batchId: string; queueIds: string[] }
   | {
       type: 'member.received' | 'member.completed' | 'member.failed'
       role: string
       batchId: string
       detail?: string
     }
-  | { type: 'question.raised' | 'question.answered'; role: string; questionId: string; detail?: string }
   | {
       type: 'loop.warning' | 'loop.paused' | 'loop.resumed' | 'loop.stopped'
       loopId: string
       from: string
       to: string
-      topic: string
+      topic?: string
       postId: string
       repetitions: number
       depth: number
     }
 
-// Older journals recorded a snapshot each time the Leader replaced the goals.
-type GoalSnapshot = { type: 'board.goals'; role: 'leader'; input?: string[] }
-export type PlaybookEvent = (Observation | GoalSnapshot) & {
+export type PlaybookEvent = Observation & {
   time: string
   activationId: string
   id: string
@@ -95,22 +96,14 @@ export type PlaybookEvent = (Observation | GoalSnapshot) & {
  */
 export function activationEvent(playbook: Playbook): Observation {
   const roles = [playbook.leader, ...playbook.roles.values()]
-  const definition = roles.map(
-    ({ id, description, instructions, skills, subscribe, config, writers }) => ({
-      id,
-      description,
-      instructions,
-      skills,
-      subscribe,
-      config,
-      tools: [...writers.values()].map(({ name, topic, description, input }) => ({
-        name,
-        topic,
-        description,
-        input,
-      })),
-    }),
-  )
+  const definition = roles.map(({ id, description, instructions, skills, watch, config }) => ({
+    id,
+    description,
+    instructions,
+    skills,
+    watch,
+    config,
+  }))
   const specHash = createHash('sha256')
     .update(JSON.stringify([playbook.authority, definition]))
     .update(JSON.stringify(playbook.config))
@@ -121,9 +114,9 @@ export function activationEvent(playbook: Playbook): Observation {
     specHash,
     files: playbook.files.map(({ path, source, layer }) => ({ path, source, layer })),
     maxMembers: playbook.config.maxMembers,
-    roles: roles.map(({ id, subscribe, config }) => ({
+    roles: roles.map(({ id, watch, config }) => ({
       id: id === 'leader' ? 'main' : id,
-      subscribe,
+      watch,
       ...config,
     })),
   }

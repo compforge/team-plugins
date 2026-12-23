@@ -12,7 +12,8 @@ import {
 } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { discover, listBoards, loadPlaybook, guidance, type Role } from '@compforge/teamwork'
-import { boardPageHelp } from '@compforge/teamwork-acp'
+import { z } from 'zod'
+import { messageTools } from '@compforge/teamwork-acp'
 
 import { nativeSessions } from './sessions.js'
 
@@ -30,16 +31,16 @@ const output = {
 
 export function apply(ctx: Context) {
   const registry = new AgentToolRegistry()
-  const writers = new WeakMap<object, ToolDefinition[]>()
+  const bindings = new WeakMap<object, ToolDefinition[]>()
   ctx.tools.include({
     get(name, scope) {
-      return scope ? writers.get(scope)?.find((tool) => tool.name === name) : undefined
+      return scope ? bindings.get(scope)?.find((tool) => tool.name === name) : undefined
     },
     getAll(scope) {
-      return scope ? (writers.get(scope) ?? []) : []
+      return scope ? (bindings.get(scope) ?? []) : []
     },
   })
-  const { seat, activate, close } = nativeSessions(ctx, guidance)
+  const { seat, activate, close } = nativeSessions(ctx)
   const catalogs = new WeakMap<Agent, Catalog>()
   const roleSkills = new WeakMap<Agent, string>()
   function active(agent: Agent) {
@@ -77,55 +78,35 @@ export function apply(ctx: Context) {
     )
   }
   /**
-   * @spec A role switch retires every previous writer binding, even for tools with identical names.
+   * @spec A role switch retires every previous tool binding, even for tools with identical names.
    * @why DSH can retain a tool from a previous step while the Leader stays in the same activation.
    */
   function expose(agent: Agent) {
     const s = seat(agent)
     if (!s) {
-      writers.delete(agent)
+      bindings.delete(agent)
       registry.set(agent, delegationDepthOf(agent) === 0 ? ['playbook_list', 'playbook_activate'] : [])
       return
     }
-    const names =
-      s.id === 'main'
-        ? [
-            'playbook_exit',
-            'playbook_status',
-            'playbook_resolve_loop',
-            'playbook_cover',
-            'playbook_delegate',
-            'playbook_answer',
-            'board_add_goal',
-            'board_complete_goal',
-          ]
-        : ['playbook_ask']
-    const tools = Array.from(s.run.role(s.id).writers.values(), (writer): ToolDefinition => ({
-      name: writer.name,
-      description: writer.description,
-      parameters: writer.input,
-      host: 'independent',
-      output,
-      async execute(args, exec) {
-        exec.signal.throwIfAborted()
-        if (exec.agent !== agent || seat(agent)?.run !== s.run || writers.get(agent) !== tools)
-          throw new Error('Inactive Playbook binding')
-        return JSON.stringify(s.run.board.publish(s.id, writer.name, args))
-      },
-    }))
-    writers.set(agent, tools)
-    registry.set(agent, [
-      ...names,
-      'playbook_progress',
-      'board_members',
-      'board_goals',
-      'board_history',
-      'board_list',
-      'board_read',
-      'board_search',
-    ])
+    const lifecycle = ['playbook_exit', 'playbook_resolve_loop', 'playbook_cover']
+    const tools = messageTools
+      .filter((tool) => s.id === 'main' || tool.name !== 'write_goal')
+      .map((tool): ToolDefinition => ({
+        name: tool.name,
+        description: tool.description,
+        parameters: z.toJSONSchema(tool.inputSchema),
+        host: 'independent',
+        output,
+        async execute(args, exec) {
+          exec.signal.throwIfAborted()
+          if (exec.agent !== agent || seat(agent)?.run !== s.run || bindings.get(agent) !== tools)
+            throw new Error('Inactive Playbook binding')
+          return JSON.stringify(tool.call(s, args))
+        },
+      }))
+    bindings.set(agent, tools)
+    registry.set(agent, s.id === 'main' ? lifecycle : [])
   }
-
   function tool<const S extends ParameterSchemaSpec>(
     name: string,
     description: string,
@@ -194,28 +175,13 @@ export function apply(ctx: Context) {
     },
   )
   tool(
-    'playbook_status',
-    'Check member results, pending questions and held subscription loops.',
-    {},
-    (agent) => leader(agent).status(),
-  )
-  tool(
     'playbook_resolve_loop',
-    'Resume or stop one held subscription chain by its ID from playbook_status.loops.',
+    'Resume or stop one held subscription chain by its ID from read_members.loops.',
     { id: str, action: { type: 'string', enum: ['resume', 'stop'], required: true } },
     (agent, { id, action }) => {
       const run = leader(agent)
       run.resolveLoop(id, action)
       return run.status()
-    },
-  )
-  tool(
-    'playbook_progress',
-    'Share a short Board update without waking subscribers. Members must pass their current batch and can omit text for liveness only. The Leader supplies text without a batch.',
-    { batch: optional, text: optional },
-    (agent, { batch, text }) => {
-      const { run, id } = active(agent)
-      return { batch, post: run.progress(id, batch, text) }
     },
   )
   tool(
@@ -234,85 +200,6 @@ export function apply(ctx: Context) {
       return { role: role.id, skills: info }
     },
   )
-  tool(
-    'playbook_delegate',
-    'Delegate specialist work by default. Reuse a suitable member by role and name, queuing work if busy. Choose a new name only for independent work within maxMembers.',
-    { role: str, name: str, task: str },
-    (agent, args) => 'Queued for ' + leader(agent).delegate(args.role, args.task, args.name),
-  )
-  tool(
-    'playbook_ask',
-    'Ask the Leader about a blocker. An answer automatically resumes your work.',
-    { question: str },
-    (agent, args) => {
-      const { run, id } = active(agent)
-      return { questionId: run.ask(id, args.question) }
-    },
-  )
-  tool(
-    'playbook_answer',
-    'Return a decision to the original member using the playbook_status question ID.',
-    { questionId: str, answer: str },
-    (agent, args) => {
-      leader(agent).answer(args.questionId, args.answer)
-      return 'Answer queued'
-    },
-  )
-  tool('board_members', 'List members who have joined this Board.', {}, (agent) => {
-    const { run, id } = active(agent)
-    return { members: run.board.members(id) }
-  })
-  tool('board_goals', 'Read open goals in creation order. Several can apply at once.', {}, (agent) => {
-    const { run, id } = active(agent)
-    return { goals: run.board.goals(id) }
-  })
-  tool(
-    'board_add_goal',
-    'Append one shared goal without changing earlier entries or waking members.',
-    { text: { type: 'string', required: true } },
-    (agent, { text }) => leader(agent).board.addGoal('main', text),
-  )
-  tool(
-    'board_complete_goal',
-    'Remove one finished goal. Copy its text and createdAt from board_goals.',
-    { text: { type: 'string', required: true }, createdAt: { type: 'string', required: true } },
-    (agent, goal) => leader(agent).board.completeGoal('main', goal),
-  )
-  tool(
-    'board_history',
-    'Read Board operations in order across activations. Pass next as after for another page.',
-    { after: { type: 'integer' } },
-    (agent, { after }) => {
-      const { run, id } = active(agent)
-      return run.history(id, after)
-    },
-  )
-  const filters = {
-    sender: optional,
-    role: optional,
-    topic: optional,
-    kind: { type: 'string', enum: ['progress', 'collaboration'] },
-    before: optional,
-    after: optional,
-    limit: { type: 'integer' },
-  } as const
-  tool('board_list', 'List Board topics and subscriptions. ' + boardPageHelp, filters, (agent, args) => {
-    const { run, id } = active(agent)
-    return run.board.list(id, args)
-  })
-  tool(
-    'board_search',
-    'Search full Board posts by case-insensitive substring. ' + boardPageHelp,
-    { query: str, ...filters },
-    (agent, args) => {
-      const { run, id } = active(agent)
-      return run.board.list(id, args)
-    },
-  )
-  tool('board_read', 'Read the original Board message by ID.', { id: str }, (agent, args) => {
-    const { run, id } = active(agent)
-    return run.board.read(id, args.id)
-  })
   ctx.tools.include(registry)
   ctx.systemPrompt.section({
     name: 'teamwork',

@@ -1,6 +1,6 @@
 {
   "name": "teamwork",
-  "version": "0.19.3",
+  "version": "0.20.0",
   "description": "Follow a Playbook to complete a goal in Codex. Delegate specialist work to subagents and share a Board.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",

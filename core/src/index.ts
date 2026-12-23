@@ -5,17 +5,35 @@ export {
   type Role,
   type Playbook,
   type Entry,
-  type Writer,
   type PlaybookConfig,
   type RoleConfig,
   type ExecutionConfig,
   roleConfig,
   executionConfig,
 } from './loader/index.js'
-export type { BoardQuery, PostPreview } from './board/messages.js'
-export type { BoardMember, Post } from './board/index.js'
+export type { BoardQuery, MessagePreview } from './board/messages.js'
+export {
+  messageKinds,
+  isMessageKind,
+  type Message,
+  type MessageInput,
+  type MessageKind,
+  type Answer,
+  type Question,
+  type Progress,
+} from './board/message.js'
+export type { BoardMember } from './board/index.js'
 export { PlaybookError } from './errors.js'
-export { PlaybookRun, delegationDisabled, type Host } from './runtime/index.js'
+export { PlaybookRun, type Host } from './runtime/index.js'
+export { delegationDisabled } from './runtime/manager.js'
+export type {
+  Member,
+  MemberSpec,
+  MemberMetadata,
+  MemberStatus,
+  ExecutionStatus,
+} from './runtime/member.js'
+export { RunnerRegistry, type RunnerFactory, type RunInput, type Runner } from './runtime/runner.js'
 export { guidance, type Seat } from './runtime/guidance.js'
 export type {
   Observation,

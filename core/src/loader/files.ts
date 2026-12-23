@@ -122,16 +122,6 @@ export class PlaybookFiles {
     }
     for (const layer of this.layers.keys()) await walk('references', layer)
   }
-
-  async tools(folder: string) {
-    const names = new Set<string>()
-    for (const { directory } of this.layers) {
-      const path = await inside(directory, folder)
-      if (!path) continue
-      for (const name of await readdir(path)) if (name.endsWith('.md')) names.add(name)
-    }
-    return [...names].sort()
-  }
 }
 
 export async function contents(file: string) {

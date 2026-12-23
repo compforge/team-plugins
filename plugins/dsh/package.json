@@ -1,6 +1,6 @@
 {
   "name": "@compforge/dsh-teamwork",
-  "version": "0.14.2",
+  "version": "0.15.0",
   "description": "Follow a Playbook in DSH, delegate specialist work to members and share a Board.",
   "type": "module",
   "main": "dist/plugin.js",
@@ -18,7 +18,7 @@
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
-    "bundle": "esbuild src/index.ts --bundle --platform=node --format=esm --external:@deepseek-ai/* --external:ajv --external:yaml --external:acpx --external:@modelcontextprotocol/server --external:zod --outfile=dist/plugin.js"
+    "bundle": "esbuild src/index.ts --bundle --platform=node --format=esm --external:@deepseek-ai/* --external:yaml --external:acpx --external:@modelcontextprotocol/server --external:zod --outfile=dist/plugin.js"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.2.1",
@@ -55,7 +55,6 @@
     "@modelcontextprotocol/server": "2.6.0",
     "acpx": "~0.27.0",
     "yaml": "^2.8.3",
-    "zod": "^4.6.7",
-    "ajv": "^8.20.0"
+    "zod": "^4.6.7"
   }
 }

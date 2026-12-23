@@ -8,14 +8,15 @@ Teamwork 让 Codex 和 DeepSeek Harness（DSH）按 Playbook 持续推进工作�
 Playbook 记录一类工作怎么做、什么时候需要人参与。直接与你对话的 Agent 对结果负责，
 默认将专业工作委派给相应角色的成员，简单修改也一样。
 
-成员把需要协作的结果发布到 Board。
-Teamwork 在再次唤醒同一成员时尽量复用其会话。订阅匹配时，Teamwork 直接唤醒下一个成员。
-当前会话以主成员（`main`）加入团队。只有主成员可以担任隐含的 Leader 角色，负责处理分歧、向你提问并判断目标是否达成。
-进展消息对所有成员可见，不触发订阅。[Heartbeat](docs/architecture.md#heartbeat) 提醒工作中的成员同步进展，提醒 Leader 查看团队还有哪些事要推进。
+每位成员独立安排自己的工作，通过共享 Board 共同完成一次交付。当前会话以主成员（`main`）加入团队。
+只有主成员担任 Leader，负责判断目标是否达成。Teamwork 尽量复用每位成员的会话。
+所有成员都能读取 Board。消息会唤醒指定的收件人，以及订阅了该消息主题的角色。
+每位成员分享结果后即可自行回到空闲状态，其他成员可以继续工作。
+[Heartbeat](docs/architecture.md#heartbeat) 兜底检查遗漏的工作。
 遇到反复自动唤醒时，[Loop Guard](docs/architecture.md#loop-guard) 让 Leader 单独处理可疑的订阅链，其他工作继续。
 
 [Playbook Spec](https://github.com/compforge/playbooks) 定义了可跨宿主复用的工作规范。
-Teamwork 实现了 0.3 草案的 [Board 协作契约](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.zh-CN.md#board)。
+Teamwork 要求声明 `spec: "0.4"`，并实现了该草案的 [Board 协作契约](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.zh-CN.md#board)。
 [查看示例](examples/patch-review/PLAYBOOK.md) · [阅读运行机制](docs/architecture.md)
 
 ## 选择 Playbook
@@ -30,10 +31,9 @@ Teamwork 按相对路径整文件替换，缺失的文件从下一层查找。JS
 同名 Playbook 只列一次。Teamwork 从工作目录逐级向上查找 `.agents/playbooks/<name>`，
 到最近的 Git 仓库根目录为止，离工作目录越近优先级越高，最后查找用户主目录。
 在 Git 仓库外，只检查工作目录和用户主目录。仅在可信工作区激活 Playbook。
-即使 `PLAYBOOK.md` 来自用户主目录，[项目文件](docs/architecture.md#playbook-layers)也能改写指令、工具和授权规则。
+即使 `PLAYBOOK.md` 来自用户主目录，[项目文件](docs/architecture.md#playbook-layers)也能改写指令、关注的消息和授权规则。
 
-同一个主会话中，每个 Playbook 名称各有一块 Board。再次激活时会打开原来的 Board。升级已有安装时，请同步更新插件、CLI 并
-[迁移定义目录](docs/sessions.md#upgrading-to-draft-03)。
+同一个主会话中，每个 Playbook 名称各有一块 Board。再次激活时会打开原来的 Board。
 
 ## 配置角色
 
@@ -56,7 +56,8 @@ Playbook 配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个�
 
 宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色覆盖模型或 Harness。
 [配置示例](docs/sessions.md#role-harnesses) 展示了如何指定不同版本。启动命令只写在宿主配置中。
-升级到 0.3 草案时，需同步[迁移 Playbook 目录和本机配置](docs/sessions.md#upgrading-to-draft-03)。
+成员通过 `post_message` 和 `read_messages` [共享消息](docs/sessions.md#board-messages)。
+用 `read_members` 一次查看各角色的名额和已分配人数（`roles`），以及具体成员和执行状态（`members`）。
 原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
 ## Codex 插件
@@ -126,7 +127,7 @@ Teamwork 的两条可选 Hook。启用后，默认会在本机记录 Playbook �
 包括成员空闲时的追问。在 Overview 点击 **Human inputs** 可以查看发言时间线。
 发言不会自动发布到 Board。只需统计次数时，可设置 `TEAMWORK_OBSERVATION=metadata`。
 
-插件默认在本机保存共享目标、消息、问答和成员结果。如何只记录元数据、关闭记录或
+插件默认在本机保存共享目标、消息和成员结果。如何只记录元数据、关闭记录或
 用命令行查询，见[可观测性说明](docs/observation.md)。
 
 ## DSH 插件
@@ -160,7 +161,7 @@ pnpm teamwork list
 pnpm teamwork validate ./examples/patch-review
 ```
 
-列举时只读取 Playbook 目录信息。校验时还会检查角色定义、工具和订阅，校验失败时返回非零退出码。
+列举时只读取 Playbook 目录信息。校验时还会检查角色定义、配置和 watch，校验失败时返回非零退出码。
 
 `pnpm smoke:git` 在临时 Git 仓库中验证预构建插件。
 [分发工作流](.github/workflows/dsh.yml) 会在 PR 中执行这项检查。
