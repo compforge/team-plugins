@@ -7,7 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
   ExecutionUnconfirmed,
   PlaybookRun,
-  RunnerRegistry,
+  ClientRegistry,
   journal,
   listBoards,
   discover,
@@ -20,8 +20,7 @@ import {
 } from '@compforge/teamwork'
 import {
   resolveHarnesses,
-  registerAcpRunners,
-  memberSessions,
+  registerAcpClients,
   boardTools,
   listenMcp,
   diagnostic,
@@ -32,7 +31,6 @@ import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
 const server = new McpServer({ name: 'teamwork-leader', version: '0.20.0' })
-const sessions = memberSessions((error) => console.error('Teamwork ACP', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
 let stopping = false
@@ -80,7 +78,7 @@ class Activation {
     const host: Host = {
       cwd,
       observe: this.history.record,
-      runners: new RunnerRegistry((member) => this.native!.createRunner(member)),
+      clients: new ClientRegistry((member) => this.native!.createClient(member)),
       notify: (text, kind) => {
         if (kind === 'heartbeat') this.heartbeat = text
         else this.notices.push(text)
@@ -92,14 +90,14 @@ class Activation {
     }
     const run = new PlaybookRun(playbook, goal, host, { harness: 'codex', session: threadId })
     this.run = run
-    registerAcpRunners(
-      host.runners,
+    registerAcpClients(
+      host.clients,
       commands,
       run,
-      sessions.steer,
-      async (id, turn, command, instructions) => {
+      (error) => console.error('Teamwork ACP', error),
+      async (turn, execute) => {
         try {
-          return await sessions.dispatch(run, id, command, cwd, turn, instructions)
+          return await execute(cwd, turn.signal)
         } catch (error) {
           if (error instanceof ExecutionUnconfirmed) throw error
           throw new Error(diagnostic(error), { cause: error })
@@ -169,10 +167,9 @@ class Activation {
 
   async close(reason: string) {
     this.stopHooks?.()
-    this.run.close(reason)
+    const closing = this.run.close(reason)
     this.wake?.()
-    await this.native?.close()
-    await sessions.release(this.run)
+    await Promise.all([closing, this.native?.close()])
     await this.history.flush()
     console.error('Teamwork closed', this.run.id)
   }

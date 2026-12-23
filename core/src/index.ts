@@ -35,11 +35,11 @@ export type {
 } from './runtime/member.js'
 export {
   ExecutionUnconfirmed,
-  RunnerRegistry,
-  type RunnerFactory,
+  ClientRegistry,
+  type ClientFactory,
   type RunInput,
-  type Runner,
-} from './runtime/runner.js'
+  type Client,
+} from './runtime/client.js'
 export { guidance, type Seat } from './runtime/guidance.js'
 export type {
   Observation,

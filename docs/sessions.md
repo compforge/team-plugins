@@ -130,7 +130,7 @@ receipt, 30 minutes without explicit progress stalls the member. During long
 work, use `post_message` with `kind: "progress"` and a short update. Repeated polls, Board
 reads and heartbeat reminders leave the deadline unchanged.
 
-Each backend chooses inside `Runner.run` whether it can resume the previous
+Each backend chooses inside `Client.run` whether it can resume the previous
 agent or session for a member. When resume is unavailable before delivery,
 start a fresh one with the same member identity. Only Codex can start a
 native child, so its backend supplies the Leader with a single-use invitation
@@ -194,7 +194,7 @@ Inspect the cited post and assign fresh work if still needed.
 ### Turn completion
 
 The [Controller](architecture.md#dispatch) can offer an eligible direct
-message to `Runner.steer`. Return `true` for acceptance or `false` when no
+message to `Client.steer`. Return `true` for acceptance or `false` when no
 delivery occurred. Throw if delivery is uncertain. A completed offer describes
 backend admission only. The model may still fail before acting.
 
@@ -211,8 +211,11 @@ backend admission only. The model may still fail before acting.
   pending messages in the next batch via `codex_inbox`. The Leader never needs
   to forward their contents.
 
-Register runner factories on `Host.runners` for this activation. A factory
-receives a `Member` and returns a fresh `Runner` bound to that member.
+Register client factories on `Host.clients` for this activation. Each factory
+receives a `Member` and returns a Client dedicated to that member.
+Reuse it across turns. Clear turn-specific handles when each turn settles.
+On exit, `PlaybookRun.close()` aborts work and waits for each Client to release
+resources, including any connection still being established.
 The member's Controller passes the batch ID, input and abort signal to `run`
 as a single `RunInput` object. The returned promise
 settles when the backend finishes the member turn. Returning
@@ -259,6 +262,8 @@ post_message({ topic: "changes.ready", task: "export", content: "Patch A passes 
 post_message({ replyTo: messageId, content: "Ready for review" })
 ```
 
+Any member can use `receivers: ["developer"]` to reach the task owner or
+start the first developer within capacity. Only Main can add a named developer.
 Direct receivers get the full message even without a watch. Members can read
 any message on the Board, including messages addressed to someone else.
 

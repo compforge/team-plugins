@@ -6,14 +6,14 @@ import type { Observation, FaultReason } from '../observation/events.js'
 import { Heartbeat, progressReminder, reviewReminder } from './heartbeat.js'
 import { ancestry, type Trace } from './loop-guard.js'
 import { memberActivity, type Member, type MemberMetadata, type MemberStatus } from './member.js'
-import { ExecutionUnconfirmed, type Runner } from './runner.js'
+import { ExecutionUnconfirmed, type Client } from './client.js'
 import { MessageSource, type Delivery } from './source.js'
 import type { Host } from './index.js'
 
 interface Execution {
   batchId: string
   tasks: Set<string>
-  runner?: Runner
+  client?: Client
   steering?: Promise<void>
   receivedAt?: string
   progressAt?: string
@@ -34,6 +34,7 @@ export class Controller {
   readonly member: Member
   private readonly clock = new Heartbeat()
   readonly source: MessageSource
+  private client?: Client
   private current?: Execution
   private scheduled = false
   private fault?: MemberStatus['fault']
@@ -82,6 +83,16 @@ export class Controller {
   }
   get joined() {
     return !!this.joinedAt
+  }
+  async close() {
+    try {
+      await this.client?.close()
+    } catch (error) {
+      this.ctx.host.log(
+        'client close failed',
+        this.id + ' ' + (error instanceof Error ? error.name : 'unknown'),
+      )
+    }
   }
   get faulted() {
     return !!this.fault
@@ -233,7 +244,7 @@ export class Controller {
   }
 
   private async consume(active: Execution) {
-    while (active.runner && !this.ctx.signal.aborted) {
+    while (active.client && !this.ctx.signal.aborted) {
       const item = this.pending.find((entry) => !entry.followup)
       if (!item) return
       const { task } = item
@@ -242,7 +253,7 @@ export class Controller {
         task &&
         active.tasks.has(task) &&
         active.receivedAt &&
-        active.runner.steer &&
+        active.client.steer &&
         !this.pending.some(
           (earlier) => earlier.followup && earlier.trigger.kind === 'direct' && earlier.task === task,
         )
@@ -258,14 +269,14 @@ export class Controller {
    * @link docs/architecture.md#dispatch
    */
   private async steer(active: Execution, item: Delivery) {
-    if (!active.runner?.steer || this.ctx.signal.aborted) return false
+    if (!active.client?.steer || this.ctx.signal.aborted) return false
     // A member may publish a reply before the backend reports acceptance.
     // Include this delivery in the loop trace while its outcome is pending.
     const previousTrace = this.chain
     this.chain = ancestry([{ trace: previousTrace }, item])
     let outcome: 'accepted' | 'unknown' = 'accepted'
     try {
-      const accepted = await active.runner.steer(item.text)
+      const accepted = await active.client.steer(item.text)
       if (accepted === false) {
         this.chain = previousTrace
         return false
@@ -308,20 +319,20 @@ export class Controller {
 
   /** @spec Consume each batch once. Only a confirmed stop permits the next batch to run.
    * @case id=unconfirmed,desc=disconnect after receipt,expect=block only this member without replay
-   * @case id=busy,desc=unrelated work arrives during a turn,expect=a new runner receives it after settlement
+   * @case id=busy,desc=unrelated work arrives during a turn,expect=the same client receives it in the next batch
    * @link docs/architecture.md#dispatch
    */
   private async reconcile() {
     if (this.ctx.signal.aborted || this.fault || !this.pending.length) return
     if (this.current) {
       const active = this.current
-      if (!active.runner || active.steering) return
+      if (!active.client || active.steering) return
       active.steering = this.consume(active)
       try {
         await active.steering
       } finally {
         active.steering = undefined
-        if (active.runner && this.pending.some((item) => !item.followup)) this.schedule()
+        if (active.client && this.pending.some((item) => !item.followup)) this.schedule()
       }
       return
     }
@@ -348,12 +359,14 @@ export class Controller {
         queueIds: batch.map((item) => item.id),
       })
       this.ctx.host.log('dispatch', id + ' batch=' + batchId)
-      active.runner = this.ctx.host.runners.create(member)
+      this.client ??= this.ctx.host.clients.create(member)
+      // Only a live batch accepts steering. Drain its last offer before reusing the client.
+      active.client = this.client
       let text: string
       try {
-        text = await active.runner.run({ batchId, input, signal: this.ctx.signal })
+        text = await active.client.run({ batchId, input, signal: this.ctx.signal })
       } finally {
-        active.runner = undefined
+        active.client = undefined
         await active.steering
       }
       if (!this.ctx.signal.aborted) {

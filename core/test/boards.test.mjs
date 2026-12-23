@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
-  RunnerRegistry,
+  ClientRegistry,
   PlaybookRun,
   loadPlaybook,
   readBoard,
@@ -36,7 +36,8 @@ afterEach(() => {
 const host = {
   log() {},
   notify() {},
-  runners: new RunnerRegistry(() => ({
+  clients: new ClientRegistry(() => ({
+    async close() {},
     async run() {
       throw Error('Unexpected dispatch')
     },
@@ -48,7 +49,8 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   const deliveries = []
   const runtime = {
     ...host,
-    runners: new RunnerRegistry(({ metadata: { id } }) => ({
+    clients: new ClientRegistry(({ metadata: { id } }) => ({
+      async close() {},
       async run() {
         deliveries.push(id)
         run.received(id)
@@ -250,7 +252,8 @@ test('pages retain sender and role across activation and omit unrelated bodies f
     'Check reports',
     {
       ...host,
-      runners: new RunnerRegistry(({ metadata: { id } }) => ({
+      clients: new ClientRegistry(({ metadata: { id } }) => ({
+        async close() {},
         async run() {
           run.received(id)
           return 'ok'
@@ -363,10 +366,10 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
       '--input-type=module',
       '-e',
       `
-    import {loadPlaybook,PlaybookRun,RunnerRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
+    import {loadPlaybook,PlaybookRun,ClientRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
     const pb = await loadPlaybook(${JSON.stringify(definition)})
     pb.roles.get('developer').config={harness:'codex',model:'test'}
-    const run = new PlaybookRun(pb,'Original',{cwd:'/project',log(){},notify(){},runners:new RunnerRegistry(()=>({run: async()=>{}}))},${JSON.stringify(scope)})
+    const run = new PlaybookRun(pb,'Original',{cwd:'/project',log(){},notify(){},clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
     for (const name of ['api','ui']) run.bound(run.sendMessage('main',{content:'old task',receivers:['developer@'+name]}).receivers[0],'acp','private-'+name)
     process.exit(0)
   `,

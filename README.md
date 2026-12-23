@@ -61,6 +61,9 @@ The Leader is the main member. Each member advances the same work in its own
 session. On follow-up or restart, Teamwork [tries to resume](docs/sessions.md#reopening-a-board)
 that member's session when the harness supports it.
 
+Any member can post to a role with `receivers: ["developer"]`. Teamwork routes
+the message to the task owner or the first developer, starting one if needed
+and capacity allows. Only the Leader can add named members.
 The Leader reuses a suitable member by name and queues follow-ups if busy. Independent tasks can go to separate members. For example, use
 `researcher@acme` and `researcher@contoso` to analyze two annual reports.
 Set `{"maxMembers":10}` in `config.json` beside `PLAYBOOK.md` to allow ten

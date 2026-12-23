@@ -5,7 +5,7 @@ import { nativeMembers } from '../dist/native.js'
 import { connect as socketConnect } from 'node:net'
 import { setImmediate as tick } from 'node:timers/promises'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { RunnerRegistry, PlaybookRun, loadPlaybook, summarize } from '@compforge/teamwork'
+import { ClientRegistry, PlaybookRun, loadPlaybook, summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -346,7 +346,10 @@ test(
     const joined = await dev('codex_inbox', developer)
     assert.match(joined.instructions, /You are developer.*Export data/)
     await assert.rejects(call('codex_inbox', developer, 'intruder'), /already claimed/)
-    await assert.rejects(dev('post_message', { receivers: ['reviewer'], content: 'wrong' }), /Unknown/)
+    await assert.rejects(
+      dev('post_message', { receivers: ['reviewer@new'], content: 'wrong' }),
+      /Unknown/,
+    )
     await call('post_message', { topic: 'changes.scope', content: 'CSV only' })
     assert.equal((await dev('read_messages', { query: 'CSV' })).messages[0].sender, 'main')
     const work = await dev('codex_inbox')
@@ -365,7 +368,7 @@ test(
     assert.notEqual(answer.batch, work.batch)
     await assert.rejects(dev('codex_inbox', { batch: work.batch, result: 'duplicate' }), /current batch/)
     const waiting = call('codex_wait')
-    await dev('post_message', { topic: 'changes.ready', content: 'patch A' })
+    await dev('post_message', { receivers: ['reviewer'], content: 'patch A' })
     const request = await waiting
     assert.deepEqual(
       request.native.map((m) => m.role),
@@ -375,7 +378,7 @@ test(
     const reviewer = { invitation: request.native.find((m) => m.role === 'reviewer').invitation }
     assert.equal((await review('codex_inbox', reviewer)).role, 'reviewer')
     const first = await review('codex_inbox')
-    assert.match(first.input, /changes.ready/)
+    assert.deepEqual(JSON.parse(first.input).receivers, ['reviewer'])
     assert.deepEqual(await dev('codex_inbox', { batch: answer.batch, result: 'A' }), { idle: true })
     const revision = call('codex_wait')
     await review('post_message', { topic: 'reviews.changes_requested', content: 'test A' })
@@ -442,7 +445,7 @@ test(
     const [original, fresh] = summarize(events)
     assert.equal(original.posts, 8)
     assert.equal(fresh.posts, 0)
-    assert.deepEqual(original.bySource, { direct: 2, subscription: 3 })
+    assert.deepEqual(original.bySource, { direct: 3, subscription: 2 })
     assert.equal(original.roles.find((r) => r.id === 'developer').session, 'child-1')
     assert.deepEqual(
       original.batches.map((b) => b.batchId),
@@ -527,7 +530,7 @@ test(
       }
     })
     const host = {
-      runners: new RunnerRegistry((member) => native.createRunner(member)),
+      clients: new ClientRegistry((member) => native.createClient(member)),
       notify() {},
       log() {},
       observe(e) {

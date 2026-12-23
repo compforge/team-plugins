@@ -112,7 +112,7 @@ Every member can read three zones.
   lists its `id`, `description`, `watch` topics, `assigned` count and optional
   `maxMembers`. The implicit Leader uses the Playbook description and watches.
   Use the description to find the right role, then address an existing
-  member by ID or post a matching topic. For example, a developer can
+  member by ID, send to the role ID or post a matching topic. For example, a developer can
   publish `changes.ready` when the reviewer watches that topic, even with
   `assigned: 0`. A zero limit disables delegation. An omitted limit
   leaves capacity subject to the Board's top-level `maxMembers`, which
@@ -156,8 +156,11 @@ timestamp, ID, kind, content and any task, topic or reply target. Members and
 the Leader can act on this directly. Use `read_messages` for missing context
 or a clipped tool result. Reading a post never acknowledges delivery.
 
-1. Direct addresses work without watches. Main can start a new member
-   by addressing it. Other members address existing members or `main`.
+1. Anyone can send to a role ID without a watch. Teamwork selects the task
+   owner or the first member and starts the first member when the role is empty.
+   The Board saves the resolved addresses in `receivers`. An implicit reply
+   goes to the original sender. Anyone can address `main` or an existing
+   named member. Only Main can create a new `role@name`.
 2. `watch` on a role or the Leader matches the exact message topic.
    A receiver in that role satisfies its watch. Deduplicate by member and
    exclude the sender. A capacity problem goes to Main.
@@ -193,7 +196,8 @@ subscriptions. Neither limit reserves places for particular roles.
 Teamwork reserves a slot when the first task for a name enters the queue.
 Joined members retain slots across activations, even when idle or faulted.
 On reentry, the current Playbook's roles and limits apply in roster order.
-New names over the limit are rejected before queueing. Follow-ups, answers and
+If a direct post exceeds capacity or names an unknown address, Teamwork rejects
+the entire post before reserving slots and alerts Main when a peer is blocked. Follow-ups, answers and
 [session recovery](sessions.md#recovering-one-member) retain the same identity.
 
 The first member assigned to a role is its default subscriber. When several
@@ -232,9 +236,9 @@ same code in brackets so text-only hosts preserve it.
 | --- | --- |
 | `GOAL_QUOTA_EXCEEDED` | Finish an existing goal before adding another. |
 | `UNKNOWN_GOAL` | Read the exact open entry from `read_goals`. |
-| `MEMBER_QUOTA_EXCEEDED` | Check the limit and queue work for an existing member. |
+| `MEMBER_QUOTA_EXCEEDED` | Reuse a suitable member or ask Main to handle the constraint. |
 | `SUSPECTED_LOOP` | Check the cited post and issue new work only if needed. |
-| `UNKNOWN_MEMBER` | Look up the assigned address with `read_members`. |
+| `UNKNOWN_MEMBER` | Look up role IDs and member addresses with `read_members`. Ask Main about missing roles. |
 
 ### Dispatch
 
@@ -245,7 +249,7 @@ and routing. The Board pushes each stored message to its selected recipients.
 A member's [MessageSource](../core/src/runtime/source.ts) snapshots the routed
 post, inserts it in the member's queue and schedules reconciliation. Each [Controller](../core/src/runtime/controller.ts) serializes
 one member's inbox and tracks its heartbeat and batch state. The host drives
-Main's turns. Each backend chooses how to execute a batch inside `Runner.run`.
+Main's turns. Each backend chooses how to execute a batch inside `Client.run`.
 
 ```mermaid
 flowchart LR
@@ -253,8 +257,8 @@ flowchart LR
   M -->|Route by address| Q[MessageSource per member]
   Q -->|Ordered queue| C[Controller per member]
   M -->|Main notice| L
-  C -->|One batch| R[Runner.run]
-  C -.->|Same task and direct| S[Optional Runner.steer]
+  C -->|One batch| R[Client.run]
+  C -.->|Same task and direct| S[Optional Client.steer]
   S -.->|Current turn only| H
   R -->|Resume or start| H[Native Codex, DSH or ACP]
   H -->|Member tools| B
@@ -268,14 +272,15 @@ from `dispatched` to `working` on receipt. A running member can already
 have pending work. An unconfirmed execution blocks that member for this activation.
 
 At activation, Codex or DSH supplies the default native factory to a
-[RunnerRegistry](../core/src/runtime/runner.ts). ACP registers a factory for each
+[ClientRegistry](../core/src/runtime/client.ts). ACP registers a factory for each
 role with a resolved external command. Each activation has its own registry.
-For each batch the member's Controller calls `runners.create(member)` and then
-`runner.run({ batchId, input, signal })` once. The backend applies the
-execution settings, attaches the tools and
+On first dispatch the Controller calls `clients.create(member)`. It reuses that
+Client for each serial `client.run({ batchId, input, signal })`. The backend
+applies execution settings, attaches tools and
 [reuses a session when possible](sessions.md#recovering-one-member).
-The Runner finishes with that turn. The next turn gets a new Runner even
-when it resumes the same session.
+A replacement session keeps the same Client. On exit, Teamwork cancels
+active turns and awaits `client.close()` for every initialized member.
+Reopening the Board creates fresh Clients on demand.
 
 Each member has one queue and runs one batch at a time. Different members can
 work in parallel. Each idle member takes pending messages together. The
@@ -286,7 +291,7 @@ message keeps subsequent direct updates to the same task behind it.
 Updates to other active tasks can still reach the current turn.
 
 - After pickup, a direct post with a `task` in the current execution's task
-  set can enter that turn through the Runner's optional `steer(input)`.
+  set can enter that turn through the Client's optional `steer(input)`.
   A batch can have several tasks. Matching uses the published message's task,
   including one inherited from a reply.
 - Watch-only messages, other tasks and messages without a task wait for the

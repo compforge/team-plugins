@@ -12,7 +12,7 @@ import {
   guidance,
   PlaybookError,
   ExecutionUnconfirmed,
-  RunnerRegistry,
+  ClientRegistry,
   PlaybookRun,
   executionConfig,
   roleConfig,
@@ -36,7 +36,8 @@ async function setup(t, execute = async () => 'done', definition) {
     notices = []
   const playbook = definition ?? (await loadPlaybook(example))
   const run = new PlaybookRun(playbook, 'Goal', {
-    runners: new RunnerRegistry(({ metadata: { id }, spec: { role } }) => ({
+    clients: new ClientRegistry(({ metadata: { id }, spec: { role } }) => ({
+      async close() {},
       run({ input, signal }) {
         calls.push({ id, input, signal })
         return execute(role, input, signal)
@@ -63,7 +64,8 @@ test('named members reuse their declaration, serialize independently and retain 
     turns = []
   const playbook = await loadPlaybook(example)
   const run = new PlaybookRun(playbook, 'Goal', {
-    runners: new RunnerRegistry(({ metadata: { id }, spec: { role } }) => ({
+    clients: new ClientRegistry(({ metadata: { id }, spec: { role } }) => ({
+      async close() {},
       run({ input, batchId }) {
         const turn = Promise.withResolvers()
         calls.push({ id, role, input, batchId })
@@ -272,16 +274,13 @@ test('the first named member owns subscriptions with and without a cap', async (
     const { run, calls, events } = await setup(t, undefined, playbook)
     const first = run.sendMessage('main', { content: 'API', receivers: ['reviewer@api'] }).receivers[0]
     const second = run.sendMessage('main', { content: 'UI', receivers: ['reviewer@ui'] }).receivers[0]
-    if (limit)
-      assert.throws(
-        () => run.sendMessage('main', { content: 'third', receivers: ['reviewer'] }),
-        /maxMembers=2/,
-      )
-    else
-      assert.equal(
-        run.sendMessage('main', { content: 'third', receivers: ['reviewer'] }).receivers[0],
-        'reviewer',
-      )
+    assert.equal(
+      run.sendMessage('main', { content: 'follow up', receivers: ['reviewer'] }).receivers[0],
+      first,
+    )
+    const expand = () => run.sendMessage('main', { content: 'third', receivers: ['reviewer@extra'] })
+    if (limit) assert.throws(expand, /maxMembers=2/)
+    else assert.deepEqual(expand().receivers, ['reviewer@extra'])
     const author = run.sendMessage('main', { content: 'write', receivers: ['developer@api'] })
       .receivers[0]
     assert.deepEqual(run.subscriptions(first), ['changes.ready'])
@@ -741,7 +740,8 @@ test('a reply finds the matching publisher after reentry without replaying work'
   const host = {
     log() {},
     notify() {},
-    runners: new RunnerRegistry(({ metadata: { id } }) => ({
+    clients: new ClientRegistry(({ metadata: { id } }) => ({
+      async close() {},
       async run({ input }) {
         run.received(id)
         calls.push({ id, input })

@@ -1,6 +1,6 @@
 import { activationEvent, type Observation, type PlaybookEvent } from '../observation/events.js'
 import type { Controller } from './controller.js'
-import type { RunnerRegistry } from './runner.js'
+import type { ClientRegistry } from './client.js'
 import { MemberManager } from './manager.js'
 import type { MessageInput } from '../board/message.js'
 import { PlaybookError } from '../errors.js'
@@ -10,7 +10,7 @@ import { Board } from '../board/index.js'
 import { required, type Playbook } from '../loader/index.js'
 
 export interface Host {
-  runners: RunnerRegistry
+  clients: ClientRegistry
   cwd?: string
   nativeModel?: string
   observe?(event: PlaybookEvent): void
@@ -298,10 +298,12 @@ export class PlaybookRun {
     }
   }
 
+  private closing?: Promise<void>
   close(reason = 'exit') {
-    if (this.closed) return
+    if (this.closing) return this.closing
     this.record({ type: 'playbook.closed', reason })
-    this.manager.close()
+    this.closing = this.manager.close()
     this.store.close()
+    return this.closing
   }
 }

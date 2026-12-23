@@ -18,7 +18,7 @@ export interface Goal {
 
 // A publication is visible to readers before any recipient can run.
 export interface MessageRouter {
-  plan(message: Message): { subscribers: string[]; deliver(): void }
+  plan(message: Message, implicitReply: boolean): { subscribers: string[]; deliver(): void }
 }
 
 /**
@@ -98,7 +98,10 @@ export class Board {
 
   publish(id: string, input: MessageInput, activeTask?: string) {
     const message = createMessage(id, this.role(id).id, input, (ref) => this.store.read(ref), activeTask)
-    const { subscribers, deliver } = this.router.plan(message)
+    const { subscribers, deliver } = this.router.plan(
+      message,
+      !!input.replyTo && input.receivers === undefined,
+    )
     this.record(
       {
         type: 'board.published',
