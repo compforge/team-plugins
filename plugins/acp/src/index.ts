@@ -26,6 +26,7 @@ export function registerAcpRunners(
   runners: RunnerRegistry,
   commands: ReadonlyMap<string, string[]>,
   playbookRun: PlaybookRun,
+  steer: (run: PlaybookRun, id: string, input: string) => Promise<boolean>,
   dispatch: (
     memberId: string,
     turn: RunInput,
@@ -35,6 +36,7 @@ export function registerAcpRunners(
 ) {
   for (const [roleId, command] of commands) {
     runners.register(roleId, ({ metadata: { id }, spec: { role } }) => ({
+      steer: (input) => steer(playbookRun, id, input),
       run(turn) {
         const skills = role.skills.length
           ? 'Check your own skill catalog for ' +
@@ -128,6 +130,30 @@ async function connect(
         close,
         // shutdown may detach a slow adapter before its process exits.
         stopped: () => running.size === 0,
+        async steer(text: string, signal: AbortSignal) {
+          if (!acp.steerTurn) return false
+          // acpx checks authority before sending. A missing RPC response must not hold a settled turn.
+          const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
+          const expired = Promise.withResolvers<never>()
+          const expire = () => expired.reject(deadline.reason)
+          deadline.addEventListener('abort', expire)
+          try {
+            await Promise.race([
+              acp.steerTurn({ handle, text, requestId: randomUUID(), signal: deadline }),
+              expired.promise,
+            ])
+            return true
+          } catch (error) {
+            if (
+              isAcpRuntimeError(error) &&
+              (error.code === 'ACP_STEERING_UNSUPPORTED' || error.code === 'ACP_TURN_NOT_ACTIVE')
+            )
+              return false
+            throw error
+          } finally {
+            deadline.removeEventListener('abort', expire)
+          }
+        },
         async invoke(text: string, signal: AbortSignal, batchId: string) {
           signal.throwIfAborted()
           seat.run.received(seat.id, batchId)
@@ -181,7 +207,8 @@ export function diagnostic(error: unknown) {
 
 /** Each activation owns one persistent ACP session per member address. */
 export function memberSessions(onError: (error: unknown) => void) {
-  const clients = new Map<PlaybookRun, Map<string, { cwd: string; client: Promise<Client> }>>()
+  type Session = { cwd: string; client: Promise<Client>; steer?: (text: string) => Promise<boolean> }
+  const clients = new Map<PlaybookRun, Map<string, Session>>()
 
   async function release(run: PlaybookRun) {
     const group = clients.get(run)
@@ -201,6 +228,9 @@ export function memberSessions(onError: (error: unknown) => void) {
   return {
     release,
     runs: () => clients.keys(),
+    async steer(run: PlaybookRun, id: string, input: string) {
+      return clients.get(run)?.get(id)?.steer?.(input) ?? false
+    },
     async dispatch(
       run: PlaybookRun,
       memberId: string,
@@ -233,6 +263,8 @@ export function memberSessions(onError: (error: unknown) => void) {
           prompt = instructions + '\n\n' + input
           if (!client.resumed) prompt = run.newSessionPrompt(memberId, prompt)
         }
+        // DSH reuses the session across distinct per-turn cancellation signals.
+        session.steer = (text) => client.steer(text, active)
         return await client.invoke(prompt, active, batchId)
       } catch (error) {
         // The adapter may already have acted. Only a later batch may reconnect.
@@ -251,6 +283,8 @@ export function memberSessions(onError: (error: unknown) => void) {
           diagnostic(error) + ' Check side effects before continuing. Only new work will reconnect.',
           { cause: error },
         )
+      } finally {
+        session.steer = undefined
       }
     },
   }

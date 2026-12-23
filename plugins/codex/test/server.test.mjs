@@ -211,6 +211,49 @@ test(
   },
 )
 
+for (const correction of ['use UTC', 'decline', 'uncertain'])
+  test(
+    'ACP steerTurn handles a same-task correction once: ' + correction,
+    { timeout: 15000 },
+    async (t) => {
+      const { call, activate } = await connect(t, 'root', true)
+      await call('playbook_activate', activate)
+      const direct = (content) =>
+        call('post_message', { task: 'csv', receivers: ['developer'], content })
+      await direct('await correction')
+      assert.match((await call('codex_wait', { seconds: 5 })).notices.join(' '), /ready for steer/)
+      const { message } = await direct(correction)
+      const idle = await drain(call)
+      assert.equal(idle.members[1].failure, undefined)
+      const { messages } = await call('read_messages', { receiver: 'main' })
+      assert.deepEqual(
+        messages.map((m) => m.preview),
+        [
+          'ready for steer',
+          correction === 'decline'
+            ? 'followup ' + message.id
+            : 'received ' + message.id + ' ' + correction,
+        ],
+      )
+      await call('playbook_exit')
+      const events = readFileSync(
+        join(activate.cwd, '.teamwork/sessions/codex/root/events.jsonl'),
+        'utf8',
+      )
+        .trim()
+        .split('\n')
+        .map(JSON.parse)
+      assert.equal(
+        events.filter((e) => e.type === 'member.dispatched').length,
+        correction === 'decline' ? 2 : 1,
+      )
+      assert.equal(
+        events.find((e) => e.type === 'member.steered')?.outcome,
+        correction === 'decline' ? undefined : correction === 'uncertain' ? 'unknown' : 'accepted',
+      )
+    },
+  )
+
 test(
   'Bundled Codex MCP waits for a member question and two subscription-driven review rounds',
   { timeout: 30000 },
@@ -294,7 +337,11 @@ test(
     const { call: dev } = await connect(t, 'child-1')
     const { call: review } = await connect(t, 'child-2')
     await call('playbook_activate', activate)
-    const { native } = await call('post_message', { receivers: ['developer'], content: 'Fix export' })
+    const { native } = await call('post_message', {
+      receivers: ['developer'],
+      content: 'Fix export',
+      task: 'csv',
+    })
     assert.deepEqual(
       native.map((m) => m.role),
       ['developer'],
@@ -308,7 +355,7 @@ test(
     await call('post_message', { topic: 'changes.scope', content: 'CSV only' })
     assert.equal((await dev('read_messages', { query: 'CSV' })).messages[0].sender, 'main')
     const work = await dev('codex_inbox')
-    assert.match(work.input, /read_messages/)
+    assert.equal(JSON.parse(work.input).content, 'Fix export')
     const {
       message: { id: questionId },
     } = await dev('post_message', { receivers: ['main'], kind: 'question', content: 'Which delimiter?' })
@@ -316,11 +363,11 @@ test(
     await assert.rejects(call('post_message', { kind: 'answer', content: 'invalid' }), /replyTo/)
     await call('post_message', { kind: 'answer', replyTo: questionId, content: 'comma' })
     const answer = await dev('codex_inbox', { batch: work.batch, result: 'asked' })
-    assert.ok(
-      answer.input.includes(
-        (await call('read_messages', { receiver: 'developer', kind: 'answer' })).messages.at(-1).id,
-      ),
-    )
+    const reply = JSON.parse(answer.input)
+    assert.equal(reply.task, 'csv')
+    assert.equal(reply.content, 'comma')
+    assert.equal(reply.replyTo, questionId)
+    assert.notEqual(answer.batch, work.batch)
     await assert.rejects(dev('codex_inbox', { batch: work.batch, result: 'duplicate' }), /current batch/)
     const waiting = call('codex_wait')
     await dev('post_message', { topic: 'changes.ready', content: 'patch A' })
@@ -1410,7 +1457,7 @@ test('a resumed Main offers the old child a fresh invitation only on demand', as
   assert.doesNotMatch(joined.instructions, /Fresh session/)
   const batch = await call('codex_inbox', {}, 'child')
   assert.notEqual(batch.batch, previous.batch)
-  assert.match(batch.input, /read_messages/)
+  assert.equal(JSON.parse(batch.input).content, 'Check effects')
   assert.doesNotMatch(batch.input, /First task/)
   await call('playbook_exit')
   await call('playbook_activate', activate)
@@ -1503,11 +1550,12 @@ test('Codex 0.4 binds sender, delivers a message without a topic and restores co
   })
   await dev('codex_inbox', { invitation: native[0].invitation })
   const work = await dev('codex_inbox')
-  assert.ok(work.input.includes(message.id))
+  assert.deepEqual(JSON.parse(work.input), message)
   assert.equal((await dev('read_messages', { ids: [message.id] })).messages[0].content, 'Implement')
   await assert.rejects(dev('write_goal', { action: 'add', text: 'no' }), /Leader/)
   const { message: reply } = await dev('post_message', { content: 'ready?', replyTo: message.id })
   assert.equal(reply.sender, 'developer@api')
+  assert.deepEqual(JSON.parse((await call('codex_wait')).notices[0]), reply)
   assert.equal(
     (await call('read_messages', { query: 'ready?', receiver: 'main' })).messages[0].id,
     reply.id,

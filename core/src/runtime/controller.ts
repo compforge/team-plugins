@@ -2,24 +2,19 @@ import { randomUUID } from 'node:crypto'
 import type { BoardMember, Board } from '../board/index.js'
 import type { MessageInput, Message } from '../board/message.js'
 import type { Role } from '../loader/index.js'
-import type { Observation, Trigger, FaultReason } from '../observation/events.js'
+import type { Observation, FaultReason } from '../observation/events.js'
 import { Heartbeat, progressReminder, reviewReminder } from './heartbeat.js'
 import { ancestry, type Trace } from './loop-guard.js'
 import { memberActivity, type Member, type MemberMetadata, type MemberStatus } from './member.js'
-import { ExecutionUnconfirmed } from './runner.js'
+import { ExecutionUnconfirmed, type Runner } from './runner.js'
+import { MessageSource, type Delivery } from './source.js'
 import type { Host } from './index.js'
-
-interface Delivery {
-  id: string
-  text: string
-  trace?: Trace
-  task?: string
-  message?: string
-}
 
 interface Execution {
   batchId: string
   tasks: Set<string>
+  runner?: Runner
+  steering?: Promise<void>
   receivedAt?: string
   progressAt?: string
 }
@@ -38,11 +33,10 @@ export interface ControllerContext {
 export class Controller {
   readonly member: Member
   private readonly clock = new Heartbeat()
-  private readonly pending: Delivery[] = []
+  readonly source: MessageSource
   private current?: Execution
   private scheduled = false
   private fault?: MemberStatus['fault']
-  private unread?: Set<string>
   private lastWakeAt?: string
   private latestProgress?: string
   private latestMessage?: string
@@ -57,6 +51,11 @@ export class Controller {
     private readonly ctx: ControllerContext,
     joinedAt?: string,
   ) {
+    this.source = new MessageSource((queueId, trigger) => {
+      this.ctx.save()
+      this.ctx.record({ type: 'member.queued', role: this.id, queueId, trigger })
+      this.schedule()
+    })
     this.joinedAt = joinedAt
     this.clock.lastActiveAt = joinedAt
     const controller = this
@@ -134,8 +133,7 @@ export class Controller {
   }
   onBoard(event: Extract<Observation, { type: `board.${string}` }>, time: string) {
     if (event.type === 'board.read') {
-      if (event.via === 'read') for (const ref of event.postIds) this.unread?.delete(ref)
-      else if (this.id === 'main') this.clock.reviewedAt = time
+      if (this.id === 'main' && event.via !== 'read') this.clock.reviewedAt = time
       return
     }
     this.clock.lastActiveAt = time
@@ -220,37 +218,79 @@ export class Controller {
 
   heartbeat(now: number) {
     const main = this.id === 'main'
-    const missed = !main && !this.busy && this.unread?.size
-    const since = main ? this.joinedAt : missed ? this.lastWakeAt : this.current?.receivedAt
+    const since = main ? this.joinedAt : this.current?.receivedAt
     if (!since || this.fault || !this.clock.due(since, now, main)) return
     const time = new Date(now).toISOString()
     this.clock.lastHeartbeatAt = time
     this.ctx.save()
     this.ctx.record({ type: 'member.heartbeat', role: this.id, batchId: this.batchId }, time)
     if (main) this.ctx.host.notify(reviewReminder, 'heartbeat')
-    else if (missed) {
-      const postIds = [...this.unread!]
-      this.unread = undefined
-      this.wake(
-        'Heartbeat: check unread references with read_messages. Verify prior effects. Do not repeat completed work. ' +
-          JSON.stringify(postIds),
-        { kind: 'heartbeat', postIds },
-        { trace: this.chain },
-      )
-    } else this.clock.pending = true
+    else this.clock.pending = true
   }
 
-  wake(input: string, trigger: Trigger, delivery: Pick<Delivery, 'trace' | 'task'> = {}) {
-    const queueId = randomUUID()
-    const message = 'postId' in trigger ? trigger.postId : undefined
-    this.pending.push({ id: queueId, text: input, message, ...delivery })
+  private get pending() {
+    return this.source.queue
+  }
+
+  private async consume(active: Execution) {
+    while (active.runner && !this.ctx.signal.aborted) {
+      const item = this.pending.find((entry) => !entry.followup)
+      if (!item) return
+      const { task } = item
+      if (
+        item.trigger.kind === 'direct' &&
+        task &&
+        active.tasks.has(task) &&
+        active.receivedAt &&
+        active.runner.steer &&
+        !this.pending.some(
+          (earlier) => earlier.followup && earlier.trigger.kind === 'direct' && earlier.task === task,
+        )
+      ) {
+        if (await this.steer(active, item)) continue
+      }
+      item.followup = true
+    }
+  }
+
+  /** @spec Only an explicit refusal permits a follow-up for a submitted steer.
+   * @case id=late-steer,desc=run settles during admission,expect=wait for the decision before starting another batch
+   * @link docs/architecture.md#dispatch
+   */
+  private async steer(active: Execution, item: Delivery) {
+    if (!active.runner?.steer || this.ctx.signal.aborted) return false
+    let outcome: 'accepted' | 'unknown' = 'accepted'
+    try {
+      const accepted = await active.runner.steer(item.text)
+      if (accepted === false) return false
+      if (accepted !== true) outcome = 'unknown'
+    } catch {
+      outcome = 'unknown'
+    }
+    if (this.ctx.signal.aborted) return false
+    this.chain = ancestry([{ trace: this.chain }, item])
+    this.pending.splice(this.pending.indexOf(item), 1)
+    this.ctx.record({
+      type: 'member.steered',
+      role: this.id,
+      batchId: active.batchId,
+      queueId: item.id,
+      outcome,
+    })
     this.ctx.save()
-    this.ctx.record({ type: 'member.queued', role: this.id, queueId, trigger })
-    this.schedule()
+    this.ctx.host.log(
+      'steer ' + outcome,
+      this.id + ' batch=' + active.batchId + ' post=' + item.trigger.postId,
+    )
+    if (outcome === 'unknown')
+      this.ctx.notice(
+        `Delivery of post ${item.trigger.postId} to ${this.id} is uncertain. It will not be replayed. Check the Board and prior effects.`,
+      )
+    return true
   }
 
   private schedule() {
-    if (!this.current && !this.scheduled && !this.fault && this.pending.length) {
+    if (!this.scheduled && !this.fault && this.pending.length) {
       this.scheduled = true
       queueMicrotask(() => {
         this.scheduled = false
@@ -262,20 +302,34 @@ export class Controller {
 
   /** @spec Consume each batch once. Only a confirmed stop permits the next batch to run.
    * @case id=unconfirmed,desc=disconnect after receipt,expect=block only this member without replay
-   * @case id=busy,desc=more references arrive during a turn,expect=a new runner receives them after settlement
+   * @case id=busy,desc=unrelated work arrives during a turn,expect=a new runner receives it after settlement
    * @link docs/architecture.md#dispatch
    */
   private async reconcile() {
-    if (this.ctx.signal.aborted || this.fault || this.current || !this.pending.length) return
+    if (this.ctx.signal.aborted || this.fault || !this.pending.length) return
+    if (this.current) {
+      const active = this.current
+      if (!active.runner || active.steering) return
+      active.steering = this.consume(active)
+      try {
+        await active.steering
+      } finally {
+        active.steering = undefined
+        if (active.runner && this.pending.some((item) => !item.followup)) this.schedule()
+      }
+      return
+    }
     const { member } = this
     const batch = this.pending.splice(0)
     const batchId = randomUUID()
-    this.current = { batchId, tasks: new Set(batch.flatMap((item) => (item.task ? [item.task] : []))) }
+    const active: Execution = {
+      batchId,
+      tasks: new Set(batch.flatMap((item) => (item.task ? [item.task] : []))),
+    }
+    this.current = active
     const { id } = member.metadata
     // Only the messages that triggered this turn contribute to its wakeup path.
     this.chain = ancestry(batch)
-    this.unread ??= new Set()
-    for (const item of batch) if (item.message) this.unread.add(item.message)
     const input = batch.map((item) => item.text).join('\n')
     this.failure = undefined
     this.lastResult = undefined
@@ -288,8 +342,14 @@ export class Controller {
         queueIds: batch.map((item) => item.id),
       })
       this.ctx.host.log('dispatch', id + ' batch=' + batchId)
-      const runner = this.ctx.host.runners.create(member)
-      const text = await runner.run({ batchId, input, signal: this.ctx.signal })
+      active.runner = this.ctx.host.runners.create(member)
+      let text: string
+      try {
+        text = await active.runner.run({ batchId, input, signal: this.ctx.signal })
+      } finally {
+        active.runner = undefined
+        await active.steering
+      }
       if (!this.ctx.signal.aborted) {
         this.lastResult = text
         this.clock.lastActiveAt = new Date().toISOString()
@@ -300,7 +360,6 @@ export class Controller {
       }
     } catch (error) {
       if (this.ctx.signal.aborted) return
-      this.unread = undefined
       if (error instanceof ExecutionUnconfirmed) this.block(error.reason, batchId)
       this.failure = String(error)
       this.clock.lastActiveAt = new Date().toISOString()
@@ -311,7 +370,7 @@ export class Controller {
       this.ctx.host.log('failed', id + ' ' + this.failure)
       this.ctx.notice(`${id} failed: ${this.failure}. Inspect read_members before continuing.`)
     } finally {
-      if (!this.unread?.size) this.chain = undefined
+      this.chain = undefined
       this.clock.pending = false
       this.current = undefined
       if (!this.ctx.signal.aborted) {

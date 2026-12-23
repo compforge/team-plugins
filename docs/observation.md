@@ -166,7 +166,7 @@ Check the batch and prior effects before assigning related work.
 
 Overview groups delegation by Playbook and role across activations. It counts
 one direct delivery or watch wakeup per recorded `member.queued` trigger,
-including pending work. Heartbeat checks count separately. Two messages
+including pending work. Reminders do not add a dispatch. Two messages
 for one member can share a batch. **Dispatch sources** counts batches separately. Board history
 alone cannot show how many tasks entered a queue.
 
@@ -256,8 +256,11 @@ When Codex reclaims an idle child,
 member's history remains available across bindings.
 
 A direct delivery or topic watch links a message ID to a queue ID.
-`member.dispatched` records the queue IDs in a batch. New work arriving
-during a turn stays queued for the next batch. The same batch ID follows
+`member.dispatched` records the initial queue IDs in a batch. A
+`member.steered` event links a subsequent input to the running batch by
+queue ID and batch ID. An `accepted` input joins the batch's triggers.
+An `unknown` outcome removes the input from the pending count and requires
+a check of prior effects. Neither adds a dispatch. The same batch ID follows
 native delivery, completion and failure. Replies use `replyTo` to reference
 the original message.
 

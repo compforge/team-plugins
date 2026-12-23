@@ -87,7 +87,7 @@ The Leader checks the combined result against the goals.
 ```mermaid
 flowchart LR
   subgraph Member
-    I([Idle]) -->|Direct / Watch / Heartbeat| R([Running])
+    I([Idle]) -->|Direct / Watch| R([Running])
     R --> W[Check context and work]
     W -->|Work complete| I
   end
@@ -150,14 +150,18 @@ Message topics carry no authority. Verify sender, scope and evidence.
 ### Who wakes on a post
 
 The [MemberManager](../core/src/runtime/manager.ts) checks recipients before
-publication. Once the Board has stored the message, it delivers references.
+publication. Once the Board stores the message, each recipient gets the
+complete message as a JSON line. This includes the sender, role, receivers,
+timestamp, ID, kind, content and any task, topic or reply target. Members and
+the Leader can act on this directly. Use `read_messages` for missing context
+or a clipped tool result. Reading a post never acknowledges delivery.
 
 1. Direct addresses work without watches. Main can start a new member
    by addressing it. Other members address existing members or `main`.
 2. `watch` on a role or the Leader matches the exact message topic.
    A receiver in that role satisfies its watch. Deduplicate by member and
    exclude the sender. A capacity problem goes to Main.
-3. A [heartbeat](#heartbeat) can prompt a check for missed references.
+3. A direct receiver who also matches a watch gets one direct delivery.
 
 Codex checks each call against the active seat. DSH and ACP expose the
 tools available to the bound member. Only Main can change goals.
@@ -237,15 +241,21 @@ same code in brackets so text-only hosts preserve it.
 A [Member](../core/src/runtime/member.ts) has stable `metadata` (address,
 name and identity), a `spec` referencing its role and a live `status`.
 [MemberManager](../core/src/runtime/manager.ts) owns the roster, quotas
-and routing. Each [Controller](../core/src/runtime/controller.ts) serializes
+and routing. The Board pushes each stored message to its selected recipients.
+A member's [MessageSource](../core/src/runtime/source.ts) snapshots the routed
+post, inserts it in the member's queue and schedules reconciliation. Each [Controller](../core/src/runtime/controller.ts) serializes
 one member's inbox and tracks its heartbeat and batch state. The host drives
 Main's turns. Each backend chooses how to execute a batch inside `Runner.run`.
 
 ```mermaid
 flowchart LR
   B[(Board)] -->|Direct or watch| M[MemberManager]
-  M -->|Route by address| C[Controller per member]
+  M -->|Route by address| Q[MessageSource per member]
+  Q -->|Ordered queue| C[Controller per member]
+  M -->|Main notice| L
   C -->|One batch| R[Runner.run]
+  C -.->|Same task and direct| S[Optional Runner.steer]
+  S -.->|Current turn only| H
   R -->|Resume or start| H[Native Codex, DSH or ACP]
   H -->|Member tools| B
   R -->|Outcome| C
@@ -268,11 +278,25 @@ The Runner finishes with that turn. The next turn gets a new Runner even
 when it resumes the same session.
 
 Each member has one queue and runs one batch at a time. Different members can
-work in parallel. Each idle member takes pending references together.
-A message arriving during a turn remains queued for the next turn,
-even when a member reads it before finishing. A blocked member can send
-a question to the member who can help and yield. A reply starts another
-turn when needed.
+work in parallel. Each idle member takes pending messages together. The
+MessageSource orders the queue by `createdAt`, preserving arrival order
+on ties. The Controller decides how to deliver each item when consuming that queue.
+A pending offer must settle before the next decision. A declined direct
+message keeps subsequent direct updates to the same task behind it.
+Updates to other active tasks can still reach the current turn.
+
+- After pickup, a direct post with a `task` in the current execution's task
+  set can enter that turn through the Runner's optional `steer(input)`.
+  A batch can have several tasks. Matching uses the published message's task,
+  including one inherited from a reply.
+- Watch-only messages, other tasks and messages without a task wait for the
+  next batch. The same applies if the backend lacks steering or declines it.
+- The Controller serializes offers and waits for the outstanding decision
+  before dispatching more work. Acceptance adds the message to the current
+  batch and its loop trace. An uncertain outcome alerts the Leader to check
+  the post and prior effects. Teamwork never resends that message automatically.
+
+See [backend delivery](sessions.md#turn-completion) for the available paths.
 
 A failed turn records a failure and alerts the Leader. The Controller
 never retries that batch. If the backend confirms execution has stopped,
@@ -295,11 +319,7 @@ to Teamwork. Playbook authors do not configure a schedule.
   Reading Members, Goals or listing or searching Messages counts as review.
   After ten minutes without a review or reminder, the host gets a review
   prompt. Ordinary chat does not defer it.
-- A successful turn that missed a referenced original gets one
-  idle catch-up after ten minutes. Opening originals clears those reminders.
-  No catch-up runs for a failed batch. Completed work and open goals by
-  themselves never wake idle members. An idle check asks for verification
-  of prior effects before acting. It does not retry the assignment.
+- Idle members stay idle even if they never called `read_messages`.
 - Send `kind: "progress"` with content for an update.
 
 Timer checks run without model calls. DSH can steer the root and deliver
@@ -344,14 +364,14 @@ wait, inspect `read_members`.
 Every wait returns `busy`, `notices` and `native`. Notices are consumed
 once. Check pending invitations, idle children that need a turn and faulted
 bindings. A busy reply with empty lists needs no intervention. Use
-`read_messages` for the original posts and `read_members` for results and
+`read_messages` for missing context and `read_members` for results and
 fault details.
 
 For advisory work, start the assigned child and continue the conversation.
 Only on a new turn or member update, use `codex_wait` with `seconds: 0` to
 collect buffered notices immediately. Use the referenced Board post to
 identify the original assignment. A finished Codex turn needs new input to
-run the Leader again. A post to a new or parked subscriber queues the hint
+run the Leader again. A post to a new or parked subscriber queues the full message
 and wakes a waiting Leader to start or resume that child.
 
 ### Ending an activation

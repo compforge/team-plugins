@@ -13,8 +13,8 @@ export function delegationDisabled(playbook: Playbook, role: Role) {
   return role !== playbook.leader && (playbook.config.maxMembers === 0 || role.config.maxMembers === 0)
 }
 
-/** @spec Merge direct and exact watch matches before delivery. Heartbeat can request one missed-work check.
- * @case id=overlap,desc=the same member is addressed and watching,expect=one queued reference
+/** @spec Merge direct and exact watch matches before delivery.
+ * @case id=overlap,desc=the same member is addressed and watching,expect=one delivery
  * @link docs/architecture.md#who-wakes-on-a-post
  */
 export class MemberManager implements MessageRouter {
@@ -130,17 +130,10 @@ export class MemberManager implements MessageRouter {
     }
   }
   private deliver(id: string, post: Message, roles: string[]) {
-    const hint =
-      post.sender +
-      ' sent a message' +
-      (post.topic ? ' [' + post.topic + ']' : '') +
-      '. Use read_messages({"ids":["' +
-      post.id +
-      '"]}).'
     if (id === 'main') {
       const blocked = roles.filter((role) => role !== 'leader')
-      const reason = blocked.length ? ' ' + this.quota(blocked) : ''
-      this.notice(!roles.length ? hint : `${hint} Matching roles: ${roles.join(', ')}.${reason}`)
+      this.notice(JSON.stringify(post))
+      if (blocked.length) this.notice(`Matching roles: ${roles.join(', ')}. ${this.quota(blocked)}`)
     } else {
       const trigger: MessageTrigger = {
         kind: roles.length ? 'subscription' : 'direct',
@@ -150,7 +143,7 @@ export class MemberManager implements MessageRouter {
       }
       const trace = this.loops.follow(this.get(post.sender).trace, id, trigger)
       if (!trace) return
-      this.get(id).wake(hint, trigger, { trace, task: post.task })
+      this.get(id).source.receive(post, trigger, trace)
     }
   }
   get mainReminderDue() {

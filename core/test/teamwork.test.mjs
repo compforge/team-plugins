@@ -659,7 +659,7 @@ test('read shared messages without side effects and reject empty content', async
   assert.throws(() => other.run.board.list('main', { after: first.before }), /cursor/)
 })
 
-test('only exact subscribers wake and busy members keep every message reference', async (t) => {
+test('only exact subscribers wake and busy members keep every message', async (t) => {
   const gate = Promise.withResolvers()
   const { run, calls, assign } = await setup(t, (role) =>
     role.id === 'reviewer' ? gate.promise : 'done',

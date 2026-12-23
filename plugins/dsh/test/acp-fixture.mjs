@@ -37,10 +37,8 @@ async function handle(method, params) {
       assert.ok(!result.isError, result.content[0].text)
       return JSON.parse(result.content[0].text)
     }
-    const raw = JSON.stringify(params.prompt)
-    const id = [...raw.matchAll(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/g)].at(-1)[0]
-    const [message] = (await call('read_messages', { ids: [id] })).messages
-    const input = raw + ' ' + message.content
+    const input = params.prompt.at(-1).text
+    const message = JSON.parse(input.split('\n').at(-1))
     if (message.content === 'inspect') {
       assert.equal(message.kind, 'question')
       await call('post_message', { kind: 'answer', replyTo: message.id, content: 'checked' })

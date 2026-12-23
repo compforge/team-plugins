@@ -65,6 +65,7 @@ export function acpProvider(ctx: Context) {
 
   return {
     close,
+    steer: sessions.steer,
     async dispatch(
       parent: Agent,
       run: PlaybookRun,
