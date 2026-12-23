@@ -32,7 +32,7 @@ const operationTypes = {
 
 // @spec Keep one timeline entry for a Board operation also captured by the optional event journal.
 // @case id=two-reads,desc=two identical reads within a millisecond,expect=two entries with their original batch IDs
-// @link docs/observation.md#reading-the-timeline
+// @link docs/observation.md#阅读时间线
 function timelineEvents(events, board) {
   if (!board) return events
   const key = (e) => JSON.stringify([e.activationId, e.time, e.type, e.role, e.postId, e.via])
@@ -184,7 +184,7 @@ export function project({ boards, runs, events }, filter = '') {
 
 // @spec Merge only the visible message window. Each Board owns its own SQL cursor.
 // @case id=uneven-boards,desc=one team fills the newest page,expect=older pages keep the other team's unseen messages exactly once
-// @link docs/observation.md#reading-the-board
+// @link docs/observation.md#查看-board
 export function sessionFeed(names, filters, getPage) {
   const limit = 20
   const multi = names.length > 1

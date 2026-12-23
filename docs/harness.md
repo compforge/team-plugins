@@ -1,0 +1,105 @@
+# Harness 接入
+
+用户可能在 DSH 中委派任务，让开发者通过 Codex 执行。这里有两个独立的选择。谁掌管用户的主会话？谁负责具体成员的执行？宿主接入前者，成员 Backend 接入后者。切换某个岗位的 Harness 不会迁移用户对话。
+
+| 主会话宿主 | 主会话标识 | 默认成员 Backend | 其他选择 |
+| --- | --- | --- | --- |
+| Codex 插件的 stdio MCP 服务 | `_meta.threadId` | Codex App Server | ACP 适配器 |
+| DSH 进程内 Cordis 插件 | 根 Agent 的 Session ID | DSH 子 Agent | ACP 适配器 |
+
+## Client 契约
+
+[Controller](member.md#reconcile) 决定何时执行。Backend 通过 [Client](../core/src/runtime/client.ts) 把这个决定落实为一次执行，负责接入模型、工具、会话和取消机制。
+
+| 操作 | 对 Backend 的要求 |
+| --- | --- |
+| `run({playbook, heartbeat, batchId, input, signal})` | 按给定身份执行一批输入，支持取消。普通成员直到本轮结束才返回结果字符串 |
+| `steer(input)` | 可选。只针对正在执行的这一轮。成功接收返回 `true`，确定未送达返回 `false`，无法判断时抛错 |
+| `close()` | 结束关联资源，处理仍在建立中的连接和未结束的执行。宿主关闭时等待清理完成 |
+
+`heartbeat` 标明整批输入是否都来自提醒。接收输入与完成执行有不同的时点。如果普通 Client 在提交成功时就返回，调度器会过早报告空闲，甚至并发执行下一批工作。MainClient 另有[投递契约](#mainclient-与宿主通知)。
+
+### ClientRegistry
+
+宿主在 Main Session 建立 ClientRegistry。打开 Board 时按 `playbook/role` 注册工厂，或者为默认 Backend 提供工厂。每个工厂接收一个 Member。Controller 在首次派发时获取自己的 Client，后续批次复用。同岗位的两个人可以共享工厂，各自持有连接和执行状态。
+
+### 绑定上下文与工具
+
+宿主从工作目录加载 Playbook 和角色配置，在 BoardBinding 下给成员绑定身份。将角色职责、当前目标和到达的工作交给成员，按需关联 Skill。发布工具时使用绑定的 Board 和成员地址，拒绝来自失效绑定或其他执行轮次的调用。
+
+普通成员的 Teamwork 工具仅包括 `read_members`、`read_goals`、`read_messages` 和 `post_message`。成员可以委托同队角色，但无权改写目标或切换 Board。文件系统、网络和命令权限取决于执行环境。只使用可信 Playbook、工作区和适配器。
+
+## 会话恢复
+
+用户恢复原来的主会话时，宿主根据 Harness、主会话 ID 和 Playbook 名找到[原 Board](board.md#持久化与恢复)。已加入成员的身份可以跨绑定延续。只有收到新工作，才需要尝试连接对应的成员 Session。
+
+1. 调用 [BoardBinding.previousSession](../core/src/runtime/index.ts) 查候选引用。Backend、Harness、模型选择和工作目录都要匹配。私有引用留在宿主侧，成员不能据此获得新绑定权限。
+2. 由 Backend 判断能否恢复。没有兼容引用、明确找不到会话，或适配器在提交前明确无法恢复时，可新建会话。其他错误按后端契约报告，不能假定输入从未送达。
+3. 绑定成功调用 `bound` 记录新引用。新会话在确认接收前用 `newSessionPrompt` 补充上下文。曾经处理过工作的成员会得到目标和最近进展、协作消息的线索，按需回查原文。复用已有会话时保留原上下文。
+4. 确认本轮接收后调用 `received`，关联正确的 batch ID。`released` 解除当前连接，储存的 ID 可以继续作为候选，直到下一次绑定替换它。
+
+失败的批次不会自动重放。若旧执行可能仍在运行，抛出 `ExecutionUnconfirmed`，由 Controller 阻断该成员并通知 Leader。若仅一次 `steer` 结果不明，报告该输入的风险。重新派发前检查旧执行、工作区和外部副作用。
+
+## MainClient 与宿主通知
+
+每个团队的 Leader Controller 都使用同一个 MainClient。它按顺序向现有主会话交付通知，返回 `{ delivered: true }` 表示宿主已接收。用户轮次的启停由宿主控制。关闭某一块 Board 只取消该绑定的待投递输入，不能关闭其他团队共用的主会话。
+
+### Codex Leader
+
+[Leader Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) 引导当前 Agent 发现团队、派发和等待。[MCP 服务](../plugins/codex/src/server.ts) 按线程缓存各团队的通知。必需工作未完成时，Leader 调用 `codex_wait`，在有通知、空闲或超时后检查 `busy` 与 `notices`。单次默认等待 45 秒，可缩短，超时仍忙则继续等待。取消等待会保留待取通知。
+
+可异步处理的建议性工作可以留在后台。主轮结束后需要新输入，通知无法自行开启 Codex 对话。下一轮用 `codex_wait({seconds: 0})` 取已有通知，用 `read_members` 核对结果和故障。宿主进程重启后改查 Board，内存通知不会恢复。
+
+### DSH Leader
+
+[DSH 插件](../plugins/dsh/src/sessions.ts) 可通过 `agent.steer` 提示原根 Agent，Leader 可以结束等待中的轮次。恢复的子 Agent 也可能向父会话发送结束消息。插件只过滤自己创建的成员产生的重复通知，必要时等待空的父轮次结束后再投递。
+
+## Backend 实现
+
+### Codex App Server
+
+[CodexClient](../plugins/codex/src/client.ts) 为每位成员按需启动私有 [stdio App Server](../plugins/codex/src/app-server.ts)，通过 `thread/resume` 恢复已保存的线程，或用 `thread/start` 创建线程。只有明确的 rollout 缺失错误会让已发起的恢复转为新建。连接断开时，已提交且未确认结束的执行需要排查。
+
+- 使用 PATH 上已登录的 `codex` 和本机 CLI 配置。只支持只读和工作区写入沙箱。成员拒绝交互式命令、文件与权限审批。不要假定主会话的临时权限会传递给成员。
+- 启动时禁用继承的 Teamwork Leader 插件。每轮提交前分页检查实际 MCP 工具清单，若仍存在 Leader 工具就停止派发。动态工具调用还会核对 thread ID 与 turn ID。
+- `turn/start` 后跟踪接收与 `turn/completed`，将结果交给 Leader。`turn/steer` 校验预期 turn ID，明确已无活动轮次时允许后续派发。运行超过 30 分钟未确认结束时报告故障。关闭时尝试 `turn/interrupt` 并释放进程。
+
+### DSH 子 Agent
+
+[会话适配器](../plugins/dsh/src/sessions.ts) 使用支持 `continuable` 的本地 Provider，先预留子会话 ID，在构建首轮工具集前绑定成员。具备会话持久化和查询服务时，后续输入送入同一子会话并等待 `subagent/end`。缺少服务时会告知 Leader，每批启动新的本地子 Agent。
+
+若 DSH 在接收前明确报告子会话无法继续，撤回旧绑定并提醒 Leader，再用新会话承接输入。运行中的 `steer` 在下一个可接收的步骤前交付。当前轮先结束时返回未送达，让 Controller 保留该输入。
+
+### ACP 适配器
+
+两个宿主共享 [ACP Client](../plugins/acp/src/index.ts)。适配器命令来自宿主配置，使用本机账户环境和自身沙箱。DSH 的 shell 限制不会自动传给外部进程。Teamwork 拒绝 ACP 的额外权限申请。DSH 通过[外部 Provider](../plugins/dsh/src/acp.ts) 将每轮执行登记到宿主。
+
+首次打开尝试 `resumeSessionId`。每次绑定都重新提供角色说明和工具。[MCP 中继](../plugins/acp/src/mcp.ts) 通过私有 Unix socket 服务一个成员。部分适配器在首轮才初始化 MCP，轮次结束仍未握手会被视为失败。调用失败会关闭连接与中继，下一批再尝试恢复。
+
+`acpx.steerTurn` 明确不支持时可以排队继续。`ACP_TURN_NOT_ACTIVE` 和超时无法证明输入未送达，需要核对。避免另起一轮模拟当前轮的补充输入。
+
+## 角色配置
+
+[解析器](../plugins/acp/src/harnesses.ts) 按字段依次采用 `~/.teamwork/config.json` 的角色覆盖、`roles/<id>/config.json` 和宿主默认值。角色覆盖只允许 `harness`、`model`。配置在下次打开绑定时生效。省略模型时沿用角色设置或所选 Harness 的默认模型，Codex 使用本机 CLI 默认值。
+
+例如在 DSH 中让 Shipyard 的架构师和开发者使用 Codex，先安装并登录兼容的 ACP 适配器，将路径替换为本机路径。
+
+```json
+{
+  "harnesses": { "codex": ["/opt/agents/bin/codex-acp"] },
+  "roles": {
+    "shipyard/architect": { "harness": "codex" },
+    "shipyard/developer": { "harness": "codex" }
+  }
+}
+```
+
+省略 Harness、指定 `native` 或指定当前宿主名都会选择宿主默认 Backend。因此同一配置在 Codex 下仍使用 App Server。要在两个宿主都强制使用 ACP，选用不同名称如 `codex-preview`，并在 `harnesses` 中提供对应命令和参数。
+
+只有宿主可声明命令，任何受信任的 Playbook 都可能请求已配置的命令。缺少所需命令映射会阻止打开团队。禁用委派的角色仍校验语法，跳过可用性检查。进程启动和模型选择错误在首次执行时报告。
+
+## 接入新的 Backend
+
+实现 Client，注册工厂，明确绑定、接收、执行完成和不可确认的分界。宿主退出时等待 `Teamwork.close()`。接入新的主会话宿主还须提供稳定会话标识、MainClient 投递方式和作用域校验。
+
+参考 [Codex 测试](../plugins/codex/test/server.test.mjs) 与 [DSH 测试](../plugins/dsh/test/plugin.test.mjs)。覆盖同岗并发、同人串行、会话重连、工具隔离、拒绝补充输入、断线和取消。真实适配器还应走通首次派发、评审返工和重启后继续同一任务。

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 // @spec Resolve only catalog IDs. Codex appends renames, so the last nonblank name wins.
 // @case id=rename,desc=index changes without Teamwork activity,expect=next refresh shows the new name
-// @link docs/observation.md#main-sessions
+// @link docs/observation.md#查看主会话
 export function codexSessionNames() {
   const home = process.env.CODEX_HOME || join(homedir(), '.codex')
   const file = join(home, 'session_index.jsonl')

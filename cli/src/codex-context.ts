@@ -25,7 +25,7 @@ function sample(line: Buffer): Sample | undefined {
 
 // @spec Keep only usage samples and a complete-line cursor. Never cache or return rollout text.
 // @case id=partial-append,desc=refresh mid-record,expect=next refresh reads the complete sample once
-// @link docs/observation.md#reading-the-timeline
+// @link docs/observation.md#阅读时间线
 async function readUsage(file: string, prior?: Snapshot): Promise<Snapshot> {
   const handle = await open(file, 'r')
   try {

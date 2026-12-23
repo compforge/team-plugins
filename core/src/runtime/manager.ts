@@ -41,7 +41,7 @@ export class MemberManager {
 
 /** @spec Merge direct and exact watch matches before delivery.
  * @case id=overlap,desc=the same member is addressed and watching,expect=one delivery
- * @link docs/architecture.md#who-wakes-on-a-post
+ * @link docs/board.md#消息路由
  */
 export class Roster implements MessageRouter {
   private readonly addresses = new Map<string, Controller>()
@@ -229,7 +229,7 @@ export class Roster implements MessageRouter {
     return Array.from(this.addresses.values(), (m) => m.diagnostics())
   }
   /** @spec Members can discover roles before assignment. Role instructions and execution settings stay out of the directory.
-   * @link docs/architecture.md#board-contract
+   * @link docs/board.md#角色与成员
    */
   roles() {
     return [this.playbook.leader, ...this.playbook.roles.values()].map((role) => {
@@ -271,7 +271,7 @@ export class Roster implements MessageRouter {
   /**
    * @spec The first assignment is the default subscriber. Queued, idle and faulted members retain their slots for this activation.
    * @case id=queued-limit,desc=`two names before dispatch with maxMembers=1`,expect=`only the first enters the queue`
-   * @link docs/architecture.md#from-an-inbox-to-a-turn
+   * @link docs/board.md#任务归属与容量
    */
   private reserve(role: Role, name: string) {
     const member = metadata(this.playbook.name, role, name)
@@ -303,7 +303,7 @@ export class Roster implements MessageRouter {
   }
   /** @spec A bare role selects its task owner or default member. Only Main can add a named peer.
    * @case id=direct-role,desc=an unstaffed role receives direct work,expect=one slot even with a matching watch
-   * @link docs/architecture.md#who-wakes-on-a-post
+   * @link docs/board.md#消息路由
    */
   private resolveReceivers(message: Message, implicitReply: boolean) {
     const { sender, task } = message

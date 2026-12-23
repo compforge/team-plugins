@@ -41,7 +41,7 @@ const inventory = z.object({
 
 /** @spec Verify the effective inventory before submitting input, including on resume.
  * @case id=leader-tools,desc=Leader MCP tools still present after plugin override,expect=no turn starts
- * @link docs/sessions.md#codex-app-server
+ * @link docs/harness.md#codex-app-server
  */
 async function checkMemberTools(server: AppServer, threadId: string) {
   let cursor: string | null | undefined
@@ -73,7 +73,7 @@ interface Active {
 
 /** @spec A private App Server thread receives only its bound member tools.
  * @case id=lost-response,desc=connection lost after submission,expect=block the member without replay
- * @link docs/sessions.md#codex-app-server
+ * @link docs/harness.md#codex-app-server
  */
 export class CodexClient implements Client {
   private server?: AppServer

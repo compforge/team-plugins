@@ -25,7 +25,7 @@ export interface MessageRouter {
 /**
  * @spec Each session and Playbook own a roster, goals and append-only message history. Only publishing wakes subscribers.
  * @case id=invalid-post,desc=`missing required field`,expect=`no entry and no wakeup`
- * @link docs/architecture.md#board-contract
+ * @link docs/board.md#共享上下文与工具
  */
 export class Board {
   readonly maxGoals: number
@@ -74,7 +74,7 @@ export class Board {
 
   /** @spec Goal order records what was added, without inferring which goals still apply.
    * @case id=coexisting-goals,desc=`Leader adds a second goal`,expect=`both remain visible without waking anyone`
-   * @link docs/architecture.md#board-contract
+   * @link docs/board.md#目标
    */
   addGoal(id: string, text: string) {
     this.role(id)
@@ -143,7 +143,7 @@ export class Board {
    * @spec Board queries return chronological previews. Before and after are exclusive
    * post IDs in publication order, independent of timestamps and current role changes.
    * @case id=large-post,desc=a report exceeds the preview budget,expect=the next page resumes without a gap
-   * @link docs/architecture.md#board-contract
+   * @link docs/board.md#读取消息
    */
   list(id: string, options: BoardQuery = {}) {
     this.role(id)

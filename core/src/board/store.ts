@@ -253,7 +253,7 @@ export function listBoards(harness: string, mainSession?: string): BoardInfo[] {
 /**
  * @spec One writer per harness/session/playbook. Readers see the roster and operation log at a single commit.
  * @case id=dead-host,desc=writer terminated without exit,expect=next activation restores the roster and session references without live grants
- * @link docs/architecture.md#board-contract
+ * @link docs/board.md#持久化与恢复
  */
 export class BoardStore {
   private db: DatabaseSync

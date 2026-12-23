@@ -22,7 +22,7 @@ export interface Host {
 /**
  * @spec An activation binds one shared Board and owns one serial inbox per member. Hosts decide whether a stored member session can resume.
  * @case id=relay,desc=`review asks for a revision`,expect=`developer receives the complete message from the Board`
- * @link docs/architecture.md
+ * @link docs/board.md#定义与作用域
  */
 export class BoardBinding {
   readonly id = randomUUID()
@@ -153,7 +153,7 @@ export class BoardBinding {
   }
 
   /** @spec Restore shared evidence and identities. Bindings, work queues and capabilities belong to the new activation.
-   * @link docs/architecture.md#board-contract
+   * @link docs/board.md#持久化与恢复
    */
   private resume(saved: NonNullable<ReturnType<BoardStore['restore']>>, time: string) {
     this.board.restore(saved)
@@ -179,7 +179,7 @@ export class BoardBinding {
   /**
    * @spec Hosts call this only when opening a new session, before acknowledging receipt.
    * @case id=replace-session,desc=`same member, new session`,expect=`link shared evidence without replaying prior work`
-   * @link docs/sessions.md#the-host-contract
+   * @link docs/harness.md#绑定上下文与工具
    */
   newSessionPrompt(id: string, input: string) {
     return this.roster.get(id).newSessionPrompt(input)
@@ -207,7 +207,7 @@ export class BoardBinding {
   /**
    * @spec One private session reference per Board member. Only a compatible host may try it.
    * @case id=resume-member,desc=Main reopens its Board,expect=the same member can resume without replaying work
-   * @link docs/sessions.md#reopening-a-board
+   * @link docs/harness.md#会话恢复
    */
   previousSession(id: string, backend: string) {
     const m = this.roster.get(id)
@@ -245,7 +245,7 @@ export class BoardBinding {
   /**
    * @spec Observe the root conversation for the lifetime of the activation, including idle gaps.
    * @case id=idle-followup,desc=Human asks to continue after work drains,expect=Local observation without a Board post or a wakeup
-   * @link docs/observation.md#leader-coordination
+   * @link docs/observation.md#leader-与人类输入
    */
   userInput(input?: string) {
     if (!this.closed) this.record({ type: 'user.input', input })
@@ -274,7 +274,7 @@ export class BoardBinding {
 
   /** @spec Resolve the complete address list before reserving any slots. A message is shared even with no receivers.
    * @case id=fanout,desc=one receiver also watches the topic,expect=one delivery
-   * @link docs/architecture.md#board-contract
+   * @link docs/board.md#消息路由
    */
   sendMessage(id: string, input: MessageInput) {
     const sender = this.roster.get(id)

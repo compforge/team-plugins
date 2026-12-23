@@ -71,7 +71,7 @@ function team(name) {
 }
 
 // @spec A Board spans activations. Filtering or exporting messages leaves members and open goals intact.
-// @link docs/observation.md#reading-the-board
+// @link docs/observation.md#查看-board
 export function current({ board, path, read, controls, openTime, conversation }) {
   const members = el('section', 'panel', el('h2', '', 'Members · ' + board.members.length))
   members.append(

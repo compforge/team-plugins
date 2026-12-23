@@ -1,7 +1,7 @@
 /**
  * @spec Hosts can forward only the message, so keep the code and recovery hint in it.
  * @case id=member-quota,desc=`a new name exceeds maxMembers`,expect=`identify the limit and reuse options`
- * @link docs/architecture.md#runtime-errors
+ * @link docs/board.md#常见错误
  */
 export class PlaybookError extends Error {
   private constructor(
