@@ -146,8 +146,9 @@ Select a **Main Session** or run `teamwork view <thread-id>` to open
 **Overview**. Expand an activation under **Observation coverage** to see
 which layer supplied each file. Explore relationships in **Graph** and follow events and
 Board operations in **Timeline**. These views span activations and support
-filtering by Playbook. Open **Board** for one Playbook's Members, open
-Goals and original Messages. The [conversation](docs/observation.md#reading-the-board)
+filtering by Playbook. In **Board**, keep **All Playbooks** selected to
+see each team's members and open goals above one chronological message feed.
+Select a Playbook badge to focus on that team. The [conversation](docs/observation.md#reading-the-board)
 opens at the latest messages. Scroll up for older posts or filter by sender,
 role, kind or message topic. Export all matches as Markdown. For example, filter by
 sender `developer@api` for one member or role `developer` for all developers.

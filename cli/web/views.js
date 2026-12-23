@@ -23,7 +23,7 @@ export function overview({ groups, label, events, batches, delegation, openTime,
   const goals = boards.flatMap((g) => g.board.goals.map((goal) => ({ g, goal })))
   const recorded = groups.some((g) => g.runs.length)
   metrics(
-    ['Members', members, 'Joined across Playbooks'],
+    ['Members', members, groups.length > 1 ? 'Includes main once per team' : 'Joined this team'],
     ['Open goals', boards.length ? goals.length : '—', boards.length + ' saved Boards'],
     ['Messages', groups.reduce((n, g) => n + g.posts.length, 0), 'Shared messages'],
     [

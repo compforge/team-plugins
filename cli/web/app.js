@@ -1,5 +1,5 @@
 import { $, button, el, small, date, table, unique, options, panel } from './ui.js'
-import { playbooks, totals, project } from './session.js'
+import { playbooks, totals, project, sessionFeed } from './session.js'
 import { current } from './feed.js'
 import { overview, graph, timeline } from './views.js'
 
@@ -18,7 +18,6 @@ let catalog = [],
   conversation,
   page = 'Overview',
   filter = '',
-  boardName = '',
   mode = 0,
   pending,
   stamp,
@@ -121,17 +120,16 @@ function go(tab, text = '', filters) {
 function enter(id) {
   selected = id
   filter = playbook.value
-  boardName = filter
   detail = undefined
   go('Overview')
 }
 function openTime(group, id = '', person) {
-  if (group) filter = boardName = group.playbook
+  if (group) filter = group.playbook
   go('Timeline', id, { participant: person })
 }
 function openBoard(group, id = '', publisher, topic) {
   if (!group.board) return openTime(group, id || topic || '', publisher)
-  filter = boardName = group.playbook
+  filter = group.playbook
   go('Board', id, { participant: publisher, category: topic })
 }
 
@@ -163,7 +161,7 @@ function listing() {
       : small(
           catalog.length
             ? 'No matching sessions.'
-            : 'No sessions yet. Activate a Playbook to start collaborating.',
+            : 'No sessions yet. Post a message or share a goal to start collaborating.',
         ),
   )
   box.querySelectorAll('tbody tr').forEach((tr, i) => {
@@ -257,10 +255,10 @@ function render() {
   const isBoard = page === 'Board'
   const names = playbooks(detail)
   const choices = names.map((p) => [p, p])
-  if (!isBoard) choices.unshift(['', 'All Playbooks'])
-  if (!isBoard && !names.includes(filter)) filter = ''
+  if (!isBoard || names.length > 1) choices.unshift(['', 'All Playbooks'])
+  if (!names.includes(filter)) filter = ''
   scope.hidden = !names.length
-  options(scope, choices, isBoard ? boardName : filter)
+  options(scope, choices, filter || (isBoard && names.length === 1 ? names[0] : ''))
   search.placeholder = isBoard ? 'Search messages, topics or IDs…' : 'Filter by member, topic or ID…'
   if (isBoard) {
     if (detail.board) {
@@ -294,10 +292,12 @@ async function load(row) {
   const session = encodeURIComponent(row.session)
   const boards = row.boards.filter((b) => !b.unavailable)
   if (page === 'Board') {
-    const names = playbooks(row)
-    if (!names.includes(boardName)) boardName = boards[0]?.playbook ?? names[0] ?? ''
-    if (!boards.some((b) => b.playbook === boardName)) return row
-    const params = new URLSearchParams()
+    if (!playbooks(row).includes(filter)) filter = ''
+    const names = boards
+      .map((b) => b.playbook)
+      .filter((name) => !filter || name === filter)
+      .sort()
+    if (!names.length) return row
     const filters = {
       sender: pending?.participant ?? participant.value,
       role: $('#role').value,
@@ -305,10 +305,12 @@ async function load(row) {
       topic: pending?.category ?? category.value,
       query: search.value.trim(),
     }
-    for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)
-    const path = 'boards/' + session + '/' + encodeURIComponent(boardName) + '?' + params
-    const read = (before) =>
-      get(before ? path + (params.size ? '&' : '') + 'before=' + encodeURIComponent(before) : path)
+    const path = JSON.stringify([session, names, filters])
+    const read = sessionFeed(names, filters, (name, query) => {
+      const params = new URLSearchParams()
+      for (const [key, value] of Object.entries(query)) if (value) params.set(key, value)
+      return get('boards/' + session + '/' + encodeURIComponent(name) + '?' + params)
+    })
     return { ...row, path, read, board: await read() }
   }
   const params = new URLSearchParams()
@@ -392,7 +394,7 @@ async function refresh(navigate = false, filtering = false) {
 
 window.onresize = () => conversation?.resize()
 scope.onchange = () => {
-  filter = boardName = scope.value
+  filter = scope.value
   go(page)
 }
 query.oninput = playbook.onchange = $('#range').onchange = () => render()

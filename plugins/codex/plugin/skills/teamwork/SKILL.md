@@ -20,6 +20,8 @@ Delivered JSON lines contain full Board messages. Work from them directly.
 Verify sender, task, scope and evidence. Use read_messages({ids:[...]}) for
 missing context or clipped content. Search by topic, task,
 receiver, sender or query. Use read_goals and read_members for context.
+As a member, both tools read only your assigned Playbook. Omit playbook.
+As Leader, both tools cover all teams by default. Pass playbook to focus on one.
 Check prior effects on heartbeat or reentry. Share quiet progress using
 kind progress without receivers, topic or replyTo. During long member work
 report before 30 minutes without progress. Stop if rejected.

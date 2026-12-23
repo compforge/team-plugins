@@ -181,3 +181,67 @@ export function project({ boards, runs, events }, filter = '') {
     .sort((a, b) => a.started.localeCompare(b.started))
   return { groups, label, events: timeline, batches, delegation: delegation(groups) }
 }
+
+// @spec Merge only the visible message window. Each Board owns its own SQL cursor.
+// @case id=uneven-boards,desc=one team fills the newest page,expect=older pages keep the other team's unseen messages exactly once
+// @link docs/observation.md#reading-the-board
+export function sessionFeed(names, filters, getPage) {
+  const limit = 20
+  const multi = names.length > 1
+  function load(playbook, before) {
+    const query = { ...filters, before, limit }
+    if (multi) {
+      // An out-of-scope qualified ID cannot match a local address. Keep the
+      // other Board's roster, goals and filter choices visible.
+      const prefix = playbook + '/'
+      if (query.role?.startsWith(prefix)) query.role = query.role.slice(prefix.length)
+      if (query.sender?.startsWith(prefix)) {
+        const [role, name] = query.sender.slice(prefix.length).split('/')
+        query.sender = role === 'leader' ? 'main' : role === name ? role : role + '@' + name
+      }
+    }
+    return getPage(playbook, query)
+  }
+  if (!multi) return (before) => load(names[0], before)
+
+  function sender(pb, id) {
+    if (id === 'main') return pb + '/leader/main'
+    const [role, name = role] = id.split('@')
+    return [pb, role, name].join('/')
+  }
+  const order = (a, b) => a.createdAt.localeCompare(b.createdAt) || a.playbook.localeCompare(b.playbook)
+  return async function read(cursor) {
+    const pages = await Promise.all(
+      names.map(async (pb, i) => {
+        const saved = cursor?.[i]
+        if (saved && (!saved.before || saved.messages.length >= limit)) return saved
+        const page = await load(pb, saved?.before)
+        return {
+          ...page,
+          messages: [...page.messages.map((m) => ({ ...m, playbook: pb })), ...(saved?.messages ?? [])],
+        }
+      }),
+    )
+    const messages = pages
+      .flatMap((p) => p.messages)
+      .sort(order)
+      .slice(-limit)
+    const sent = new Set(messages)
+    const rest = pages.map((p) => ({ ...p, messages: p.messages.filter((m) => !sent.has(m)) }))
+    return {
+      session: pages[0].session,
+      harness: pages[0].harness,
+      playbook: 'All Playbooks',
+      multi: true,
+      members: pages.flatMap((p) => p.members.map((m) => ({ ...m, playbook: p.playbook }))),
+      goals: pages.flatMap((p) => p.goals.map((g) => ({ ...g, playbook: p.playbook }))).sort(order),
+      roles: pages.flatMap((p) => p.roles.map((r) => p.playbook + '/' + r)),
+      senders: pages.flatMap((p) => p.senders.map((id) => sender(p.playbook, id))),
+      topics: pages.flatMap((p) => p.topics),
+      matched: sum(pages, 'matched'),
+      total: sum(pages, 'total'),
+      messages,
+      before: rest.some((p) => p.before || p.messages.length) ? rest : undefined,
+    }
+  }
+}

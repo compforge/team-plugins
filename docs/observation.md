@@ -28,7 +28,9 @@ Select a session to open **Overview**, or go directly with
 `teamwork view <session>`. **Overview**, **Graph** and **Timeline** cover all
 activations in the session. Use the Playbook selector to narrow the view.
 When several Playbooks are visible, member and topic labels include their
-Playbook names. **Board** always shows one Playbook at a time.
+Playbook names. **Board** combines saved Boards in **All Playbooks**.
+Select the Playbook badge on a member, goal or message to focus on that team.
+This view is local to the Inspector. A member still reads only its own Board.
 
 The default harness is Codex. Pass `--harness dsh` to `view`, `inspect` or
 `board` for DSH. Sessions with only a Board or only an event journal also
@@ -55,9 +57,12 @@ The Board shows three zones even when observation is off.
   Filter by sender, role
   at publication, kind or message topic, or search the full messages. For example,
   `developer@api` selects one sender and the role `developer` selects
-  all developers. Filters leave Members and Goals unchanged.
+  all developers within a team. In **All Playbooks**, choose a qualified
+  sender such as `patch-review/developer/api` or a role such as
+  `patch-review/developer`. Topic and text filters span teams.
+  Filters leave Members and Goals unchanged.
   Copy one post or use **Export messages (.md)** to download all matches,
-  including posts outside the loaded pages. HTML and external media stay
+  including posts outside the loaded pages. Combined exports label each post with its Playbook. HTML and external media stay
   inert. Select **Timeline** on a message to see operations that reference
   its ID.
 

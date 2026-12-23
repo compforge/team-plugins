@@ -20,7 +20,7 @@ export const leaderTools = messageTools.map((tool) => ({
   description:
     tool.description +
     (tool.name === 'read_members' || tool.name === 'read_goals'
-      ? ' Omit playbook to inspect all teams. Specify playbook for one team.'
+      ? ' As Leader, omit playbook to inspect all teams or specify playbook for one team.'
       : ' Select one Board with playbook.') +
     (tool.name === 'post_message'
       ? ' Address playbook/role or playbook/role/member to select the Board automatically.'

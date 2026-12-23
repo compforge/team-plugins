@@ -525,6 +525,33 @@ article:focus {
 .post-head .muted {
   font-size: 14px;
 }
+.team {
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: #edf0fb;
+  color: #394f88;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.team:hover,
+.team:focus-visible {
+  background: #dce3f8;
+  text-decoration: underline;
+}
+.member-address {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.member-address .link {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.zones li .row {
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
 .topic {
   font-size: 13px;
   min-height: 26px;
