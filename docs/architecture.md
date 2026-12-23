@@ -110,9 +110,12 @@ through coverage. Each Board tracks membership, limits and operations
 independently. Every member can read three zones.
 
 - `read_members` returns `roles` and `members` in one snapshot. Each role
-  lists its `id`, `assigned` count and optional `maxMembers`. For example,
-  `{"id":"developer","assigned":0,"maxMembers":3}` means no developer
-  has been assigned. A zero limit disables delegation. An omitted limit
+  lists its `id`, `description`, `watch` topics, `assigned` count and optional
+  `maxMembers`. The implicit Leader uses the Playbook description and watches.
+  Use the description to find the right role, then address an existing
+  member by ID or post a matching topic. For example, a developer can
+  publish `changes.ready` when the reviewer watches that topic, even with
+  `assigned: 0`. A zero limit disables delegation. An omitted limit
   leaves capacity subject to the Board's top-level `maxMembers`, which
   excludes the Leader. Each assigned member has one entry in `members`,
   including during first dispatch. Only Main gets results, failure details,
@@ -269,7 +272,8 @@ Each member has one queue and runs one batch at a time. Different members can
 work in parallel. Each idle member takes pending references together.
 A message arriving during a turn remains queued for the next turn,
 even when a member reads it before finishing. A blocked member can send
-a question to Main and yield. A reply starts another turn when needed.
+a question to the member who can help and yield. A reply starts another
+turn when needed.
 
 A failed turn records a failure and alerts the Leader. Inspect `read_members`
 and any side effects before retrying. The failed batch is never replayed

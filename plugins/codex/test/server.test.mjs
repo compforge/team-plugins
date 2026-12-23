@@ -160,6 +160,13 @@ test(
     const assignment = await call('post_message', { receivers: ['developer'], content: 'Fix export' })
     await child.call('playbook_join', { invitation: assignment.native[0].invitation })
     const publicView = await child.call('read_members')
+    const reviewer = publicView.roles.find((r) => r.id === 'reviewer')
+    assert.deepEqual(reviewer, {
+      id: 'reviewer',
+      description: 'Check the proposed change against its goal.',
+      watch: ['changes.ready'],
+      assigned: 0,
+    })
     const joined = publicView.members
     assert.equal(publicView.native, undefined)
     assert.equal(publicView.releasable, undefined)
@@ -180,7 +187,7 @@ test(
     assert.deepEqual(await child.call('read_goals'), { goals: [dates] })
     await child.call('playbook_next')
     assert.ok((await call('read_members')).members[1].lastWakeAt)
-    await child.call('post_message', { topic: 'changes.ready', content: 'only in the first thread' })
+    await child.call('post_message', { topic: reviewer.watch[0], content: 'only in the first thread' })
     // This subscription fired before the Leader started waiting.
     const pending = await call('playbook_wait')
     assert.deepEqual(

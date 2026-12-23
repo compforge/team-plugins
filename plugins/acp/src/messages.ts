@@ -26,7 +26,7 @@ function tool<S extends z.ZodRawShape>(
 export const messageTools = [
   tool(
     'post_message',
-    'Post a message to the shared Board. Every member can read it. Address member IDs or supply a watched topic to request work. Only main can start new members (role or role@name). kind defaults to message. Use question for a question, answer with replyTo for a response, or progress for an update. A reply defaults to the original sender. For quiet progress omit receivers, topic and replyTo.',
+    'Post a message to the shared Board. Every member can read it. Address member IDs or supply a watched topic to request work. Only main can address an unassigned member directly (role or role@name). kind defaults to message. Use question for a question, answer with replyTo for a response, or progress for an update. A reply defaults to the original sender. For quiet progress omit receivers, topic and replyTo.',
     {
       content: str,
       kind,
@@ -63,7 +63,7 @@ export const messageTools = [
   ),
   tool(
     'read_members',
-    'Read role capacity and all registered members, including queued work. Main also receives results, faults and held loops.',
+    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Use members for direct addresses and current activity, including queued work. Main also receives results, faults and held loops.',
     {},
     ({ run, id }) => run.readMembers(id),
   ),
