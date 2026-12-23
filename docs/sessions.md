@@ -10,7 +10,7 @@ and capacity stay local. Each member's backend manages its own session.
 Only Main holds the implicit `leader` role. If no role matches or delegation is
 unavailable, Main handles the work within its permissions and explains the constraint. Preserve approval
 and [independent checks](architecture.md#from-an-inbox-to-a-turn).
-The host never dispatches `main` or counts it against `maxMembers`.
+The host binds `main` to the existing conversation. It consumes no `maxMembers` slot.
 
 Hosting that conversation and running a member are separate responsibilities.
 For example, selecting Codex for a DSH developer leaves the user talking to
@@ -185,7 +185,7 @@ with `kind` and optionally `sender` or `role`. See [message cursors](architectur
 and [heartbeat](architecture.md#heartbeat) for the timing of active
 reminders. A Board read has no effect on message delivery.
 
-The main member receives a review reminder through `Host.notify` while work
+The main member receives a review reminder through its Controller while work
 is running or queued for execution. Open goals alone stay quiet.
 In Codex, `codex_wait` returns the latest pending reminder. DSH delivers the
 notice to the original Leader. Review goals, the roster and progress on the
@@ -226,8 +226,10 @@ when a message is accepted would let the scheduler report idle or send the
 next batch while the first turn is still running. Tell the Leader when
 continuation fails or private context is unavailable. Never replay a batch
 that may already have started.
-`Host.notify` delivers a notice to the originating Leader using the host's
-[turn model](architecture.md#when-the-leader-acts).
+Supply one `MainClient` per Main Session. It serializes delivery from all
+Leader Controllers to the host's [inbox](architecture.md#when-the-leader-acts).
+A delivered result confirms host admission only. The host owns the user's turn
+and its lifetime. Closing a Board cancels only that Board's pending deliveries.
 
 ## Native DSH children
 

@@ -20,7 +20,7 @@ interface Batch {
   waitMs?: number
   pickupMs?: number
   workMs?: number
-  outcome?: 'completed' | 'failed'
+  outcome?: 'delivered' | 'completed' | 'failed'
   triggers: Trigger[]
   source: Trigger['kind'] | 'mixed' | 'unknown'
 }
@@ -131,8 +131,10 @@ export function summarize(events: PlaybookEvent[]) {
         case 'member.queued': {
           // Count each input once, including pending work, regardless of batch boundaries.
           const role = participants.get(e.role)?.role ?? e.role?.split('@', 1)[0] ?? 'Unknown'
-          if (e.trigger?.kind === 'direct') activity(role).assignments++
-          if (e.trigger?.kind === 'subscription') activity(role).subscriptions++
+          if (e.role !== 'main') {
+            if (e.trigger?.kind === 'direct') activity(role).assignments++
+            if (e.trigger?.kind === 'subscription') activity(role).subscriptions++
+          }
           pending.set(e.queueId, e)
           break
         }
@@ -172,11 +174,17 @@ export function summarize(events: PlaybookEvent[]) {
           }
           break
         }
+        case 'member.delivered':
         case 'member.completed':
         case 'member.failed': {
           const b = byId.get(e.batchId)
           if (b) {
-            b.outcome = e.type === 'member.failed' ? 'failed' : 'completed'
+            b.outcome =
+              e.type === 'member.delivered'
+                ? 'delivered'
+                : e.type === 'member.failed'
+                  ? 'failed'
+                  : 'completed'
             b.finished = e.time
             if (b.received) b.workMs = elapsed(b.received, e.time)
           }
@@ -196,10 +204,12 @@ export function summarize(events: PlaybookEvent[]) {
           break
       }
     }
-    const batches = [...byId.values()]
+    // Host deliveries have a separate lifecycle from delegated turns.
+    const all = [...byId.values()]
+    const batches = all.filter((b) => b.role !== 'main')
     const roster: RecordedMember[] = []
     const roles = [...participants.values()].map((role) => {
-      const jobs = batches.filter((b) => b.role === role.id)
+      const jobs = all.filter((b) => b.role === role.id)
       const queue = [...pending.values()].filter((e) => e.role === role.id)
       const fault = faults.get(role.id)
       const member = membership.get(role.id)
@@ -261,7 +271,7 @@ export function summarize(events: PlaybookEvent[]) {
       goals,
       posts,
       coordination: Object.values(coordination).some(Boolean) ? coordination : undefined,
-      queued: pending.size,
+      queued: [...pending.values()].filter((e) => e.role !== 'main').length,
       roles,
       batches,
       dispatches: batches.length,

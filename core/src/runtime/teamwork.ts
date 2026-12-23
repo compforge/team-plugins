@@ -1,5 +1,5 @@
 import { BoardBinding, type Host } from './index.js'
-import type { ClientRegistry } from './client.js'
+import type { ClientRegistry, MainClient } from './client.js'
 import { MemberManager } from './manager.js'
 import type { Playbook } from '../loader/index.js'
 import { listBoards, readBoardState, type BoardScope } from '../board/store.js'
@@ -36,6 +36,7 @@ export class Teamwork {
   private closing?: Promise<void>
   constructor(
     readonly clients: ClientRegistry,
+    readonly main: MainClient,
     readonly scope?: BoardScope,
   ) {
     this.boards = new BoardManager(scope)
@@ -43,14 +44,14 @@ export class Teamwork {
   get closed() {
     return !!this.closing
   }
-  open(playbook: Playbook, host: Omit<Host, 'clients'>, goal?: string) {
+  open(playbook: Playbook, host: Omit<Host, 'clients' | 'main'>, goal?: string) {
     if (this.closed) throw new Error('Teamwork session closed')
     const existing = this.boards.get(playbook.name)
     if (existing) return existing
     const binding = new BoardBinding(
       playbook,
       goal,
-      { ...host, clients: this.clients },
+      { ...host, clients: this.clients, main: this.main },
       this.scope,
       this.members,
     )

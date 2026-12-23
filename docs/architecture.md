@@ -262,21 +262,26 @@ A local roster resolves short addresses and enforces quotas and topic subscripti
 A member's [MessageSource](../core/src/runtime/source.ts) snapshots the routed
 post, inserts it in the member's queue and schedules reconciliation. Each [Controller](../core/src/runtime/controller.ts) serializes
 one member's inbox and tracks its heartbeat and batch state. The host drives
-Main's turns. Each backend chooses how to execute a batch inside `Client.run`.
+Main's turns. Each Board's Leader has its own queue. Direct messages, watches,
+review reminders, faults and idle notices reach that queue. Internal notices
+create no Board posts. A shared MainClient serializes delivery across teams.
+Only delegated work counts toward team activity, so delivering the idle
+notice cannot trigger another idle notice. Each backend chooses how to execute a batch inside `Client.run`.
 
 ```mermaid
 flowchart LR
   B[(Board)] -->|Direct or watch| M[MemberManager]
   M -->|Route by address| Q[MessageSource per member]
   Q -->|Ordered queue| C[Controller per member]
-  M -->|Main notice| L
+  M -->|Internal notice| Q
   C -->|One batch| R[Client.run]
   C -.->|Same task and direct| S[Optional Client.steer]
   S -.->|Current turn only| H
   R -->|Resume or start| H[Native Codex, DSH or ACP]
   H -->|Member tools| B
   R -->|Outcome| C
-  C -->|Failure notice| L[Leader]
+  C -->|Failure notice| Q
+  R -->|MainClient| L[Existing Leader session]
 ```
 
 `read_members` reports each member's `phase` (`idle`, `queued`, `running`
@@ -287,8 +292,8 @@ have pending work. An unconfirmed execution blocks that member for this activati
 Codex or DSH supplies native factories to the session's
 [ClientRegistry](../core/src/runtime/client.ts). ACP registers a factory for each
 role with a resolved external command. Role identities include the Playbook name.
-On first dispatch the Controller calls `clients.create(member)`. It reuses that
-Client for each serial `client.run({ batchId, input, signal })`. The backend
+On first delegated dispatch the Controller calls `clients.create(member)`. It reuses that
+Client for each serial `client.run({ playbook, heartbeat, batchId, input, signal })`. The backend
 applies execution settings, attaches tools and
 [reuses a session when possible](sessions.md#recovering-one-member).
 A replacement session keeps the same Client. On host shutdown, Teamwork cancels

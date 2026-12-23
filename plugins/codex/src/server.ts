@@ -8,6 +8,7 @@ import {
   ExecutionUnconfirmed,
   BoardBinding,
   ClientRegistry,
+  MainClient,
   journal,
   listBoards,
   discover,
@@ -73,7 +74,15 @@ class LeaderSession {
     readonly cwd: string,
   ) {
     this.history = journal('codex', id)
-    this.team = new Teamwork(new ClientRegistry(), { harness: 'codex', session: id })
+    this.team = new Teamwork(
+      new ClientRegistry(),
+      new MainClient(({ playbook, input, heartbeat }) => {
+        if (heartbeat) this.heartbeat.set(playbook, input)
+        else this.notices.push({ playbook, text: input })
+        this.wake?.()
+      }),
+      { harness: 'codex', session: id },
+    )
     this.boards = new LeaderBoards(
       this.team,
       cwd,
@@ -96,11 +105,6 @@ class LeaderSession {
       run = this.team.open(playbook, {
         cwd: this.cwd,
         observe: this.history.record,
-        notify: (text, kind) => {
-          if (kind === 'heartbeat') this.heartbeat.set(name, text)
-          else this.notices.push({ playbook: name, text })
-          this.wake?.()
-        },
         log(event, detail) {
           console.error('Teamwork', name, event, detail)
         },

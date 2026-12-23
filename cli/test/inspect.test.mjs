@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  MainClient,
   journal,
   loadPlaybook,
   ClientRegistry,
@@ -460,7 +461,7 @@ test(
     })
     const host = {
       log() {},
-      notify() {},
+      main: new MainClient(() => {}),
       clients: new ClientRegistry(() => ({ async close() {}, run: async () => 'done' })),
     }
     const scope = { harness: 'codex', session: 'thread' }
@@ -649,7 +650,7 @@ test('Main Session joins Board actions to their journal entries once, even with 
   const events = []
   const host = {
     observe: (e) => events.push(e),
-    notify() {},
+    main: new MainClient(() => {}),
     log() {},
     clients: new ClientRegistry(() => ({ async close() {}, run: async () => '' })),
   }

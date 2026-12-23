@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
+  MainClient,
   ClientRegistry,
   BoardBinding,
   loadPlaybook,
@@ -35,7 +36,7 @@ afterEach(() => {
 
 const host = {
   log() {},
-  notify() {},
+  main: new MainClient(() => {}),
   clients: new ClientRegistry(() => ({
     async close() {},
     async run() {
@@ -155,9 +156,7 @@ test('a full Board can be resumed without silently evicting a goal', async () =>
     'Later',
     {
       ...host,
-      notify(text) {
-        notices.push(text)
-      },
+      main: new MainClient(({ input }) => notices.push(input)),
     },
     scope,
   )
@@ -181,7 +180,7 @@ test('a dead host leaves committed Board writes and no live claim', () => {
       '-e',
       `
     import { loadPlaybook, BoardBinding } from '${new URL('../dist/index.js', import.meta.url).href}'
-    const run=new BoardBinding(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){},notify(){}},${JSON.stringify(scope)})
+    const run=new BoardBinding(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){}},${JSON.stringify(scope)})
     run.board.report('main','Before crash')
     process.exit(0)
   `,
@@ -369,7 +368,7 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
     import {loadPlaybook,BoardBinding,ClientRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
     const pb = await loadPlaybook(${JSON.stringify(definition)})
     pb.roles.get('developer').config={harness:'codex',model:'test'}
-    const run = new BoardBinding(pb,'Original',{cwd:'/project',log(){},notify(){},clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
+    const run = new BoardBinding(pb,'Original',{cwd:'/project',log(){},clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
     for (const name of ['api','ui']) run.bound(run.sendMessage('main',{content:'old task',receivers:['developer@'+name]}).receivers[0],'acp','private-'+name)
     process.exit(0)
   `,

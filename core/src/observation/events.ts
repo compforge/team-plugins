@@ -8,7 +8,7 @@ export interface MessageTrigger {
   by: string
   topic?: string
 }
-export type Trigger = MessageTrigger | { kind: 'heartbeat'; postIds: string[] }
+export type Trigger = MessageTrigger | { kind: 'heartbeat' | 'notice'; postIds: string[] }
 
 export interface Participant extends RoleConfig {
   id: string
@@ -71,7 +71,7 @@ export type Observation =
     }
   | { type: 'member.dispatched'; role: string; batchId: string; queueIds: string[] }
   | {
-      type: 'member.received' | 'member.completed' | 'member.failed'
+      type: 'member.received' | 'member.delivered' | 'member.completed' | 'member.failed'
       role: string
       batchId: string
       detail?: string
