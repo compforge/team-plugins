@@ -259,16 +259,22 @@ export class Controller {
    */
   private async steer(active: Execution, item: Delivery) {
     if (!active.runner?.steer || this.ctx.signal.aborted) return false
+    // A member may publish a reply before the backend reports acceptance.
+    // Include this delivery in the loop trace while its outcome is pending.
+    const previousTrace = this.chain
+    this.chain = ancestry([{ trace: previousTrace }, item])
     let outcome: 'accepted' | 'unknown' = 'accepted'
     try {
       const accepted = await active.runner.steer(item.text)
-      if (accepted === false) return false
+      if (accepted === false) {
+        this.chain = previousTrace
+        return false
+      }
       if (accepted !== true) outcome = 'unknown'
     } catch {
       outcome = 'unknown'
     }
     if (this.ctx.signal.aborted) return false
-    this.chain = ancestry([{ trace: this.chain }, item])
     this.pending.splice(this.pending.indexOf(item), 1)
     this.ctx.record({
       type: 'member.steered',

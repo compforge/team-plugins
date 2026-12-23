@@ -202,8 +202,10 @@ backend admission only. The model may still fail before acting.
   pre-step. If the run ends first, the offer is declined and the message stays
   queued. This avoids waking an idle child outside the Controller.
 - ACP under either host uses `acpx.steerTurn` against the current session.
-  `ACP_STEERING_UNSUPPORTED` and `ACP_TURN_NOT_ACTIVE` allow a follow-up.
-  A missing response after 60 seconds leaves delivery uncertain.
+  `ACP_STEERING_UNSUPPORTED` allows a follow-up. With `ACP_TURN_NOT_ACTIVE`,
+  the request may already have reached the agent. Treat this error and a
+  response timeout as uncertain delivery. Check prior effects before
+  assigning the work again.
   Starting another turn with mode `steer` would queue a separate prompt.
 - Native Codex MCP cannot safely push into a running child. The child picks up
   pending messages in the next batch via `codex_inbox`. The Leader never needs

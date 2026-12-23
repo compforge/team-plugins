@@ -144,11 +144,9 @@ async function connect(
             ])
             return true
           } catch (error) {
-            if (
-              isAcpRuntimeError(error) &&
-              (error.code === 'ACP_STEERING_UNSUPPORTED' || error.code === 'ACP_TURN_NOT_ACTIVE')
-            )
-              return false
+            if (isAcpRuntimeError(error) && error.code === 'ACP_STEERING_UNSUPPORTED') return false
+            // acpx also reports ACP_TURN_NOT_ACTIVE for missing or unrecognized
+            // outcomes after sending the request. Replaying could duplicate work.
             throw error
           } finally {
             deadline.removeEventListener('abort', expire)
