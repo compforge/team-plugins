@@ -11,15 +11,16 @@ It delegates specialist work by default, including simple edits.
 
 Members publish selected work to a shared Board. Teamwork reuses their sessions when possible.
 The current session joins as the Main Member (`main`). Only Main holds the implicit Leader role.
-A collaboration post can wake a subscriber directly. Progress reports are
-visible to everyone without waking subscribers. [Heartbeat](docs/architecture.md#heartbeat)
-prompts active members to share updates and the Leader to review outstanding work.
+Members work independently toward one outcome. Everyone can read the Board.
+A message wakes its explicit receivers and roles watching its exact key.
+After sharing results, each member can return to idle while others continue.
+[Heartbeat](docs/architecture.md#heartbeat) checks for missed work.
 [Loop Guard](docs/architecture.md#loop-guard) lets the Leader inspect and resolve a
 repeating subscription chain while unrelated work continues.
 
 The [Playbook Spec](https://github.com/compforge/playbooks) defines the portable format.
-Teamwork follows draft 0.3 for local collaboration, including the
-[Board contract](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.md#board). [See the example](examples/patch-review/PLAYBOOK.md) ·
+Teamwork supports draft 0.4 and retains 0.3 compatibility for local collaboration, including the
+[Board contract](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.md#board). [See the example](examples/messages/patch-review/PLAYBOOK.md) ·
 [Read the architecture](docs/architecture.md)
 
 ## Choose a Playbook
@@ -73,8 +74,8 @@ without specifying a model uses the selected harness's default model.
 
 Override the model or harness for a role such as `shipyard/steward` in
 `~/.teamwork/config.json`. See [role harnesses](docs/sessions.md#role-harnesses)
-for example commands and [upgrading to draft 0.3](docs/sessions.md#upgrading-to-draft-03)
-for the directory and host settings changes. Only the host supplies commands.
+for example commands and [upgrading to draft 0.4](docs/sessions.md#upgrading-to-draft-04)
+for the message format. Only the host supplies commands.
 Native Codex relies on the Leader to pass the invitation's model to spawn.
 MCP cannot independently confirm the model used.
 
@@ -188,11 +189,11 @@ checkout after building, pass its path.
 
 ```sh
 pnpm teamwork list
-pnpm teamwork validate ./examples/patch-review
+pnpm teamwork validate ./examples/messages/patch-review
 ```
 
-Listing reads the catalog. Validation also checks role definitions, tools
-and subscriptions. Invalid Playbooks produce a nonzero exit code.
+Listing reads the catalog. Validation also checks role definitions, configuration
+and watches. Invalid Playbooks produce a nonzero exit code.
 
 `pnpm smoke:git` tests the prebuilt package in a temporary Git repository.
 The [distribution workflow](.github/workflows/dsh.yml) runs this check on pull
@@ -212,7 +213,7 @@ use, skip the template command and change the name in the remaining commands.
 dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
 dsh plugin --profile teamwork add ./plugins/dsh
 mkdir -p .agents/playbooks
-cp -R examples/patch-review .agents/playbooks/
+cp -R examples/messages/patch-review .agents/playbooks/
 dsh teamwork
 ```
 

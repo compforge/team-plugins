@@ -55,7 +55,7 @@ export class Board {
   private lastGoalTime = -1
   private readonly topics = new Map<string, Set<Role>>()
   constructor(
-    playbook: Playbook,
+    private playbook: Playbook,
     private store: BoardStore,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
@@ -75,7 +75,11 @@ export class Board {
     const roles = [playbook.leader, ...playbook.roles.values()]
     for (const role of roles)
       for (const writer of role.writers.values()) this.topics.set(writer.topic, new Set())
-    for (const role of roles) for (const topic of role.subscribe) this.topics.get(topic)!.add(role)
+    for (const role of roles)
+      for (const topic of role.subscribe) {
+        if (!this.topics.has(topic)) this.topics.set(topic, new Set())
+        this.topics.get(topic)!.add(role)
+      }
   }
 
   members(id: string) {
@@ -138,13 +142,30 @@ export class Board {
       )
     }
     const post = this.post(id, role, 'collaboration', tool.topic, input)
-    const roles = [...this.topics.get(post.topic)!]
+    return this.route(post, [])
+  }
+
+  message(id: string, key: string | undefined, input: object, receivers: string[]) {
+    const post = this.post(id, this.role(id), 'collaboration', key ?? '', input)
+    return this.route(post, receivers)
+  }
+
+  private route(post: Post, receivers: string[]) {
+    const { sender: id } = post
+    const roles = [...(this.topics.get(post.topic) ?? [])]
     this.reserveSubscribers(roles.filter((role) => !this.subscriber(role)))
     // A Leader can receive the same post on behalf of several roles, excluding only the authoring role.
     const recipients = new Map<string, string[]>()
+    for (const receiver of receivers) if (receiver !== id) recipients.set(receiver, [])
     for (const target of roles) {
+      // A direct address already satisfies a watch for the same role.
+      if (receivers.some((receiver) => this.role(receiver) === target)) continue
       const recipient = this.subscriber(target, post) ?? 'main'
-      if (recipient === id && target === role) continue
+      if (recipient === id) {
+        if (target === this.role(id)) continue
+        // A missing specialist still needs a capacity notice, even on a Main-authored post.
+        if (this.playbook.spec === '0.4' && (id !== 'main' || target === this.playbook.leader)) continue
+      }
       const matches = recipients.get(recipient) ?? []
       matches.push(target.id)
       recipients.set(recipient, matches)
@@ -154,9 +175,16 @@ export class Board {
     return structuredClone(post)
   }
 
-  /** @spec A progress report is readable by all members and never routed to topic subscribers. */
-  report(id: string, text: string) {
-    const post = this.post(id, this.role(id), 'progress', 'progress', { text: required(text, 'text') })
+  /** @spec Unaddressed progress is quiet. In 0.4 the envelope alone controls delivery. */
+  report(id: string, text: string, metadata: { receivers?: string[] } = {}, key?: string) {
+    const post = this.post(
+      id,
+      this.role(id),
+      'progress',
+      this.playbook.spec === '0.4' ? (key ?? '') : 'progress',
+      { ...metadata, text: required(text, 'text') },
+    )
+    if (this.playbook.spec === '0.4') return this.route(post, metadata.receivers ?? [])
     this.append(post, [])
     return structuredClone(post)
   }
@@ -215,7 +243,12 @@ export class Board {
   list(id: string, options: BoardQuery = {}) {
     const subscriptions = this.subscriptions(id)
     const { topic, query } = options
-    if (topic !== undefined && topic !== 'progress' && !this.topics.has(topic))
+    if (
+      this.playbook.spec !== '0.4' &&
+      topic !== undefined &&
+      topic !== 'progress' &&
+      !this.topics.has(topic)
+    )
       throw new Error('Unknown Board topic')
     const page = this.store.list(options)
     this.record({

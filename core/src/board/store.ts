@@ -289,6 +289,28 @@ export class BoardStore {
     return { ...board, lastGoalTime, latest }
   }
 
+  // Use the latest explicit assignment from Main on this Board. The address is
+  // checked against the active roster, including after a role limit changes.
+  assigned(role: string, task: string) {
+    const row = this.db
+      .prepare(
+        `SELECT json_extract(payload,'$.detail.input.receivers') AS ids
+         FROM posts JOIN operations USING(seq)
+         WHERE sender='main' AND kind='collaboration'
+           AND json_extract(payload,'$.detail.input.task')=?
+           AND json_type(payload,'$.detail.input.receivers')='array'
+           AND EXISTS (SELECT 1 FROM json_each(payload,'$.detail.input.receivers')
+                       WHERE value=? OR instr(value,? || '@')=1)
+         ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(task, role, role)
+    if (!row) return
+    const ids = (JSON.parse(String(row.ids)) as unknown[]).filter(
+      (id): id is string => typeof id === 'string' && (id === role || id.startsWith(role + '@')),
+    )
+    if (ids.length === 1) return ids[0]
+  }
+
   /** Resolve replies from this Board's original posts, including those before reentry. */
   publisher(role: string, task: string, revision?: string) {
     const authors = this.db

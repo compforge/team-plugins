@@ -4,6 +4,8 @@ import type { Post } from './index.js'
 import type { BoardOperation } from './store.js'
 
 export interface BoardQuery {
+  receiver?: string
+  task?: string
   sender?: string
   role?: string
   topic?: string
@@ -80,7 +82,9 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
     !options ||
     typeof options !== 'object' ||
     Array.isArray(options) ||
-    Object.keys(options).some((key) => ![...filters, 'before', 'after', 'limit', 'query'].includes(key))
+    Object.keys(options).some(
+      (key) => ![...filters, 'receiver', 'task', 'before', 'after', 'limit', 'query'].includes(key),
+    )
   )
     throw new Error('Invalid Board query')
   const { before, after, query, limit = 20 } = options
@@ -104,10 +108,18 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
     clauses.push(key + '=?')
     params.push(required(options[key], key))
   }
+  if (options.task !== undefined) {
+    clauses.push("json_extract(payload,'$.detail.input.task')=?")
+    params.push(required(options.task, 'task'))
+  }
+  if (options.receiver !== undefined) {
+    clauses.push("EXISTS (SELECT 1 FROM json_each(payload,'$.detail.input.receivers') WHERE value=?)")
+    params.push(required(options.receiver, 'receiver'))
+  }
   const needle = query === undefined ? undefined : required(query, 'query').toLowerCase()
   const from =
     ' FROM posts' +
-    (needle ? ' JOIN operations USING(seq)' : '') +
+    (needle || options.task || options.receiver ? ' JOIN operations USING(seq)' : '') +
     ' WHERE ' +
     (clauses.join(' AND ') || '1')
   const forward = after !== undefined

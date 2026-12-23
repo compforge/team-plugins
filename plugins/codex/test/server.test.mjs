@@ -1532,3 +1532,58 @@ test('a released thread can rejoin only its own member with a new invitation', a
   assert.notEqual((await call('playbook_next', {}, 'worker')).batch, batch)
   await call('playbook_exit')
 })
+
+test('Codex 0.4 binds sender, delivers an unkeyed message and restores context without replay', async (t) => {
+  const { call, activate } = await connect(t)
+  const { call: dev } = await connect(t, 'child-1')
+  cpSync('examples/messages/patch-review', join(activate.cwd, '.agents/playbooks/patch-review'), {
+    recursive: true,
+  })
+  const active = await call('playbook_activate', activate)
+  assert.match(active.instructions, /send_message/)
+  const { goal } = await call('write_goal', { action: 'add', text: 'confirm export' })
+  assert.equal((await call('read_goals')).goals.length, 2)
+  await call('write_goal', { action: 'complete', ...goal })
+  await assert.rejects(call('board_members'), /0.4/)
+  await assert.rejects(call('send_message', { sender: 'fake', content: 'test' }))
+  const { message, native } = await call('send_message', {
+    content: 'Implement',
+    receivers: ['developer@api'],
+    task: 'export',
+  })
+  await dev('playbook_join', { invitation: native[0].invitation })
+  const work = await dev('playbook_next')
+  assert.ok(work.input.includes(message.id))
+  assert.equal((await dev('read_messages', { ids: [message.id] })).messages[0].content, 'Implement')
+  await assert.rejects(dev('write_goal', { action: 'add', text: 'no' }), /Leader/)
+  const { message: reply } = await dev('send_message', { content: 'ready?', replyTo: message.id })
+  assert.equal(reply.sender, 'developer@api')
+  assert.equal(
+    (await call('read_messages', { query: 'ready?', receiver: 'main' })).messages[0].id,
+    reply.id,
+  )
+  await dev('playbook_next', { batch: work.batch, result: 'blocked' })
+  await call('playbook_exit')
+  await call('playbook_activate', activate)
+  assert.equal((await call('read_members')).members.length, 2)
+  assert.equal((await call('read_messages', { task: 'export' })).messages.length, 2)
+  assert.equal((await call('playbook_status')).native.length, 0)
+  await call('playbook_exit')
+})
+
+test('Codex 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t) => {
+  const { call, activate } = await connect(t, 'leader', true)
+  cpSync('examples/messages/patch-review', join(activate.cwd, '.agents/playbooks/patch-review'), {
+    recursive: true,
+  })
+  const config = join(activate.cwd, '.teamwork/config.json')
+  const host = JSON.parse(readFileSync(config, 'utf8'))
+  host.harnesses.script[1] = fileURLToPath(new URL('../../dsh/test/acp-fixture.mjs', import.meta.url))
+  writeFileSync(config, JSON.stringify(host))
+  await call('playbook_activate', activate)
+  await call('send_message', { receivers: ['developer'], content: 'inspect' })
+  const result = await call('playbook_wait')
+  const { messages } = await call('read_messages', { receiver: 'main' })
+  assert.equal(messages[0]?.preview, 'checked', JSON.stringify(result))
+  await call('playbook_exit')
+})

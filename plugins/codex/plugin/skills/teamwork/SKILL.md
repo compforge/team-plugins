@@ -3,18 +3,29 @@ name: teamwork
 description: Discover local Playbooks and follow PLAYBOOK.md to carry a goal through to completion. Use for Playbook requests, Teamwork invitations or goals that match a Playbook such as shipyard. Delegate specialist work by default.
 ---
 
+## Shared Board
+
+Follow the active definition. For spec 0.4, use send_message with content.
+Address members in receivers, publish a watched key, or use replyTo for
+a question or answer. Preserve task labels. Everyone can read messages.
+Read each original with read_messages({ids:[...]}). Search by key, task,
+receiver, sender or query. Use read_goals and read_members for context.
+Check prior effects on heartbeat or reentry. Share quiet progress using
+kind progress without receivers, key or replyTo. During long member work
+report before 30 minutes without progress. Stop if rejected.
+
+For 0.3 only, use the declared writers via playbook_call, board_members,
+board_goals, board_list and board_read. Use playbook_delegate, playbook_ask,
+playbook_answer and playbook_progress as directed by the active instructions.
+Legacy updates can arrive with tool results.
+
 ## As a member
 
 If you received a Teamwork invitation, call playbook_join with it once and follow
 the returned role instructions. Check referenced skills in your own catalog.
-Call playbook_next for the assignment or Board reference. Check board_members
-and board_goals on demand. Use playbook_ask for questions.
-Tool results may include updates for the current batch. Apply their answers
-and read referenced Board posts as needed. Do not poll for updates.
-On a heartbeat reminder, check your assignment and share meaningful progress
-with playbook_progress using the received batch ID and text. This posts to the
-Board without waking anyone. Omit text only to renew liveness. During long
-work call playbook_progress before 30 minutes of silence. Stop if rejected.
+Call playbook_next for the assignment or Board reference. Check current
+context, do the work and share evidence. Address blockers to main and
+yield when waiting. Never poll for updates.
 Report each batch with playbook_next using its batch ID and either
 result or failure, including when waiting for an answer. Process any batch
 returned by that call. On idle, end the Codex turn immediately even if peers
@@ -30,7 +41,7 @@ a matching Playbook when asked or when a goal needs sustained work.
 A Playbook can guide the main member even when it works alone. On activation you
 become its Leader in this thread. Keep the original request and follow-ups
 here. Reopening the same Playbook by name in this thread restores its Board,
-even after exit or a plugin restart. Check board_goals and board_members.
+even after exit or a plugin restart. Check open goals and joined members.
 Use past posts as evidence. Verify what is still pending before delegating.
 After Codex resume, check playbook_status. If instructions are missing after
 resume or compaction, use playbook_status({includeInstructions:true}) to recover
@@ -44,14 +55,9 @@ result to its original assignment and revision.
 
 You are the main member. Continue the same work in each member's original
 thread whenever possible, even after a restart, release or recovery.
-Your member ID is main, including while covering another role. Share progress
-with playbook_progress using text and no batch. On a heartbeat reminder, inspect
-board_goals, board_members and board_list with kind progress. Filter by sender
-(member ID) or role at publication. board_list and board_search return recent
-previews. Follow before for older posts or after for newer ones with the same
-filters. Read original evidence by ID with board_read. Address blockers and
-missing updates where needed. A reminder alone calls for no new assignments
-or child turns.
+Your member ID is main, including while covering another role. On a heartbeat, inspect
+goals, members and progress. Address blockers and missing updates where
+needed. A reminder alone calls for no new assignments.
 
 1. Call playbook_list with the absolute local project path. Listing or discussing
    Playbooks never activates them. Use trusted Playbooks and workspaces only.
@@ -65,8 +71,8 @@ or child turns.
    chunks from the saved result. Follow the instructions and check referenced
    skills against your catalog.
 3. Only main holds the implicit Leader role. Delegate specialist work by
-   default, including simple edits. Call playbook_delegate with role, name and
-   task. Check playbook_status for assigned names and board_members for joined
+   default, including simple edits. For 0.4 send_message with receivers such as
+   ["developer@api"]. Check playbook_status for assigned names and read_members for joined
    members. Reuse a suitable member, queuing work if busy. Start another for
    independent work within maxMembers, such as api and ui for two developers.
    Check native subagent availability when needed.
@@ -78,13 +84,9 @@ or child turns.
    A notice never switches your role. Preserve approvals and independence
    requirements. Report any check that cannot be performed independently.
    Track handles by full address, such as
-   developer@api. A subscription goes to the unique publisher in that role
-   matching the task and any supplied revision. Otherwise the first assigned
-   member receives it. If a subscription starts a member, its name matches the role.
-   Use board_add_goal for shared work. Keep several goals open when useful.
-   At maxGoals, finish existing work before taking on more. Copy text and
-   createdAt from board_goals into board_complete_goal for finished work.
-   Check native bindings after delegation, answers, playbook_status and playbook_wait.
+   developer@api. In 0.4 use write_goal with action add for shared goals.
+   To complete one copy text and createdAt from read_goals and use action complete.
+   Check native bindings after send_message, playbook_status and playbook_wait.
    Handle each invitation once. When it includes resumeThread, first use
    followup_task with that exact thread ID and the new invitation. On hosts
    with resume_agent, resume that ID then use send_input. Ask the child to
@@ -120,7 +122,7 @@ or child turns.
    For each held subscription in loops, read its postId, check
    the repeated handoff and call playbook_resolve_loop with its id and action
    resume or stop. Check native bindings after resuming. Other work continues.
-   Answer questions with playbook_answer by ID, asking the user only when
+   Reply to the original question, asking the user only when
    needed. After an interrupted wait, check playbook_status.
 6. Once required work is complete, check the evidence against the goal.
    Start any optional background member before ending the turn. Report what

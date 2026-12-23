@@ -28,7 +28,7 @@ function dsh(...args) {
   return result.stdout
 }
 try {
-  const example = new URL('../../../examples/patch-review/', import.meta.url)
+  const example = new URL('../../../examples/messages/patch-review/', import.meta.url)
   const playbook = '.agents/playbooks/patch-review'
   cpSync(new URL('PLAYBOOK.md', example), join(home, playbook, 'PLAYBOOK.md'))
   cpSync(new URL('roles/', example), join(workspace, playbook, 'roles'), { recursive: true })
@@ -37,7 +37,7 @@ try {
   const result = dsh('headless', '--patch', patch, '--json', 'Use patch-review to add dates')
   for (const token of [
     'playbook_activate',
-    'playbook_delegate',
+    'board_send_message',
     'playbook_status',
     'Returned to Leader',
   ])

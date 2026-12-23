@@ -13,6 +13,7 @@ export function batchPrompt(batchId: string, input: string) {
   return 'Current batch for playbook_progress: ' + batchId + '\n' + input
 }
 
+export { messageTools } from './messages.js'
 export { boardPageHelp, boardTools, output, memberOutput, listenMcp } from './mcp.js'
 
 class MemberError extends Error {}

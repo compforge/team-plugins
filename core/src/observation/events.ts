@@ -3,6 +3,8 @@ import type { RoleConfig, Playbook } from '../loader/index.js'
 
 export type Trigger =
   | { kind: 'assignment' }
+  | { kind: 'heartbeat'; postIds: string[] }
+  | { kind: 'direct'; postId: string; by: string; topic: string }
   | { kind: 'subscription'; postId: string; by: string; topic: string }
   | { kind: 'answer'; questionId: string }
 

@@ -41,6 +41,7 @@ export interface Entry extends Layer {
   description: string
 }
 export interface Playbook extends Entry {
+  spec: '0.3' | '0.4'
   files: PlaybookFile[]
   config: PlaybookConfig
   authority: string
@@ -247,20 +248,26 @@ export async function loadPlaybook(entry: Entry): Promise<Playbook> {
   const authority = await loadAuthority(files, commonLinks)
   const warnings: string[] = []
   const topics = new Map<string, string>()
+  let messages = false
   async function role(id: string, filename: string) {
     const file = await files.required(filename)
     return at(file, async () => {
       const { data, description, instructions } = await definition(file)
+      if (id === 'leader') messages = data.spec === '0.4'
+      if (data.watch !== undefined && data.subscribe !== undefined)
+        throw new Error('Use only watch in 0.4')
+      if (!messages && data.watch !== undefined) throw new Error('watch requires spec "0.4"')
+      if (messages && data.subscribe !== undefined) warnings.push(file + ': migrate subscribe to watch')
       const allowed = [
         'description',
         'skills',
         'subscribe',
+        'watch',
         ...(id === 'leader' ? ['name', 'spec', 'roles'] : []),
       ]
       for (const key of Object.keys(data))
         if (!allowed.includes(key)) warnings.push(`${file}: unknown field ${key}`)
-      if ('board' in data)
-        throw new Error('Legacy board grants are unsupported. Use tools/ and subscribe.')
+      if ('board' in data) throw new Error('Legacy board grants are unsupported.')
       const links = new Map(commonLinks)
       await addLinks(files, links, filename, instructions)
       const role: Role = {
@@ -271,16 +278,21 @@ export async function loadPlaybook(entry: Entry): Promise<Playbook> {
         links,
         file,
         skills: data.skills === undefined ? [] : list(data.skills, 'skills'),
-        subscribe: data.subscribe === undefined ? [] : list(data.subscribe, 'subscribe').map(checkTopic),
-        writers: await writersFor(files, filename, topics, links),
+        subscribe:
+          data.watch !== undefined
+            ? list(data.watch, 'watch')
+            : data.subscribe === undefined
+              ? []
+              : list(data.subscribe, 'subscribe').map(checkTopic),
+        writers: messages ? new Map() : await writersFor(files, filename, topics, links),
       }
       return { role, data }
     })
   }
   const { role: leader, data } = await role('leader', 'PLAYBOOK.md')
   const ids = await at(leader.file, async () => {
-    if (data.spec !== undefined && data.spec !== '0.3')
-      throw new Error('Unsupported Playbook spec (expected "0.3")')
+    if (data.spec !== undefined && data.spec !== '0.3' && !messages)
+      throw new Error('Unsupported Playbook spec (expected "0.3" or "0.4")')
     if (!identifier.test(entry.name) || data.name !== entry.name)
       throw new Error('Invalid playbook name')
     if ('members' in data) throw new Error('Unsupported Playbook field members. Declare roles instead.')
@@ -293,9 +305,10 @@ export async function loadPlaybook(entry: Entry): Promise<Playbook> {
   for (const id of ids) roles.set(id, (await role(id, `roles/${id}/ROLE.md`)).role)
   for (const role of [leader, ...roles.values()])
     for (const topic of role.subscribe)
-      if (!topics.has(topic)) throw new Error(role.file + ': no writer for ' + topic)
+      if (!messages && !topics.has(topic)) throw new Error(role.file + ': no writer for ' + topic)
   return {
     ...entry,
+    spec: messages ? '0.4' : '0.3',
     config: await loadConfig(files, 'PLAYBOOK.md', playbookConfig),
     authority,
     files: [...files.selected.values()],

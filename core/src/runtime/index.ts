@@ -11,7 +11,7 @@ import { LoopGuard, ancestry, type Trace } from './loop-guard.js'
 import { PlaybookError } from '../errors.js'
 import { BoardStore, identity, type BoardOperation, type BoardScope } from '../board/store.js'
 import { randomUUID } from 'node:crypto'
-import { Board, memberState, type BoardMember } from '../board/index.js'
+import { Board, memberState, type BoardMember, type Post } from '../board/index.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
 
 /** One invocation covers a batch through the end of its work, not just admission. */
@@ -27,6 +27,27 @@ export interface Host {
 
 export function delegationDisabled(playbook: Playbook, role: Role) {
   return role !== playbook.leader && (playbook.config.maxMembers === 0 || role.config.maxMembers === 0)
+}
+
+interface MessageInput {
+  content: string
+  kind?: Post['kind']
+  key?: string
+  receivers?: string[]
+  task?: string
+  replyTo?: string
+}
+
+function messageView({ topic, input, ...post }: Post) {
+  const data = input as { text?: string; receivers?: string[]; task?: string; replyTo?: string } | null
+  return {
+    ...post,
+    key: topic || undefined,
+    content: data?.text ?? JSON.stringify(input),
+    receivers: data?.receivers,
+    task: data?.task,
+    replyTo: data?.replyTo,
+  }
 }
 
 interface Question {
@@ -47,6 +68,7 @@ interface Delivery {
   text: string
   trace?: Trace
   task?: string
+  message?: string
   updateFor?: string
 }
 interface Member {
@@ -56,6 +78,7 @@ interface Member {
   heartbeat: Heartbeat
   trace?: Trace
   queue: Delivery[]
+  unread?: Set<string>
   tasks?: Set<string>
   batchId?: string
   fault?: { id: string; reason: FaultReason; batchId?: string }
@@ -138,6 +161,8 @@ export class PlaybookRun {
         if (assigned?.length) {
           const task = reference(post?.input, 'task')
           if (task && assigned.length > 1) {
+            const owner = playbook.spec === '0.4' && this.store.assigned(role.id, task)
+            if (owner && assigned.includes(owner)) return owner
             const sender = this.store.publisher(role.id, task, reference(post?.input, 'revision'))
             if (sender && assigned.includes(sender)) return sender
           }
@@ -153,11 +178,14 @@ export class PlaybookRun {
       (id, post, roles) => {
         const author =
           post.sender === 'main' && post.role !== 'leader' ? `leader as ${post.role}` : post.sender
-        const hint = `${author} published ${post.topic}. Read it via board_read(id="${post.id}").`
+        const hint =
+          playbook.spec === '0.4'
+            ? `${author} sent a message. Use read_messages({"ids":["${post.id}"]}).`
+            : `${author} published ${post.topic}. Read it via board_read(id="${post.id}").`
         if (id === 'main') {
           const blocked = roles.filter((role) => role !== 'leader' && role !== this.covering?.id)
           const reason = blocked.length ? ' ' + this.quota(blocked) : ''
-          this.notice(`${hint} Matching roles: ${roles.join(', ')}.${reason}`)
+          this.notice(!roles.length ? hint : `${hint} Matching roles: ${roles.join(', ')}.${reason}`)
         } else {
           const trigger = {
             kind: 'subscription' as const,
@@ -172,14 +200,24 @@ export class PlaybookRun {
           const task = reference(post.input, 'task')
           const member = this.member(id)
           const updateFor =
-            task && !reference(post.input, 'revision') && member.tasks?.has(task)
+            playbook.spec !== '0.4' &&
+            task &&
+            !reference(post.input, 'revision') &&
+            member.tasks?.has(task)
               ? member.batchId
               : undefined
-          this.enqueue(id, hint, trigger, { trace, task, updateFor })
+          const direct = playbook.spec === '0.4' && roles.length === 0
+          this.enqueue(id, hint, direct ? { ...trigger, kind: 'direct' } : trigger, {
+            trace,
+            task,
+            updateFor,
+          })
         }
       },
       (event, time = new Date().toISOString(), detail) => {
         const m = this.member(event.role)
+        if (event.type === 'board.read' && event.via === 'read')
+          for (const ref of event.postIds) m.unread?.delete(ref)
         const heartbeat = m.heartbeat
         if (event.type !== 'board.read') heartbeat.lastActiveAt = time
         if (event.type === 'board.published') {
@@ -335,16 +373,28 @@ export class PlaybookRun {
     const now = Date.now()
     for (const m of this.members.values()) {
       const main = m === this.main
-      const since = main ? m.joinedAt : m.receivedAt
+      // One idle catch-up for unopened references. Never replay failed work.
+      const missed = !main && !m.running && !m.queue.length && !!m.unread?.size
+      const since = main ? m.joinedAt : missed ? m.lastWakeAt : m.receivedAt
       if (!since || m.fault || !m.heartbeat.due(since, now, main)) continue
-      if (main ? !this.needsReview : !m.batchId || this.waiting(m.id)) continue
+      if (main ? !this.needsReview : (!missed && !m.batchId) || this.waiting(m.id)) continue
       const time = new Date(now).toISOString()
       m.heartbeat.lastHeartbeatAt = time
       this.store.save(this.roster())
       this.record({ type: 'member.heartbeat', role: m.id, batchId: m.batchId }, time)
       try {
         if (main) this.host.notify(reviewReminder, 'heartbeat')
-        else m.heartbeat.pending = true
+        else if (missed) {
+          const postIds = [...m.unread!]
+          m.unread = undefined
+          this.enqueue(
+            m.id,
+            'Heartbeat: check unread references with read_messages. Verify prior effects. Do not repeat completed work. ' +
+              JSON.stringify(postIds),
+            { kind: 'heartbeat', postIds },
+            { trace: m.trace },
+          )
+        } else m.heartbeat.pending = true
       } catch (error) {
         this.host.log('heartbeat delivery failed', m.id + ' ' + String(error))
       }
@@ -359,7 +409,9 @@ export class PlaybookRun {
     if (!m.heartbeat.pending) return
     m.heartbeat.pending = false
     m.heartbeat.deliveredAt = Date.now()
-    return progressReminder
+    return this.playbook.spec === '0.4'
+      ? 'Share meaningful progress on the Board using kind progress. For blockers address main with a collaboration message.'
+      : progressReminder
   }
   resolveLoop(id: string, action: 'resume' | 'stop') {
     this.open()
@@ -455,6 +507,16 @@ export class PlaybookRun {
     const member = this.member(id)
     if (!member.lastWakeAt) return input
     const { latestProgress, latestCollaboration } = member
+    if (this.playbook.spec === '0.4')
+      return [
+        'Fresh session for ' +
+          id +
+          '. Read read_goals and check prior effects before acting on current work.',
+        ...[latestProgress, latestCollaboration]
+          .filter(Boolean)
+          .map((message) => 'read_messages(' + JSON.stringify({ ids: [message] }) + ')'),
+        input,
+      ].join('\n')
     return [
       `Fresh session for ${id}. Check board_goals for current priorities. Only act on the current assignment. Verify prior effects before continuing and ask the Leader if context is missing.`,
       latestProgress && `Your latest progress: board_read(id="${latestProgress}").`,
@@ -548,15 +610,21 @@ export class PlaybookRun {
     this.operation(m, 'members', 'wake', undefined, m.receivedAt)
     this.record({ type: 'member.received', role, batchId: m.batchId }, m.receivedAt)
   }
-  progress(id: string, batchId: string | undefined, text?: string) {
+  progress(
+    id: string,
+    batchId: string | undefined,
+    text?: string,
+    metadata?: { receivers?: string[] },
+    key?: string,
+  ) {
     const m = this.member(id)
     if (m === this.main) {
       if (batchId !== undefined) throw new Error('Main member has no dispatched batch')
-      return this.board.report(id, required(text, 'text'))
+      return this.board.report(id, required(text, 'text'), metadata, key)
     }
     if (!batchId || m.fault || m.batchId !== batchId || !m.receivedAt)
       throw new Error('Progress requires the current received batch')
-    const post = text === undefined ? undefined : this.board.report(id, text)
+    const post = text === undefined ? undefined : this.board.report(id, text, metadata, key)
     m.progressAt = post?.createdAt ?? new Date().toISOString()
     m.heartbeat.lastActiveAt = m.progressAt
     if (!post) this.store.save(this.roster())
@@ -591,7 +659,7 @@ export class PlaybookRun {
     this.store.save(this.roster())
     this.record({ type: 'member.recovered', role, faultId })
     this.host.log('member recovered', role)
-    this.schedule()
+    this.reconcile()
   }
   get busy() {
     return [...this.members.values()].some((m) => m.running || (!m.fault && m.queue.length))
@@ -640,7 +708,71 @@ export class PlaybookRun {
     return role
   }
 
+  /** @spec Resolve the complete address list before reserving any slots. A message is shared even with no receivers.
+   * @case id=fanout,desc=one receiver also watches the key,expect=one delivery
+   * @link docs/architecture.md#board-contract
+   */
+  sendMessage(id: string, input: MessageInput) {
+    const sender = this.member(id)
+    if (this.playbook.spec !== '0.4') throw new Error('Messages require spec 0.4')
+    const { content, key, replyTo, kind = 'collaboration' } = input
+    required(content, 'content')
+    if (kind !== 'progress' && kind !== 'collaboration') throw new Error('Invalid message kind')
+    if (key !== undefined) required(key, 'key')
+    const original = replyTo === undefined ? undefined : this.store.read(required(replyTo, 'replyTo'))
+    const task =
+      input.task ??
+      reference(original?.input, 'task') ??
+      (sender.tasks?.size === 1 ? [...sender.tasks][0] : undefined)
+    if (task !== undefined) required(task, 'task')
+    const receivers = [...new Set(input.receivers ?? (original ? [original.sender] : []))]
+    this.reserveReceivers(id, receivers)
+    const meta = { receivers, task, replyTo }
+    if (kind === 'progress') return messageView(this.progress(id, sender.batchId, content, meta, key)!)
+    return messageView(this.board.message(id, key, { ...meta, text: content }, receivers))
+  }
+
+  private reserveReceivers(id: string, receivers: string[]) {
+    const addresses: { role: Role; name: string }[] = []
+    const counts = new Map<Role, number>()
+    for (const receiver of receivers) {
+      if (this.members.has(receiver)) continue
+      const [roleId, name = roleId, ...extra] = required(receiver, 'receiver').split('@')
+      const role = this.playbook.roles.get(roleId!)
+      if (
+        id !== 'main' ||
+        !role ||
+        !name ||
+        extra.length ||
+        (name === role.id
+          ? receiver !== role.id
+          : name.length > 32 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name))
+      )
+        throw PlaybookError.unknownMember(receiver)
+      const count = (counts.get(role) ?? this.assigned.get(role)?.length ?? 0) + 1
+      if (count > (role.config.maxMembers ?? Infinity))
+        throw PlaybookError.memberQuota(receiver, {
+          role: { id: role.id, max: role.config.maxMembers! },
+        })
+      counts.set(role, count)
+      addresses.push({ role, name })
+    }
+    if (addresses.length > this.freeSlots())
+      throw PlaybookError.memberQuota(receivers.join(', '), { playbook: this.playbookLimit() })
+    for (const { role, name } of addresses) this.reserve(role, name)
+  }
+
+  readMessage(id: string, message: string) {
+    return messageView(this.board.read(id, message))
+  }
+
+  private legacy() {
+    if (this.playbook.spec === '0.4')
+      throw new Error('Use send_message with receivers or replyTo for spec 0.4')
+  }
+
   delegate(roleId: string, task: string, name: string) {
+    this.legacy()
     this.open()
     const role = this.playbook.roles.get(roleId)
     if (!role) throw PlaybookError.unknownRole(roleId)
@@ -656,6 +788,7 @@ export class PlaybookRun {
   }
 
   ask(id: string, question: string) {
+    this.legacy()
     const m = this.member(id)
     if (m === this.main) throw new Error('Main member cannot ask itself')
     m.heartbeat.pending = false
@@ -673,6 +806,7 @@ export class PlaybookRun {
     return key
   }
   answer(key: string, text: string) {
+    this.legacy()
     this.open()
     const pending = this.questions.get(key)
     if (!pending) throw new Error('Unknown or already answered question')
@@ -697,9 +831,12 @@ export class PlaybookRun {
       covering: this.covering?.id,
 
       loops: this.loops.pending(),
-      questions: Object.fromEntries(
-        Array.from(this.questions, ([key, { member, question }]) => [key, { member, question }]),
-      ),
+      questions:
+        this.playbook.spec === '0.4'
+          ? undefined
+          : Object.fromEntries(
+              Array.from(this.questions, ([key, { member, question }]) => [key, { member, question }]),
+            ),
       members: Array.from(this.members, ([id, m]) => ({
         id,
         identity: this.identity(m),
@@ -722,7 +859,7 @@ export class PlaybookRun {
 
   private notice(text: string) {
     this.pendingNotices.push(text)
-    this.schedule()
+    this.reconcile()
   }
   /**
    * @spec Only a live member boundary can claim updates for the batch in progress.
@@ -754,13 +891,16 @@ export class PlaybookRun {
   ) {
     const m = this.member(id)
     const queueId = randomUUID()
-    m.queue.push({ id: queueId, text: input, ...delivery })
+    const message = this.playbook.spec === '0.4' && 'postId' in trigger ? trigger.postId : undefined
+    m.queue.push({ id: queueId, text: input, message, ...delivery })
     if (m.joinedAt && !m.running) this.store.save(this.roster())
     this.record({ type: 'member.queued', role: id, queueId, trigger })
     this.dirty = true
-    this.schedule()
+    this.reconcile()
   }
-  private schedule() {
+  // Coalesce wakeups by member. Only dispatch takes items off the queue.
+  // Writes during a turn stay dirty until settlement, even after Board reads.
+  private reconcile() {
     if (this.scheduled || this.closed) return
     this.scheduled = true
     queueMicrotask(() => {
@@ -792,7 +932,11 @@ export class PlaybookRun {
   }
 
   private async dispatch(m: Member, batch: Member['queue']) {
-    m.trace = ancestry(batch)
+    m.trace = ancestry(m.unread?.size ? [m, ...batch] : batch)
+    if (this.playbook.spec === '0.4') {
+      m.unread ??= new Set()
+      for (const item of batch) if (item.message) m.unread.add(item.message)
+    }
     m.tasks = new Set(batch.flatMap((item) => (item.task ? [item.task] : [])))
     const id = m.id
     const input = batch.map((item) => item.text).join('\n')
@@ -820,6 +964,7 @@ export class PlaybookRun {
       }
     } catch (error) {
       if (this.closed) return
+      m.unread = undefined
       m.failure = String(error)
       m.heartbeat.lastActiveAt = new Date().toISOString()
       this.record(
@@ -829,7 +974,7 @@ export class PlaybookRun {
       this.host.log('failed', id + ' ' + m.failure)
       this.notice(`${id} failed: ${m.failure}. Inspect playbook_status before continuing.`)
     } finally {
-      m.trace = undefined
+      if (!m.unread?.size) m.trace = undefined
       m.tasks = undefined
       m.heartbeat.pending = false
       m.receivedAt = undefined
@@ -839,7 +984,7 @@ export class PlaybookRun {
       if (!this.closed) {
         this.store.save(this.roster())
         this.host.log('settled', id)
-        this.schedule()
+        this.reconcile()
       }
     }
   }

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { McpServer, type ServerContext, type CallToolResult } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
+import { messageTools } from './messages.js'
 import { z } from 'zod'
 import type { Seat } from '@compforge/teamwork'
 
@@ -27,8 +28,26 @@ export function boardTools(
   resolve: (ctx: ServerContext) => Seat | Forward,
   bound?: Seat,
   onProgress?: () => void,
+  bindings?: (ctx: ServerContext) => unknown,
 ) {
-  // The same tool schemas serve local roles and native children connected to a Playbook over MCP.
+  if (!bound || bound.run.playbook.spec === '0.4') {
+    for (const tool of messageTools) {
+      if (bound && bound.id !== 'main' && tool.name === 'write_goal') continue
+      const { description, inputSchema } = tool
+      mcp.registerTool(tool.name, { description, inputSchema }, (args, ctx) => {
+        const seat = resolve(ctx)
+        if (typeof seat === 'function') return seat(tool.name, args)
+        const result = tool.call(seat, args)
+        if (tool.name === 'send_message') {
+          if ('kind' in args && args.kind === 'progress') onProgress?.()
+          return memberOutput(seat, { ...result, native: bindings?.(ctx) })
+        }
+        return memberOutput(seat, result)
+      })
+    }
+    if (bound) return
+  }
+  // Draft 0.3 compatibility. The same tool schemas serve local roles and native children connected to a Playbook over MCP.
   function call(
     ctx: ServerContext,
     name: string,
@@ -36,7 +55,12 @@ export function boardTools(
     local: (seat: Seat) => object,
   ) {
     const seat = resolve(ctx)
-    return typeof seat === 'function' ? seat(name, args) : memberOutput(seat, local(seat))
+    if (typeof seat === 'function') return seat(name, args)
+    if (seat.run.playbook.spec === '0.4')
+      throw new Error(
+        'Spec 0.4 uses send_message, read_messages, read_goals, write_goal and read_members',
+      )
+    return memberOutput(seat, local(seat))
   }
   mcp.registerTool(
     'playbook_progress',
@@ -137,6 +161,7 @@ export function boardTools(
 function tools({ run, id }: Seat) {
   const mcp = new McpServer({ name: 'teamwork', version: '0.1.0' })
   boardTools(mcp, () => ({ run, id }), { run, id })
+  if (run.playbook.spec === '0.4') return mcp
   mcp.registerTool(
     'playbook_ask',
     {

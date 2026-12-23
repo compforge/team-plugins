@@ -145,7 +145,7 @@ export function nativeMembers(
   // A retired thread can rejoin only its own member with a new invitation.
   const claimed = new Set<string>()
   function releasable(status = run.status()) {
-    const waiting = new Set(Object.values(status.questions).map((q) => q.member))
+    const waiting = new Set(Object.values(status.questions ?? {}).map((q) => q.member))
     return status.members.flatMap(({ id, state }) => {
       const inbox = members.get(id)
       if (state !== 'idle' || !inbox?.parked || !inbox.thread || inbox.lost || waiting.has(id)) return []
@@ -158,7 +158,7 @@ export function nativeMembers(
     run.released(inbox.id, thread)
   }
   function accept(socket: Socket) {
-    const mcp = new McpServer({ name: 'teamwork-member', version: '0.19.3' })
+    const mcp = new McpServer({ name: 'teamwork-member', version: '0.20.0' })
     let bound: Inbox | undefined
     function member() {
       if (!bound || bound.lost || run.closed) throw new Error('No active membership')
@@ -198,8 +198,10 @@ export function nativeMembers(
         role: inbox.id,
         instructions:
           (resumed ? prompt : run.newSessionPrompt(inbox.id, prompt)) +
-          '\nInvoke your declared write tools via playbook_call({name, input}).' +
-          '\nDuring long work call playbook_progress with the received batch ID before 30 minutes without progress. Include text to share an update. Stop if rejected.' +
+          (run.playbook.spec === '0.4'
+            ? '\nDuring long work send_message with kind progress before 30 minutes without progress.'
+            : '\nInvoke your declared write tools via playbook_call({name, input}).' +
+              '\nDuring long work call playbook_progress with the received batch ID before 30 minutes without progress. Include text to share an update. Stop if rejected.') +
           '\nCall playbook_next now. Treat ending a role turn as reporting this batch via playbook_next with batch and result or failure. If blocked waiting for an answer, report the blocker as a result. Process any returned batch immediately. On idle or disconnection end the Codex turn, even if peers are working.',
       })
     })
@@ -297,7 +299,7 @@ export function childTools(
     async (args, ctx) => {
       const id = thread(ctx)
       if (children.has(id) || isLeader(id)) throw new Error('Thread already bound')
-      const client = new Client({ name: 'teamwork-child', version: '0.19.3' })
+      const client = new Client({ name: 'teamwork-child', version: '0.20.0' })
       const socket = connect(join(tmpdir(), args.invitation.split('.')[0]!, 'mcp'))
       const child = { client, socket, joined: false }
       children.set(id, child)

@@ -97,7 +97,7 @@ export function nativeSessions(ctx: Context, guidance: (seat: Seat, skills: stri
       nativeModel: parent.model.current()?.model,
       async run(role, task, signal, batchId, memberId) {
         signal.throwIfAborted()
-        const input = batchPrompt(batchId, task)
+        const input = run.playbook.spec === '0.4' ? task : batchPrompt(batchId, task)
         const command = commands.get(role.id)
         if (command) {
           const skills = role.skills.length

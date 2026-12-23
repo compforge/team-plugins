@@ -1,6 +1,6 @@
 # How a Playbook guides work toward a goal
 
-In [patch-review](../examples/patch-review/PLAYBOOK.md), a user asks for a fix
+In [patch-review](../examples/messages/patch-review/PLAYBOOK.md), a user asks for a fix
 and evidence that the fix works. The Leader gives the developer one assignment.
 The Playbook defines the review criteria and each role's subscriptions.
 Teamwork delivers each revision to the
@@ -28,10 +28,10 @@ request against Playbook descriptions even when it can do the work alone.
 [Discovery](../core/src/loader/index.ts) lists one entry per name using the
 effective `PLAYBOOK.md`. Listing creates neither a PlaybookRun nor a Board.
 Activation loads the selected Playbook and all declared roles,
-validates their tools and subscriptions and binds a new [PlaybookRun](../core/src/runtime/index.ts)
+validates their configuration and watches and binds a new [PlaybookRun](../core/src/runtime/index.ts)
 to the conversation. A definition can serve many conversations. Each activation
 opens the Board for the harness, Main Session ID and Playbook name. It
-owns its questions, queues, timers and live subscriptions. Two conversations
+owns its queues, timers and live subscriptions. Two conversations
 using the same Playbook in the same checkout have independent Boards. A post in
 one conversation cannot wake a subscriber in the other.
 
@@ -58,7 +58,7 @@ the working directory counts as a project layer. The user layer
 The [loader](../core/src/loader/files.ts) checks each relative path in
 priority order. The first file supplies the entire value. A project can
 omit `PLAYBOOK.md`, replace just a role or clear one authority level with
-an empty file. A JSON override replaces every field. Tool directories
+an empty file. A JSON override replaces every field. In draft 0.3, tool directories
 contribute distinct filenames across layers, with the same precedence
 for duplicate paths. No `extends` declaration is needed.
 
@@ -80,12 +80,27 @@ at a time writes to a Board. The Inspector reads committed snapshots. A dead
 host's process ID no longer holds the writer slot. Only use trusted definitions.
 Changing the layers for a name in the same Main Session reopens its Board.
 
-**Current** combines the latest roster with open goals and messages derived
-from **History**. History records the acting member, role, time, activation,
-zone and operation. Use `board_history` to page through operations in order,
-passing `next` as `after`. This read adds no entry to its own result stream.
-The Board stores shared content in full even when observation is disabled.
-Private prompts, results, questions and permissions stay outside the Board.
+Members work independently toward one shared outcome. The Board holds
+the context they choose to share. Each member decides what to do after
+reading the latest evidence. A member can go idle while others keep working.
+The Leader checks the combined result against the goals.
+
+```mermaid
+flowchart LR
+  subgraph Member
+    I([Idle]) -->|Direct / Watch / Heartbeat| R([Running])
+    R --> W[Check context and work]
+    W -->|Work complete| I
+  end
+  B[(Shared Board)] -->|Read| W
+  W -->|Write| B
+  B <--> M[Member]
+  B <--> N[Member]
+```
+
+SQLite retains an operation log for inspection. The Board stores shared
+content in full even when observation is disabled. Keep private information
+out of messages, including direct requests and questions.
 
 The current conversation joins first as `main`, the Main Member. Its default
 role is Leader. Only this member can act as Leader. Temporary cover changes
@@ -96,85 +111,52 @@ uses the address `developer@api`. Main keeps `patch-review/leader/main`
 through coverage. Each Board tracks membership, limits and operations
 independently. Every member can read three zones.
 
-- **Members** — `board_members` lists members who have joined, with their
-  addresses, roles, states, join times, last wake times and the most recent
-  activity, progress report and heartbeat timestamps. Binding a member
-  can precede its first wake. Receiving a batch advances its last wake time.
-- **Goals** — `board_goals` lists open goals in creation order. The
-  first activation adds its goal. Reopening reuses an exact open goal or
-  attempts to add a new one. A full Board remains accessible. Each has only `text` and `createdAt`. Only the
-  Leader can use `board_add_goal({text: "Verify the CSV fix"})` and pass
-  an exact entry to `board_complete_goal` when finished. Playbook `maxGoals`
-  is a positive safe integer, default 5. When full, adding a goal fails
-  without removing an older one. Goals can coexist. Participants decide
-  from context which still apply.
-- **Messages** — roles publish original evidence through their declared
-  tools. These `collaboration` posts can trigger topic subscriptions.
-  A `progress` post shares an update with no automatic routing. Each post
-  records the member's local address in `sender` and the role used to publish
-  in `role`. For example, when the Main Member covers Developer, its posts
-  have `sender: "main"` and `role: "developer"` even after it returns to Leader.
-
-Reading any zone leaves the queues unchanged. For example, when priorities
-change, the Leader can update Goals and separately assign the next task to
-`developer@api`. Other members can check Goals when they next need context.
+- `read_members` lists joined members, roles and current state.
+- `read_goals` lists open goals in creation order. Only Main uses
+  `write_goal({action:"add",text})` or `write_goal({action:"complete",text,createdAt})`.
+  Goal changes do not wake members.
+- `read_messages` and `send_message` share evidence and coordinate work.
+  Native DSH calls the latter `board_send_message` because its host owns
+  `send_message`. ACP and Codex use `send_message`.
 
 ### Reading messages
 
-The Board preserves the full history of collaboration. Members consume
-only the context they need. Messages have no time to live (TTL). Paging
-and previews limit what a member receives in one call without discarding
-the original evidence.
-
-`board_list` and `board_search` return available topics, the caller's
-subscriptions and a page of message previews. Filter by exact `sender`,
-`role`, `topic` or `kind`. For example, `board_list({sender: "developer@api"})`
-shows one member's work. `board_list({role: "developer", kind: "progress"})`
-includes all developers' updates, including those from a covering Leader.
-`board_search` requires a case-insensitive substring `query` and searches
-the full post, including text beyond the preview.
-
-By default a page contains the latest 20 matches, oldest first. Set `limit`
-from 1 to 50. The serialized `messages` array fits in 8192 UTF-8 bytes, so
-a page can be shorter. Keep the same filters and pass the returned `before`
-for older matches or `after` for newer ones. These mutually exclusive post
-IDs exclude the anchor post and appear only when more matches exist in
-that direction.
-
-Use `board_read({id})` to verify the original `input`. The full post also
-includes `createdAt`, `sender`, `role`, `topic`, `kind` and `id`. Joining late,
-reading and searching leave subscriptions unchanged.
+Use `read_messages({task:"csv",receiver:"developer@api"})` for previews.
+Filters include explicit receiver, sender, role at publication, task, key,
+kind and substring query. A watcher need not appear in receivers.
+Reuse filters with `before` or `after` for chronological pages (default 20,
+maximum 50). Read full messages with `read_messages({ids:[...]})`.
+Reads leave every member's pending work intact.
 
 ### Publishing messages
 
-A role contributes through its own `tools/*.md` files. For example, the
-[developer](../examples/patch-review/roles/developer/ROLE.md) uses
-[submit-change](../examples/patch-review/roles/developer/tools/submit-change.md).
-The harness binds the author and topic, validates the object against the
-writer's JSON Schema 2020-12 and appends a snapshot. Each topic has one
-writer. Invalid writes leave history and recipient queues unchanged.
-The loader rejects legacy grants, duplicate writers and unknown subscriptions.
+Only `content` is required. The binding supplies sender and role. The Board
+records the ID and time. Optional `task` keeps related work together. A
+`replyTo` defaults to the original sender and task. A single active task
+can supply the task label. When batching separate tasks, set it explicitly.
+`kind` defaults to `collaboration`. A plain `progress` update without a key,
+receivers or reply stays quiet. Questions and answers use ordinary messages.
+Message keys carry no authority. Verify sender, scope and evidence.
 
 ### Who wakes on a post
 
-1. Activation binds the exact topics in each role's `subscribe` list before
-   any child starts. An omitted list means no Board wakeups.
-2. [Board](../core/src/board/index.ts) commits each post to the
-   Board's History, then sends its ID, author and topic once to each
-   matching subscriber except the author in the publishing role. An unsubscribed role can still
-   look up the post later.
-3. A member's notification enters its serial inbox. A Leader's notification
-   becomes a host notice. Direct assignments, questions, answers, failures
-   and idle notices have separate delivery paths.
+1. Direct addresses work without watches. Main can start a new member
+   by addressing it. Other members address existing members or `main`.
+2. `watch` on a role or the Leader matches the exact message key.
+   A receiver in that role satisfies its watch. Deduplicate by member and
+   exclude the sender. A capacity problem goes to Main.
+3. Make each message readable before delivering its reference. The runtime
+   reconciles pending work per member, coalescing wakeups. A heartbeat
+   can prompt a check of missed references.
 
-Every role receives the Playbook's nonempty `authority/{act,inform,consult}.md`
-instructions before working, including on subscription wakeups. These are
-model instructions. The harness still enforces its own permissions. A post
-cannot substitute for human approval.
+Draft 0.3 keeps its writer schemas, `subscribe`, delegation, question and
+Board tools. Codex has a static catalog shared across threads. Calls are
+checked against the active definition and seat. Native DSH and dedicated
+ACP seats expose the matching tools at activation.
 
 ## From an inbox to a turn
 
-A role declares instructions, collaboration tools and execution settings.
+A role declares instructions, optional watches and execution settings.
 A member keeps its address across activations and has one serial inbox per activation.
 Main alone holds the implicit Leader role. Delegate specialist work by default,
 including simple edits. Reuse a suitable member by name and queue work when
@@ -182,9 +164,9 @@ busy. Start another member for independent work within capacity. For example, tw
 researchers. A follow-up on the first report goes back to the first researcher.
 
 ```js
-playbook_delegate({role: "researcher", name: "acme", task: "Read Acme's annual report"})
-playbook_delegate({role: "researcher", name: "contoso", task: "Read Contoso's annual report"})
-playbook_delegate({role: "researcher", name: "acme", task: "Check Acme's revenue figures"})
+send_message({receivers: ["researcher@acme"], content: "Read Acme's annual report"})
+send_message({receivers: ["researcher@contoso"], content: "Read Contoso's annual report"})
+send_message({receivers: ["researcher@acme"], content: "Check Acme's revenue figures"})
 ```
 
 The address combines the role and name, such as `researcher@acme`. A name
@@ -203,7 +185,7 @@ New names over the limit are rejected before queueing. Follow-ups, answers and
 [session recovery](sessions.md#recovering-one-member) retain the same identity.
 
 The first member assigned to a role is its default subscriber. When several
-members share the role, Teamwork checks earlier collaboration posts on this
+members share the role, Teamwork first checks for a unique address in Main’s latest directed collaboration for that role and task. Otherwise it checks earlier collaboration posts on this
 Board, including posts from previous activations. If exactly one member of
 that role published under the same nonblank `input.task` and, when supplied,
 the same `input.revision`, the notice goes to that member. For example, a
@@ -230,10 +212,10 @@ without a reason. Report a blocked independent check when nobody else can
 perform it. Switching roles cannot make Main an independent checker.
 
 The same conversation takes on
-one role’s instructions and Board writers at a time. Switching leaves
+one role’s instructions at a time. Switching leaves
 member assignments intact and has no effect on future routing after
 returning. Human approvals and independent checks still apply. Check
-`playbook_status` for assigned names, including queued work, and `board_members`
+`playbook_status` for assigned names, including queued work, and `read_members`
 for the members who have joined. To direct a post to another member, include
 its ID when assigning work to that member.
 
@@ -246,7 +228,7 @@ same code in brackets so text-only hosts preserve it.
 | Code | What the Leader can do |
 | --- | --- |
 | `GOAL_QUOTA_EXCEEDED` | Finish an existing goal before adding another. |
-| `UNKNOWN_GOAL` | Read the exact open entry from `board_goals`. |
+| `UNKNOWN_GOAL` | Read the exact open entry from `read_goals`. |
 | `MEMBER_QUOTA_EXCEEDED` | Check the limit and queue work for an existing member. Cover only if delegation is unavailable. |
 | `SUSPECTED_LOOP` | Read the cited post and check `playbook_status.loops` for held notifications. |
 | `UNKNOWN_LOOP` | Refresh the list before resolving a hold. |
@@ -256,35 +238,12 @@ same code in brackets so text-only hosts preserve it.
 ### Dispatch
 
 Each member has one queue and runs one batch at a time. Different members can
-work in parallel. An idle member takes pending inputs together. During a
-batch, Teamwork chooses when to deliver each new input. Neither the Playbook
-nor the caller selects a delivery mode.
-
-- **Follow-up.** A new assignment waits for the next batch, even when the
-  Leader reuses a member name. Subscription posts with a nonblank string
-  in `input.revision` also wait. A reviewer finishing v1 can read tools and
-  report v1 without consuming the notification to check v2.
-- **Steering.** An answer to a question from the current batch can reach the
-  member while it works. An unversioned subscription hint can too if it carries
-  the same nonblank string in `input.task` as a post that started this
-  batch or that the member published during it. The hint points to the
-  original Board post. Topic or member identity alone cannot establish
-  this connection. Without a matching reference the hint stays queued.
-- **Reminders.** A heartbeat can add context to the next member interaction.
-  Publishing progress never schedules work.
-
-The [host adapter](sessions.md#turn-completion) takes eligible updates in
-arrival order at the next available delivery point. Only then do they leave
-the queue. If the member yields first, unclaimed inputs remain available
-for the next batch. Steering never starts a competing turn, cancels a tool
-or changes approval requirements. Subscription updates retain their
-[loop history](#loop-guard).
-
-A member blocked on a decision calls `playbook_ask` and can yield. The Leader
-uses project evidence or asks the user in the original conversation.
-`playbook_answer` consumes a question ID once. An answer for a previous
-batch goes to the original member as a follow-up. An open question
-suppresses the generic idle reminder.
+work in parallel. Each idle member takes pending references together.
+In 0.4, a message arriving during a turn remains queued for the next turn,
+even when a member reads it before finishing. A blocked member can send
+a question to Main and yield. A reply starts another turn when needed.
+In 0.3 the runtime can deliver legacy answers and same-task updates at
+a tool boundary during an active batch.
 
 A failed turn records a failure and alerts the Leader. Inspect `playbook_status`
 and any side effects before retrying. The failed batch is never replayed
@@ -297,7 +256,7 @@ checks members every 30 seconds and stops on exit. These intervals belong
 to Teamwork. Playbook authors do not configure a schedule.
 
 - A member that received a batch gets a reminder after ten minutes without
-  a progress report. Idle, faulted and waiting-for-answer members are skipped.
+  a progress report. Faulted members and legacy members waiting for answers are skipped.
   The reminder is coalesced until delivery and cleared on a report or when the
   batch ends. A delayed delivery starts a fresh interval.
 - The Main Member reviews the team while work is running or runnable, questions
@@ -306,16 +265,18 @@ to Teamwork. Playbook authors do not configure a schedule.
   Reading Members, Goals or listing or searching Messages counts as review.
   After ten minutes without a review or reminder, the host gets a review
   prompt. Ordinary chat does not defer it.
-- `playbook_progress` with `text` publishes a progress report. Members supply their
-  current batch. The Main Member supplies text alone. A textless batch update
-  only maintains liveness. Board activity, transport liveness, a progress
-  report and the timer firing are distinct signals.
+- In 0.4 a successful turn that missed a referenced original gets one
+  idle catch-up after ten minutes. Opening originals clears those reminders.
+  No catch-up runs for a failed batch. Completed work and open goals by
+  themselves never wake idle members. An idle check asks for verification
+  of prior effects before acting. It does not retry the assignment.
+- Send `kind: "progress"` with content for an update. Legacy 0.3 uses
+  `playbook_progress` with the received batch ID.
 
 Timer checks run without model calls. DSH can steer the root and deliver
 a member prompt before a step. Native Codex and ACP members receive pending
 prompts on a subsequent Teamwork tool response. Codex buffers a Leader
-prompt for `playbook_wait` and drops it after review. A timer never assigns
-a new batch or starts a stopped Codex turn.
+prompt for `playbook_wait` and drops it after review. A timer cannot restart a stopped Codex turn.
 
 ## Loop Guard
 

@@ -713,3 +713,34 @@ test(
     await invoke('playbook_exit')
   },
 )
+
+test('DSH 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t) => {
+  const { leader, ctx, cwd, settle, tools } = await fixture(t, () => {}, [
+    process.execPath,
+    fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+  ])
+  await cp('examples/messages/patch-review', join(cwd, '.agents/playbooks/patch-review'), {
+    recursive: true,
+  })
+  const invoke = async (name, args = {}) =>
+    JSON.parse(
+      await ctx.tools
+        .get(name, leader)
+        .execute(args, { agent: leader, signal: new AbortController().signal }),
+    )
+  await invoke('playbook_activate', { name: 'patch-review', goal: 'check' })
+  assert.ok(!tools().includes('playbook_delegate'))
+  const { message } = await invoke('board_send_message', {
+    receivers: ['developer'],
+    content: 'inspect',
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  await settle()
+  const { messages } = await invoke('read_messages', { receiver: 'main' })
+  assert.equal(messages[0]?.preview, 'checked', JSON.stringify(await invoke('playbook_status')))
+  assert.equal(
+    (await invoke('read_messages', { ids: [messages[0].id] })).messages[0].replyTo,
+    message.id,
+  )
+  await invoke('playbook_exit')
+})

@@ -30,7 +30,7 @@ import {
 import { observeLeader } from './observe.js'
 import { childTools, nativeMembers } from './native.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.19.3' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.20.0' })
 const sessions = memberSessions((error) => console.error('Teamwork ACP', error))
 const leaders = new Map<string, Activation>()
 const children = childTools(server, thread, (id) => leaders.has(id))
@@ -92,7 +92,7 @@ class Activation {
             memberId,
             command,
             cwd,
-            batchPrompt(batchId, input),
+            run.playbook.spec === '0.4' ? input : batchPrompt(batchId, input),
             instructions,
             signal,
           )
@@ -121,7 +121,10 @@ class Activation {
       (this.native
         ? 'Use the model on each new invitation when spawning. Omit the model override to inherit the Leader model when unspecified. If unsupported report the blocker. Delegate specialist tasks to the roles needed for this request. Check native bindings after delegation, answers and playbook_wait. For an invitation with resumeThread, first use followup_task targeting that exact Codex thread with the new invitation to rejoin (or resume_agent then send_input). If unavailable before delivery, spawn one fresh-context child instead. For other invitations spawn once. Use taskName as task_name when spawning. Send only that role its invitation to call playbook_join then playbook_next. Resume only native idle bindings with playbook_next. If Codex needs a slot, use playbook_release on a releasable member and thread from playbook_status before closing that child. For a faulted member stop its old child and check side effects before playbook_recover. Never replay failed work automatically. '
         : '') +
-        'Invoke your declared write tools via playbook_call({name, input}). For required work call playbook_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
+        (this.run.playbook.spec === '0.4'
+          ? 'Inspect native bindings after send_message. '
+          : 'Invoke your declared write tools via playbook_call({name, input}). ') +
+        'For required work call playbook_wait without arguments (45 seconds). Repeat on timeout while busy. Avoid short polling. Once advisory work is running, report it as pending and continue the conversation. Use playbook_wait with seconds 0 only on a new turn or a member update to collect notices without blocking. Ending your turn stops automatic delivery to you.',
     )
     return readInstructions + '\n\n' + instructions
   }
@@ -153,7 +156,7 @@ class Activation {
       !this.notices.length &&
       !(this.heartbeat && this.run.mainReminderDue) &&
       !(this.childRequested && current.native?.some((m) => 'invitation' in m || m.state === 'idle')) &&
-      !Object.keys(current.questions).length &&
+      !Object.keys(current.questions ?? {}).length &&
       this.run.busy
     ) {
       const ready = Promise.withResolvers<void>()
@@ -307,7 +310,7 @@ server.registerTool(
   'playbook_delegate',
   {
     description:
-      'Delegate specialist work by default. Reuse a suitable member by role and name, queuing work if busy. Choose a new name only for independent work within maxMembers.',
+      'Spec 0.3 only. Reuse a suitable member by role and name, queuing work if busy. Choose a new name only for independent work within maxMembers.',
     inputSchema: z.strictObject({ role: str, name: str, task: str }),
   },
   ({ role, name, task }, ctx) => {
@@ -319,7 +322,7 @@ server.registerTool(
 server.registerTool(
   'playbook_answer',
   {
-    description: 'Send the answer to the member who asked the question.',
+    description: 'Spec 0.3 only. Send the answer to the member who asked the question.',
     inputSchema: z.object({ questionId: str, answer: str }),
   },
   ({ questionId, answer }, ctx) => {
@@ -416,24 +419,36 @@ server.registerTool(
     return output({ closed: seat.run.id })
   },
 )
+function legacyGoals(ctx: ServerContext) {
+  const { run } = active(ctx)
+  if (run.playbook.spec === '0.4') throw new Error('Use write_goal')
+  return run.board
+}
 server.registerTool(
   'board_add_goal',
   {
     description:
-      'Leader only. Append one shared goal without changing earlier entries or waking members.',
+      'Spec 0.3 Leader only. Append one shared goal without changing earlier entries or waking members.',
     inputSchema: z.strictObject({ text: str }),
   },
-  ({ text }, ctx) => output(active(ctx).run.board.addGoal('main', text)),
+  ({ text }, ctx) => output(legacyGoals(ctx).addGoal('main', text)),
 )
 server.registerTool(
   'board_complete_goal',
   {
-    description: 'Leader only. Remove one finished goal. Copy its text and createdAt from board_goals.',
+    description:
+      'Spec 0.3 Leader only. Remove one finished goal. Copy its text and createdAt from board_goals.',
     inputSchema: z.strictObject({ text: str, createdAt: str }),
   },
-  (goal, ctx) => output(active(ctx).run.board.completeGoal('main', goal)),
+  (goal, ctx) => output(legacyGoals(ctx).completeGoal('main', goal)),
 )
-boardTools(server, (ctx) => children.forward(ctx) ?? { run: active(ctx).run, id: 'main' })
+boardTools(
+  server,
+  (ctx) => children.forward(ctx) ?? { run: active(ctx).run, id: 'main' },
+  undefined,
+  undefined,
+  (ctx) => active(ctx).native?.bindings(),
+)
 
 async function shutdown() {
   if (stopping) return

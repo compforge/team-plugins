@@ -26,6 +26,25 @@ async function handle(method, params) {
     if (noMcp) return { stopReason: 'end_turn' }
     assert.equal(params.sessionId, 'persistent-coder')
     const text = JSON.stringify(params.prompt)
+    if (text.includes('Spec 0.4.')) {
+      const { tools } = await client.listTools()
+      assert.deepEqual(tools.map((t) => t.name).sort(), [
+        'read_goals',
+        'read_members',
+        'read_messages',
+        'send_message',
+      ])
+      const page = await client.callTool({ name: 'read_messages', arguments: { receiver: 'developer' } })
+      const [request] = JSON.parse(page.content[0].text).messages
+      const data = await client.callTool({ name: 'read_messages', arguments: { ids: [request.id] } })
+      assert.equal(JSON.parse(data.content[0].text).messages[0].content, 'inspect')
+      const answer = await client.callTool({
+        name: 'send_message',
+        arguments: { replyTo: request.id, content: 'checked' },
+      })
+      assert.ok(!answer.isError)
+      return { stopReason: 'end_turn' }
+    }
     if (!revision) {
       assert.match(text, /You are developer/)
       const { tools } = await client.listTools()

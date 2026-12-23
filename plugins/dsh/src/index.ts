@@ -12,7 +12,8 @@ import {
 } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { discover, listBoards, loadPlaybook, guidance, type Role } from '@compforge/teamwork'
-import { boardPageHelp } from '@compforge/teamwork-acp'
+import { z } from 'zod'
+import { boardPageHelp, messageTools } from '@compforge/teamwork-acp'
 
 import { nativeSessions } from './sessions.js'
 
@@ -87,18 +88,31 @@ export function apply(ctx: Context) {
       registry.set(agent, delegationDepthOf(agent) === 0 ? ['playbook_list', 'playbook_activate'] : [])
       return
     }
+    const lifecycle = ['playbook_exit', 'playbook_status', 'playbook_resolve_loop', 'playbook_cover']
+    if (s.run.playbook.spec === '0.4') {
+      const tools = messageTools
+        .filter((tool) => s.id === 'main' || tool.name !== 'write_goal')
+        .map((tool): ToolDefinition => ({
+          // Native DSH owns send_message for its subagent transport.
+          name: tool.name === 'send_message' ? 'board_send_message' : tool.name,
+          description: tool.description,
+          parameters: z.toJSONSchema(tool.inputSchema),
+          host: 'independent',
+          output,
+          async execute(args, exec) {
+            exec.signal.throwIfAborted()
+            if (exec.agent !== agent || seat(agent)?.run !== s.run || writers.get(agent) !== tools)
+              throw new Error('Inactive Playbook binding')
+            return JSON.stringify(tool.call(s, args))
+          },
+        }))
+      writers.set(agent, tools)
+      registry.set(agent, s.id === 'main' ? lifecycle : [])
+      return
+    }
     const names =
       s.id === 'main'
-        ? [
-            'playbook_exit',
-            'playbook_status',
-            'playbook_resolve_loop',
-            'playbook_cover',
-            'playbook_delegate',
-            'playbook_answer',
-            'board_add_goal',
-            'board_complete_goal',
-          ]
+        ? [...lifecycle, 'playbook_delegate', 'playbook_answer', 'board_add_goal', 'board_complete_goal']
         : ['playbook_ask']
     const tools = Array.from(s.run.role(s.id).writers.values(), (writer): ToolDefinition => ({
       name: writer.name,
@@ -322,7 +336,7 @@ export function apply(ctx: Context) {
     text: ({ agent }) => {
       if (!agent) return ''
       const s = seat(agent)
-      if (s) return guidance(s, roleSkills.get(agent) ?? '')
+      if (s) return guidance(s, roleSkills.get(agent) ?? '', undefined, 'board_send_message')
       const entries = catalogs.get(agent)?.entries
       if (!entries?.length) return ''
       return (

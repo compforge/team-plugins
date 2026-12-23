@@ -8,15 +8,16 @@ Teamwork 让 Codex 和 DeepSeek Harness（DSH）按 Playbook 持续推进工作�
 Playbook 记录一类工作怎么做、什么时候需要人参与。直接与你对话的 Agent 对结果负责，
 默认将专业工作委派给相应角色的成员，简单修改也一样。
 
-成员把需要协作的结果发布到 Board。
-Teamwork 在再次唤醒同一成员时尽量复用其会话。订阅匹配时，Teamwork 直接唤醒下一个成员。
-当前会话以主成员（`main`）加入团队。只有主成员可以担任隐含的 Leader 角色，负责处理分歧、向你提问并判断目标是否达成。
-进展消息对所有成员可见，不触发订阅。[Heartbeat](docs/architecture.md#heartbeat) 提醒工作中的成员同步进展，提醒 Leader 查看团队还有哪些事要推进。
+每位成员独立安排自己的工作，通过共享 Board 共同完成一次交付。当前会话以主成员（`main`）加入团队。
+只有主成员担任 Leader，负责判断目标是否达成。Teamwork 尽量复用每位成员的会话。
+所有成员都能读取 Board。消息会唤醒指定的收件人，以及关注该 key 的角色。
+每位成员分享结果后即可自行回到空闲状态，其他成员可以继续工作。
+[Heartbeat](docs/architecture.md#heartbeat) 兜底检查遗漏的工作。
 遇到反复自动唤醒时，[Loop Guard](docs/architecture.md#loop-guard) 让 Leader 单独处理可疑的订阅链，其他工作继续。
 
 [Playbook Spec](https://github.com/compforge/playbooks) 定义了可跨宿主复用的工作规范。
-Teamwork 实现了 0.3 草案的 [Board 协作契约](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.zh-CN.md#board)。
-[查看示例](examples/patch-review/PLAYBOOK.md) · [阅读运行机制](docs/architecture.md)
+Teamwork 保留 0.3 兼容性，并实现了 0.4 草案的 [Board 协作契约](https://github.com/compforge/playbooks/blob/main/spec/agent-playbooks-spec.zh-CN.md#board)。
+[查看示例](examples/messages/patch-review/PLAYBOOK.md) · [阅读运行机制](docs/architecture.md)
 
 ## 选择 Playbook
 
@@ -56,7 +57,7 @@ Playbook 配置中的 `maxGoals` 限制同时在办的目标数，默认 5 个�
 
 宿主可在 `~/.teamwork/config.json` 按 `shipyard/steward` 等角色覆盖模型或 Harness。
 [配置示例](docs/sessions.md#role-harnesses) 展示了如何指定不同版本。启动命令只写在宿主配置中。
-升级到 0.3 草案时，需同步[迁移 Playbook 目录和本机配置](docs/sessions.md#upgrading-to-draft-03)。
+升级到 0.4 草案时，参考[消息格式迁移说明](docs/sessions.md#upgrading-to-draft-04)。
 原生 Codex 由 Leader 按邀请中的模型启动子 Agent，MCP 无法独立确认实际使用的模型。
 
 ## Codex 插件
@@ -157,10 +158,10 @@ pnpm smoke:git
 
 ```sh
 pnpm teamwork list
-pnpm teamwork validate ./examples/patch-review
+pnpm teamwork validate ./examples/messages/patch-review
 ```
 
-列举时只读取 Playbook 目录信息。校验时还会检查角色定义、工具和订阅，校验失败时返回非零退出码。
+列举时只读取 Playbook 目录信息。校验时还会检查角色定义、配置和 watch，校验失败时返回非零退出码。
 
 `pnpm smoke:git` 在临时 Git 仓库中验证预构建插件。
 [分发工作流](.github/workflows/dsh.yml) 会在 PR 中执行这项检查。
@@ -178,7 +179,7 @@ pnpm teamwork validate ./examples/patch-review
 dsh --profile teamwork --from-default-profile web --dump-config > /dev/null
 dsh plugin --profile teamwork add ./plugins/dsh
 mkdir -p .agents/playbooks
-cp -R examples/patch-review .agents/playbooks/
+cp -R examples/messages/patch-review .agents/playbooks/
 dsh teamwork
 ```
 

@@ -157,7 +157,8 @@ export function summarize(events: PlaybookEvent[]) {
         case 'member.queued': {
           // Count each input once, including pending and steered work, regardless of batch boundaries.
           const role = participants.get(e.role)?.role ?? e.role?.split('@', 1)[0] ?? 'Unknown'
-          if (e.trigger?.kind === 'assignment') activity(role).assignments++
+          if (e.trigger?.kind === 'assignment' || e.trigger?.kind === 'direct')
+            activity(role).assignments++
           if (e.trigger?.kind === 'subscription') activity(role).subscriptions++
           pending.set(e.queueId, e)
           break
