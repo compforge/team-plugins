@@ -5,16 +5,8 @@ import { dirname } from 'node:path'
 import type { BoardBinding } from '@compforge/teamwork'
 import { hookPath, maxHookLength } from './hook-path.js'
 
-/**
- * @spec Only a live Leader can attribute a native action to a bound Playbook member.
- * @case id=foreign-child,desc=Unrelated child in the Leader thread,expect=No observation
- * @link docs/observation.md
- */
-export async function observeLeader(
-  thread: string,
-  run: BoardBinding,
-  resolve: (target: string) => { run: BoardBinding; role: string } | undefined,
-) {
+// One hook listener per Main Session, independent of the number of Boards.
+export async function observeLeader(thread: string, run: BoardBinding) {
   if (process.env.TEAMWORK_OBSERVATION === 'off') return
   const path = hookPath(thread)
   if (Buffer.byteLength(path) > 103) throw new Error('Hook socket path too long')
@@ -32,11 +24,6 @@ export async function observeLeader(
       if (run.closed || data.length > maxHookLength) return
       if (data === 'input') return run.userInput()
       if (data.startsWith('input ')) return run.userInput(data.slice('input '.length))
-      if (data.length > 160) return
-      const [action, target] = data.split(' ')
-      if (!target || (action !== 'message' && action !== 'followup' && action !== 'interrupt')) return
-      const bound = resolve(target)
-      if (bound) bound.run.leaderAction(bound.role, action)
     })
   })
   server.listen(path)

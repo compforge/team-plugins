@@ -20,7 +20,7 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Productivity",
-      "description": "Follow a Playbook to complete a goal in Codex with optional subagents and a shared Board."
+      "description": "Follow a Playbook to complete a goal in Codex with App Server members and a shared Board."
     }
   ]
 }

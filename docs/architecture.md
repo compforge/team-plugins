@@ -43,8 +43,8 @@ A [session binding](sessions.md) lets the host preserve private working
 context when possible. The member's address survives a session replacement.
 
 Use `playbook_list` to discover definitions and the five Board tools below
-to coordinate work. Native Codex requires [two private bridges](sessions.md#codex-conversation-and-subagents)
-for child delivery and Leader waits. Status and observation identify the
+to coordinate work. Codex adds [codex_wait](sessions.md#codex-conversation)
+for the Leader. Status and observation identify the
 definition by `playbook` and the journal distinguishes runs by `activationId`.
 
 ## Playbook layers
@@ -277,7 +277,7 @@ flowchart LR
   C -->|One batch| R[Client.run]
   C -.->|Same task and direct| S[Optional Client.steer]
   S -.->|Current turn only| H
-  R -->|Resume or start| H[Native Codex, DSH or ACP]
+  R -->|Resume or start| H[Codex App Server, DSH or ACP]
   H -->|Member tools| B
   R -->|Outcome| C
   C -->|Failure notice| Q
@@ -289,7 +289,7 @@ or `faulted`) and `pending` count. During a turn, `current.phase` changes
 from `dispatched` to `working` on receipt. A running member can already
 have pending work. An unconfirmed execution blocks that member for this activation.
 
-Codex or DSH supplies native factories to the session's
+Codex or DSH supplies member factories to the session's
 [ClientRegistry](../core/src/runtime/client.ts). ACP registers a factory for each
 role with a resolved external command. Role identities include the Playbook name.
 On first delegated dispatch the Controller calls `clients.create(member)`. It reuses that
@@ -346,7 +346,7 @@ to Teamwork. Playbook authors do not configure a schedule.
 - Send `kind: "progress"` with content for an update.
 
 Timer checks run without model calls. DSH can steer the root and deliver
-a member prompt before a step. Native Codex and ACP members receive pending
+a member prompt before a step. Codex and ACP members receive pending
 prompts on a subsequent Teamwork tool response. Codex buffers a Leader
 prompt for `codex_wait` and drops it after review. A timer cannot restart a stopped Codex turn.
 
@@ -379,23 +379,18 @@ end its turn while waiting. Subscribed members continue running independently.
 
 The [Leader Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) keeps
 the turn open for required work. Call `codex_wait` without arguments.
-It returns on a notice, child request, idle state or timeout
+It returns on a notice, idle state or timeout
 (default 45 seconds). Repeat after a timeout while required work remains.
 The server buffers notices until a live wait collects them. After an interrupted
 wait, inspect `read_members`.
 
-Every wait returns `busy`, `notices` and `native`. Notices are consumed
-once. Check pending invitations, idle children that need a turn and faulted
-bindings. A busy reply with empty lists needs no intervention. Use
-`read_messages` for missing context and `read_members` for results and
-fault details.
-
-For advisory work, start the assigned child and continue the conversation.
-Only on a new turn or member update, use `codex_wait` with `seconds: 0` to
+Every wait returns `busy` and `notices`. A live wait consumes each notice once.
+Use `read_messages` for missing context and `read_members` for results and
+fault details. For advisory work, send a message and continue the conversation.
+On a new turn, use `codex_wait` with `seconds: 0` to
 collect buffered notices immediately. Use the referenced Board post to
 identify the original assignment. A finished Codex turn needs new input to
-run the Leader again. A post to a new or parked subscriber queues the full message
-and wakes a waiting Leader to start or resume that child.
+run the Leader again.
 
 ### Host shutdown
 

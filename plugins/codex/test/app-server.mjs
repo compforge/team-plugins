@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 
 assert.equal(process.argv[2], 'app-server')
-assert.ok(process.argv.includes('plugins."teamwork@teamwork".enabled=false'))
+assert.ok(process.argv.includes('plugins.teamwork@teamwork.enabled=false'))
 const file = (name) => join(process.env.HOME, name)
 const send = (obj) => console.log(JSON.stringify(obj))
 let threadId, turnId
@@ -43,6 +43,12 @@ for await (const frame of createInterface({ input: process.stdin })) {
       threadId = params.threadId ?? randomUUID()
       ok({ thread: { id: threadId }, sandbox: { type: 'workspaceWrite' } })
       break
+    case 'mcpServerStatus/list':
+      assert.equal(params.threadId, threadId)
+      if (!existsSync(file('leak'))) ok({ data: [] })
+      else if (!params.cursor) ok({ data: [], nextCursor: 'more' })
+      else ok({ data: [{ name: 'teamwork_leader', tools: {} }] })
+      break
     case 'turn/start': {
       assert.equal(params.threadId, threadId)
       turnId = randomUUID()
@@ -63,10 +69,20 @@ for await (const frame of createInterface({ input: process.stdin })) {
       })
       tool('forbidden', 'write_goal', { action: 'add', text: 'wrong' })
       tool('foreign', 'read_goals', { playbook: 'other' })
+      tool('otherMembers', 'read_members', { playbook: 'other' })
+      tool('otherMessages', 'read_messages', { playbook: 'other' })
+      tool('otherPost', 'post_message', { playbook: 'other', content: 'foreign' })
+      tool('mixed', 'post_message', { receivers: ['main', 'other/developer'], content: 'cross' })
       tool('late', 'post_message', { content: 'late' }, 'old-turn')
       tool('directory', 'read_members', {})
       tool('goals', 'read_goals', {})
-      tool('post', 'post_message', { receivers: ['main'], content: 'Evidence' })
+      tool(
+        'post',
+        'post_message',
+        input.includes('"content":"publish patch"')
+          ? { topic: 'changes.ready', content: 'patch' }
+          : { receivers: ['main'], content: 'Evidence' },
+      )
       break
     }
     case 'turn/steer':

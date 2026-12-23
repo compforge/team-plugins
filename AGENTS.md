@@ -8,7 +8,7 @@ a Leader turn.
 
 Keep ordinary work in the current thread. The first write opens a Board for that
 harness, Main Session and Playbook name. Preserve Current and History across
-activations. Never share messages, grants or wakeups across Boards. Codex uses native subagents by default.
+activations. Never share messages, grants or wakeups across Boards. Codex runs members via App Server by default.
 
 ## Where changes belong
 
@@ -27,8 +27,9 @@ core/src/
 plugins/
   codex/
     plugin/               Leader Skill, plugin manifest and MCP launch config
-    src/server.ts         Main Sessions, native waits and Leader tools
-    src/native.ts         Child invitations, role bindings and inbox delivery
+    src/server.ts         Main Sessions, waits and Leader tools
+    src/client.ts         Codex member threads, turns and bound tools
+    src/app-server.ts     Private stdio connection and request lifecycle
   dsh/src/                Cordis plugin, DSH sessions and external role selection
   acp/src/                Shared Leader routing, role harnesses and MCP tools
 cli/src/                  Discovery, validation, session queries and HTTP server

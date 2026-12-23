@@ -19,7 +19,7 @@ import { serveMember } from './mcp.js'
 export { resolveHarnesses } from './harnesses.js'
 export { leaderTools, LeaderBoards } from './leader.js'
 export { messageTools } from './messages.js'
-export { boardTools, output, memberOutput, listenMcp } from './mcp.js'
+export { output, memberOutput } from './mcp.js'
 
 class MemberError extends Error {}
 

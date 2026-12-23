@@ -27,8 +27,7 @@ One conversation can lead several teams. Use `playbook_list` for discovery.
 The Leader can inspect roles with `read_members` before sending work. The first
 `write_goal` or `post_message` opens that team's Board. Members use
 `read_goals`, `read_members`, `read_messages` and `post_message`. Only the
-Leader writes goals. Codex adds two private
-bridges, `codex_inbox` for a child and `codex_wait` for its Leader.
+Leader writes goals. The Codex Leader uses `codex_wait` to collect notices while waiting for required work.
 
 The [Playbook Spec](https://github.com/compforge/playbooks) defines the portable format.
 Teamwork requires `spec: "0.4"` and implements the
@@ -86,7 +85,7 @@ an existing goal before adding another.
 Set `{"model":"fast-model"}` in `roles/steward/config.json`, replacing the
 example with an available model ID. Use `harness` to select the member harness.
 Members of one role share these settings and keep separate sessions.
-By default they inherit Main's harness and model. Switching harnesses
+Members use the host backend by default. Codex uses the CLI model unless a role selects one. Switching harnesses
 without specifying a model uses the selected harness's default model.
 
 Override the model or harness for a role such as `shipyard/steward` in
@@ -95,13 +94,12 @@ for example commands. Only the host supplies commands. Members use `post_message
 and `read_messages` to [share messages on the Board](docs/sessions.md#board-messages).
 Use `read_members` to find responsibilities, watched topics and capacity in
 `roles`. Look up addresses and current activity in `members`.
-Native Codex relies on the Leader to pass the invitation's model to spawn.
-MCP cannot independently confirm the model used.
 
 ## Codex plugin
 
-Use Codex CLI with plugins and native subagents (tested with 0.179.0).
-Put Node.js 24 on the plugin's PATH and install the published plugin.
+Use a signed-in Codex CLI with plugins and [App Server](docs/sessions.md#codex-app-server)
+dynamic tools (tested with 0.180.0). Put Node.js 24 and `codex` on the plugin's PATH.
+Check the local CLI sandbox before delegating. Interactive approvals are declined.
 
 ```sh
 codex plugin marketplace add compforge/teamwork
@@ -110,12 +108,12 @@ codex plugin add teamwork@teamwork
 
 Keep using Codex normally. Try “List my Playbooks”, then “Use shipyard to fix
 the CSV filter and verify it.” The current conversation becomes the Leader.
-It starts native Codex subagents on demand and shares a Board with them. A second
+Teamwork starts or resumes member threads on demand. A second
 conversation in the same project gets its own Board. Use trusted Playbooks.
 
 The Leader [waits for required work](docs/architecture.md#codex-leader) in
 calls of up to 45 seconds. Members end their turn when their own queue drains.
-Codex can reclaim idle children automatically. Optional work can continue in the background.
+Optional work can continue in the background.
 After a turn ends, new input lets the Leader collect buffered notices.
 
 For local development, run `pnpm install --frozen-lockfile` and `pnpm build`,
@@ -166,8 +164,7 @@ even when optional observation is set to `metadata` or `off`. Only share
 content that all members of this Board may read. Older recordings remain
 separate and do not populate Boards.
 
-To include native Leader coordination, review the two optional Teamwork
-hooks in `/hooks`. With these hooks enabled, the default recording includes
+Review the optional Teamwork hook in `/hooks`. When enabled, the default recording includes
 your messages to the Leader while the Playbook is active, even between tasks.
 Click **Human inputs** in Overview to read them in Timeline. They stay in
 the local recording and are never posted automatically to the Board.
@@ -267,7 +264,7 @@ Install and authenticate a compatible adapter such as
 ```
 
 On the next Board open, DSH starts these roles through the adapter. Codex
-uses its native subagents for the same roles. Other roles keep their defaults.
+uses App Server for the same roles. Other roles keep their defaults.
 The adapter receives the assignment, shared goal and requested Board content.
 It uses the local account environment, including HOME and CODEX_HOME.
 Teamwork never reads the login files. The external adapter runs with its own

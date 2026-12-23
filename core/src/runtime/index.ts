@@ -194,7 +194,7 @@ export class BoardBinding {
     }
   }
 
-  /** A returning child must never claim a different member's invitation. */
+  /** A resumed thread must belong to the same Board and member. */
   canBindSession(id: string, backend: string, session: string) {
     if (this.store.belongsToAnotherBoard(backend, session)) return false
     for (const ref of this.store.sessions.values()) {
@@ -249,11 +249,6 @@ export class BoardBinding {
    */
   userInput(input?: string) {
     if (!this.closed) this.record({ type: 'user.input', input })
-  }
-  leaderAction(role: string, action: Extract<Observation, { type: 'leader.action' }>['action']) {
-    const member = this.roster.find(role)
-    if (!this.closed && member)
-      this.record({ type: 'leader.action', action, role, batchId: member.batchId })
   }
   received(role: string, batchId?: string) {
     if (!this.closed) this.roster.find(role)?.received(batchId)

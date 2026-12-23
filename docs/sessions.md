@@ -18,16 +18,16 @@ the DSH Leader.
 
 | Leader conversation | Where BoardBinding lives | Where members run |
 | --- | --- | --- |
-| Codex thread | Local stdio MCP server started by the plugin | Native Codex subagents by default, optional ACP |
+| Codex thread | Local stdio MCP server started by the plugin | Codex App Server by default, optional ACP |
 | DeepSeek Harness (DSH) root | In-process Cordis plugin | Native DSH children by default, Codex via ACP for selected roles |
 
 ## Codex App Server
 
-In a Codex conversation, setting a role's harness to `codex` selects the
+In a Codex conversation, members run by default through the
 [App Server Client](../plugins/codex/src/client.ts). The host needs a signed-in
 `codex` on PATH with support for dynamic tools. Each active member gets a
 private stdio process and its own thread. The member process disables the
-Teamwork Leader plugin. The four Board tools bind to the member and check
+Teamwork Leader plugin. Before every turn the Client checks the effective MCP inventory and refuses to submit work if Leader tools remain available. The four Board tools bind to the member and check
 the active thread and turn on every call.
 
 The CLI uses its local configuration and login. Only read-only and workspace-write
@@ -65,7 +65,7 @@ Member identity has the form `Playbook/role/name`. For example, the
 same `patch-review/developer/api` can appear on two independent Boards.
 The Leader can use the full identity. Teammates use `developer@api`. The original
 conversation keeps the identity `patch-review/leader/main`. Each activation starts with the Leader's own permissions and
-fresh host bindings. Invitations, private context and child handles
+fresh host bindings. Private context and thread handles
 from an earlier activation grant no access.
 
 On resume, `playbook_list` returns saved Board names in `boards` for this
@@ -81,91 +81,31 @@ the old ID. Verify prior effects before continuing interrupted work.
 Host eviction or loss of a connection ends the live binding. The saved
 session ID remains a candidate until a new session takes its place.
 
-## Codex conversation and subagents
+## Codex conversation
 
 The [Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) guides the
 current agent through discovery, routing and [waiting](architecture.md#codex-leader).
 The [MCP server](../plugins/codex/src/server.ts) uses Codex's `_meta.threadId`
 to identify the Main Session. The project path selects the catalog. A
 qualified receiver or `playbook` selects one Board. A single `codex_wait`
-collects native actions and notices across the Leader's teams. Two threads in one checkout can use the same Playbook
+collects notices across the Leader's teams. Two threads in one checkout can use the same Playbook
 independently, even if they use the same plugin process.
-
-### Joining the shared Board
-
-Codex can start a separate stdio plugin process for every child. The
-[native adapter](../plugins/codex/src/native.ts) creates a private local
-socket for each activation so every member reaches the same BoardBinding. The
-Leader and members share message tools. Only the Leader writes goals. A subscription changes
-who receives work, while the child remains under its original Codex parent.
-
-When an invitation includes `resumeThread`, the Leader targets that thread
-with `followup_task` and the new invitation. It spawns a fresh child if no ID
-is available or Codex cannot resume it before delivery. In either case the
-child joins with a new single-use invitation. Invitations are bearer credentials
-for a member. Keep them out of Board posts and other children's prompts.
-`codex_inbox({invitation})` binds the child's thread and connection to that member and returns
-its role instructions. Subsequent Board calls derive identity from the binding.
-This assumes trusted local processes sharing the same temporary directory.
-
-### Keeping members available
-
-Opening a Board registers subscriptions without starting children. Assignments,
-answers and Board notifications queue work by member. Native bindings list members with pending
-work and members whose connections have failed. When a post reaches a new or idle role,
-`codex_wait` wakes the Leader even if the post arrived before the wait.
-Only Codex can start or resume the child. The Leader keeps its handle and
-acts once per invitation. The queued work stays in the member's inbox.
-
-A child calls `codex_inbox` without arguments for a batch, then reports its ID and exactly
-one of `result` or `failure` in the next call. The report describes execution.
-A reviewer who finds a defect posts the findings to the responsible member
-on the Board and reports `result` for the completed review. The Playbook
-can still block delivery until the defect is fixed. A child waiting for an answer also uses
-`result`. Use `failure` only when an execution error prevents completion,
-such as when the reviewer cannot open the patch. This alerts the Leader.
-
-One Codex turn can handle multiple batches. New messages received during
-work stay queued for the next batch.
-A repeated report cannot settle another batch. Reporting returns the next
-queued batch, or `idle` as soon as this member's queue drains. On idle the
-child ends its Codex turn even if other members are working.
-
-Later work for that child appears in `native` with `state: "idle"`. The
-Leader resumes the existing child and tells it to call `codex_inbox`.
-For example, if a reviewer requests changes after the developer parks,
-the Board queues the message and a Leader wait returns the developer's binding.
-The child connection grants access only to its own Board. A saved thread cannot claim an invitation from another team in the same Main Session.
-
-Codex can reclaim an idle child. When the socket closes, Teamwork retires
-the binding. The member keeps its Board identity, history, subscriptions and
-`maxMembers` slot. Later work gets a fresh invitation.
 
 ### Recovering one member
 
-A native Codex member has 90 seconds after dispatch to receive the batch
-through `codex_inbox`. Joining alone leaves that deadline in place. After
-receipt, 30 minutes without explicit progress stalls the member. During long
-work, use `post_message` with `kind: "progress"` and a short update. Repeated polls, Board
-reads and heartbeat reminders leave the deadline unchanged.
+Codex starts a private thread on demand. For later batches it reuses that
+thread or resumes its saved ID after a restart. The Controller marks receipt
+when App Server starts the turn. A successful `turn/completed` supplies
+the private result for `read_members`. Share evidence with peers using
+`post_message`. A failed turn can have side effects. Check them before
+sending new work.
 
-Each backend chooses inside `Client.run` whether it can resume the previous
-agent or session for a member. When resume is unavailable before delivery,
-start a fresh one with the same member identity. Only Codex can start a
-native child, so its backend supplies the Leader with a single-use invitation
-and an eligible `resumeThread` when available.
-
-- A missed pickup or a disconnect before receipt invalidates the invitation
-  and closes any bound socket. The batch fails once. Pending work can proceed
-  with a new invitation, including on the same thread.
-- An explicit `failure` report settles that batch and leaves the child
-  available. The backend can also continue after a confirmed stop.
-- A disconnect after pickup or a stall leaves the execution uncertain.
-  Teamwork blocks that member for this activation and alerts the Leader.
-  Inspect `members[].fault` in `read_members`, stop the old child and verify
-  files, messages and external effects before assigning overlapping work.
-  Other members can continue. If needed, reopen the Board after confirming
-  the old execution has stopped and explicitly delegate only remaining work.
+A disconnect after submission or a turn exceeding 30 minutes can leave
+execution uncertain. Teamwork blocks that member and alerts the Leader.
+Check `members[].fault`, confirm the old execution stopped and verify
+files, messages and external effects before assigning overlapping work.
+Other members remain available. Board shutdown requests interruption of
+the active turn and closes its stdio connection.
 
 ## The host contract
 
@@ -226,9 +166,9 @@ backend admission only. The model may still fail before acting.
   response timeout as uncertain delivery. Check prior effects before
   assigning the work again.
   Starting another turn with mode `steer` would queue a separate prompt.
-- Native Codex MCP cannot safely push into a running child. The child picks up
-  pending messages in the next batch via `codex_inbox`. The Leader never needs
-  to forward their contents.
+- Codex targets the current turn ID with `turn/steer`. An explicit refusal
+  because the turn ended allows a follow-up. An ambiguous response requires
+  checking the Board before assigning the work again.
 
 Register client factories on the Main Session's `ClientRegistry` by qualified role identity. Each factory
 receives a `Member` and returns a Client dedicated to that member.
@@ -296,7 +236,7 @@ the example model with one the selected harness supports.
 
 At activation, both hosts [resolve each field](../plugins/acp/src/harnesses.ts)
 from the role override in `~/.teamwork/config.json`, then the role file, then
-Main's harness and model. An explicit switch to another harness uses that
+the host defaults. Codex uses the CLI model unless a role selects one. An explicit switch to another harness uses that
 harness's default model unless the role selects a model. All members of a
 role share its settings. Only `harness` and `model` can be overridden. A zero
 `maxMembers` on the role or Playbook disables delegation in that scope.
@@ -312,7 +252,7 @@ The host still validates the syntax but skips the availability check.
 }
 ```
 
-- Omit the harness or select `native` to use the host's own subagents by default.
+- Omit the harness or select `native` to use the host's default member backend.
 - A matching host name selects the host backend (Codex App Server or DSH subagents) even when
   the command table contains that name. In this example, only DSH needs
   the Codex command. Main stays in its original conversation.
@@ -327,9 +267,8 @@ Old keys fail validation.
 
 An unavailable harness blocks activation. An adapter startup or model selection
 failure is reported to the Leader when that role first runs. ACP selects the
-model before prompting. Native DSH sets child agent options. Native Codex
-returns the model with the invitation for the Leader's spawn call. The MCP
-plugin cannot independently verify the model Codex actually used. Configuration
+model before prompting. Native DSH sets child agent options. Codex passes the
+requested model to App Server when starting or resuming a thread. Configuration
 changes take effect on the next activation.
 
 ## External members over ACP
@@ -365,7 +304,7 @@ execution. Use trusted Playbooks, workspaces and commands.
 ## Verification
 
 - [Codex server tests](../plugins/codex/test/server.test.mjs) check thread
-  isolation, invitations, questions, review rounds and disconnects across
+  isolation, dynamic tools, questions, review rounds and disconnects across
   separate instances of the bundled MCP server. They also check that the
   Board survives a process restart without an Observation journal.
 - [DSH plugin tests](../plugins/dsh/test/plugin.test.mjs) exercise native
@@ -373,6 +312,6 @@ execution. Use trusted Playbooks, workspaces and commands.
   isolation across root sessions with a scripted Agent Loop.
 
 The tests drive MCP clients and scripted ACP peers. For changes to the
-Codex lifecycle, also exercise spawn and resume in the CLI. Verify a
+Codex lifecycle, also exercise thread start, steering and resume in the CLI. Verify a
 developer can ask a question, handle a revision request from a reviewer
 and receive follow-up work after the Playbook goes idle.
