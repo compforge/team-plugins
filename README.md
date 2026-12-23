@@ -14,9 +14,12 @@ the Leader handles the work directly within its permissions.
 Members publish selected work to a shared Board. Teamwork reuses their sessions when possible.
 The current session joins as the Main Member (`main`). Only Main holds the implicit Leader role.
 Members work independently toward one outcome. Everyone can read the Board.
-A message wakes its explicit receivers and roles watching its exact topic.
-After sharing results, each member can return to idle while others continue.
-[Heartbeat](docs/architecture.md#heartbeat) checks for missed work.
+Direct receivers and exact topic watchers, including the Leader, get the
+full message. Use `read_messages` when context is missing. A direct update
+with a matching `task` can reach a [running member](docs/architecture.md#dispatch).
+Other work waits for the next batch. After sharing results, each member
+can return to idle while others continue. [Heartbeat](docs/architecture.md#heartbeat)
+reminds active members to report progress and the Leader to review it.
 [Loop Guard](docs/architecture.md#loop-guard) stops a repeating wakeup and
 alerts the Leader. The post stays readable and unrelated work continues.
 

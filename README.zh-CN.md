@@ -11,9 +11,10 @@ Playbook 记录一类工作怎么做、什么时候需要人参与。直接与�
 
 每位成员独立安排自己的工作，通过共享 Board 共同完成一次交付。当前会话以主成员（`main`）加入团队。
 只有主成员担任 Leader，负责判断目标是否达成。Teamwork 尽量复用每位成员的会话。
-所有成员都能读取 Board。消息会唤醒指定的收件人，以及订阅了该消息主题的角色。
+所有成员都能读取 Board。直接收件人和订阅了相应主题的成员（包括 Leader）会收到消息全文，上下文不足时再用 `read_messages` 查询。
+直接发给[运行中成员](docs/architecture.md#dispatch)且 `task` 匹配的消息，后端支持时可在本轮补充。其他工作排队等下一批处理。
 每位成员分享结果后即可自行回到空闲状态，其他成员可以继续工作。
-[Heartbeat](docs/architecture.md#heartbeat) 兜底检查遗漏的工作。
+[Heartbeat](docs/architecture.md#heartbeat) 提醒工作中的成员报告进度，也提醒 Leader 检查进展。
 [Loop Guard](docs/architecture.md#loop-guard) 会停止重复触发的自动唤醒并通知 Leader。消息仍可读取，其他工作继续。
 
 用 `playbook_list`、`playbook_activate` 和 `playbook_exit` 管理 Playbook 生命周期。

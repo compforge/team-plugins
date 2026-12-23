@@ -136,6 +136,13 @@ export function summarize(events: PlaybookEvent[]) {
           pending.set(e.queueId, e)
           break
         }
+        case 'member.steered': {
+          const input = pending.get(e.queueId)
+          pending.delete(e.queueId)
+          const batch = byId.get(e.batchId)
+          if (batch && input && e.outcome === 'accepted') batch.triggers.push(input.trigger)
+          break
+        }
         case 'member.dispatched': {
           const inputs = e.queueIds.map((id) => pending.get(id)).filter((x) => x !== undefined)
           for (const id of e.queueIds) pending.delete(id)

@@ -1,9 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
-import { loadPlaybook, RunnerRegistry, PlaybookRun, guidance } from '../dist/index.js'
+import {
+  loadPlaybook,
+  RunnerRegistry,
+  PlaybookRun,
+  guidance,
+  summarize,
+  ExecutionUnconfirmed,
+} from '../dist/index.js'
 
-async function team(t, work = async () => 'ok', configure = () => {}) {
+async function team(t, work = async () => 'ok', configure = () => {}, steer) {
   const playbook = await loadPlaybook({
     name: 'patch-review',
     source: 'project',
@@ -15,6 +22,7 @@ async function team(t, work = async () => 'ok', configure = () => {}) {
     events = []
   const run = new PlaybookRun(playbook, 'ship', {
     runners: new RunnerRegistry(({ metadata: { id } }) => ({
+      steer,
       async run({ input }) {
         calls.push({ id, input })
         run.received(id)
@@ -46,6 +54,7 @@ test('messages share context across roles and coalesce direct and exact watches'
     calls.map((c) => c.id),
     ['developer@api', 'reviewer@one'],
   )
+  for (const { input } of calls) assert.deepEqual(JSON.parse(input), sent)
   assert.deepEqual(sent.receivers, ['developer@api', 'reviewer@one'])
   const note = run.sendMessage('main', {
     content: 'share only',
@@ -63,7 +72,7 @@ test('messages share context across roles and coalesce direct and exact watches'
   assert.deepEqual(reply.receivers, ['main'])
   await tick()
   assert.equal(calls.length, 2)
-  assert.ok(notices.some((n) => n.includes(reply.id)))
+  assert.deepEqual(JSON.parse(notices.find((n) => n.includes(reply.id))), reply)
   assert.deepEqual(
     run.board.list('reviewer@one', { receiver: 'developer@api', task: 'csv' }).messages.map((m) => m.id),
     [sent.id],
@@ -71,7 +80,7 @@ test('messages share context across roles and coalesce direct and exact watches'
   assert.throws(() => run.board.addGoal('developer@api', 'replace'), /Leader/)
 })
 
-test('busy members keep every new reference despite a concurrent read, then return to idle', async (t) => {
+test('busy members keep every new message despite a concurrent read, then return to idle', async (t) => {
   const gate = Promise.withResolvers()
   const { run, calls } = await team(t, () => gate.promise)
   const first = run.sendMessage('main', { content: 'review', topic: 'changes.ready', task: 'one' })
@@ -111,7 +120,7 @@ test('invalid fanout is atomic and feedback follows the named task owner', async
   assert.equal(calls.at(-1).id, 'developer@api')
 })
 
-test('heartbeat checks only missed originals once and never restarts failed or finished work', async (t) => {
+test('heartbeat never wakes idle members merely because they skipped read_messages', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   const { run, calls } = await team(t, async (id) => {
     if (id === 'developer@failed') throw Error('interrupted')
@@ -124,13 +133,185 @@ test('heartbeat checks only missed originals once and never restarts failed or f
   run.readMessage('developer@done', msg.id)
   t.mock.timers.tick(600000)
   await tick()
-  assert.equal(calls.length, 4)
-  assert.equal(calls.at(-1).id, 'developer@missed')
-  assert.ok(calls.at(-1).input.includes(msg.id))
+  assert.equal(calls.length, 3)
   t.mock.timers.tick(3600000)
   await tick()
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 3)
 })
+
+test('only direct messages with a matching task enter an active batch, even with multiple tasks', async (t) => {
+  const gate = Promise.withResolvers()
+  const steered = []
+  const { run, calls, events } = await team(
+    t,
+    () => gate.promise,
+    undefined,
+    async (input) => {
+      steered.push(JSON.parse(input))
+      return true
+    },
+  )
+  const direct = (task, content, topic) =>
+    run.sendMessage('main', { receivers: ['reviewer'], content, task, topic })
+  const a = direct('a', 'first')
+  const b = direct('b', 'second')
+  await tick()
+  const current = run.status().members[1].current.batchId
+  const update = direct('a', 'correct\n' + '图'.repeat(10000), 'changes.ready')
+  const other = direct('other', 'other')
+  const watch = run.sendMessage('main', { topic: 'changes.ready', task: 'a', content: 'watch only' })
+  const missing = direct(undefined, 'no task')
+  const more = direct('b', 'second update')
+  await tick()
+  assert.deepEqual(steered, [update, more])
+  assert.equal(run.status().members[1].pending, 3)
+  assert.deepEqual(
+    events.filter((e) => e.type === 'member.steered').map((e) => e.batchId),
+    [current, current],
+  )
+  assert.equal(calls.length, 1)
+  gate.resolve('ok')
+  await tick()
+  assert.deepEqual(
+    calls.map((c) => c.input.split('\n').map(JSON.parse)),
+    [
+      [a, b],
+      [other, watch, missing],
+    ],
+  )
+  const [stats] = summarize(events)
+  assert.equal(stats.batches.length, 2)
+  assert.deepEqual(
+    stats.batches[0].triggers.map((t) => t.postId),
+    [a.id, b.id, update.id, more.id],
+  )
+  assert.equal(stats.roles.find((r) => r.id === 'reviewer').queued, 0)
+})
+
+test('queue consumption orders Board messages by createdAt before dispatch', async (t) => {
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { run, calls } = await team(t)
+  const send = (content) => run.sendMessage('main', { receivers: ['developer'], content })
+  const later = send('later')
+  t.mock.timers.setTime(now - 1)
+  const earlier = send('earlier')
+  const snapshot = structuredClone(earlier)
+  earlier.content = 'modified by caller'
+  await tick()
+  assert.deepEqual(calls[0].input.split('\n').map(JSON.parse), [snapshot, later])
+})
+
+test('single timestamp keeps queue order across a pending offer, declined task and unrelated work', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const work = Promise.withResolvers()
+  const offer = Promise.withResolvers()
+  const attempts = []
+  const { run, calls } = await team(
+    t,
+    () => work.promise,
+    undefined,
+    async (input) => {
+      const post = JSON.parse(input)
+      attempts.push(post)
+      return post.task === 'a' ? offer.promise : true
+    },
+  )
+  const direct = (task, content) => run.sendMessage('main', { receivers: ['developer'], task, content })
+  direct('a', 'first')
+  direct('b', 'second')
+  await tick()
+  const unrelated = direct('c', 'new task')
+  const first = direct('a', 'first correction')
+  await tick()
+  const second = direct('a', 'second correction')
+  const other = direct('b', 'independent correction')
+  assert.equal(first.createdAt, other.createdAt)
+  await tick()
+  assert.deepEqual(attempts, [first])
+  offer.resolve(false)
+  await tick()
+  assert.deepEqual(attempts, [first, other])
+  direct('a', 'third correction')
+  await tick()
+  assert.deepEqual(attempts, [first, other])
+  work.resolve('ok')
+  await tick()
+  assert.equal(calls.length, 2)
+  const followup = calls[1].input.split('\n').map(JSON.parse)
+  assert.deepEqual(followup.slice(0, 3), [unrelated, first, second])
+  assert.equal(followup[3].content, 'third correction')
+})
+
+test('steered replies keep loop ancestry within the same pair of running batches', async (t) => {
+  const work = Promise.withResolvers()
+  const { run, calls, events } = await team(
+    t,
+    () => work.promise,
+    undefined,
+    async () => true,
+  )
+  run.sendMessage('main', { receivers: ['developer', 'reviewer'], content: 'start', task: 'x' })
+  await tick()
+  for (let i = 0; i < 9; i++) {
+    const [sender, to] = i % 2 ? ['reviewer', 'developer'] : ['developer', 'reviewer']
+    run.sendMessage(sender, { receivers: [to], content: 'correction', task: 'x' })
+    await tick()
+  }
+  assert.equal(events.filter((e) => e.type === 'member.steered').length, 8)
+  assert.equal(events.find((e) => e.type === 'loop.stopped').repetitions, 5)
+  work.resolve('done')
+  await tick()
+  assert.equal(calls.length, 2)
+})
+
+for (const outcome of ['accepted', 'declined', 'unknown', 'unconfirmed']) {
+  test('steer settlement races with a completed run: ' + outcome, async (t) => {
+    const work = Promise.withResolvers()
+    const offer = Promise.withResolvers()
+    let attempts = 0
+    const { run, calls, notices, events } = await team(
+      t,
+      () => work.promise,
+      undefined,
+      () => {
+        attempts++
+        return offer.promise
+      },
+    )
+    const send = (content) => run.sendMessage('main', { receivers: ['developer'], task: 'a', content })
+    send('initial')
+    await tick()
+    const first = send('delta')
+    const second = send('later')
+    await tick()
+    assert.equal(attempts, 1)
+    if (outcome === 'unconfirmed') work.reject(new ExecutionUnconfirmed('stalled'))
+    else work.resolve('ok')
+    await tick()
+    assert.equal(run.busy, true)
+    assert.equal(calls.length, 1)
+    if (outcome === 'unknown' || outcome === 'unconfirmed') offer.reject(Error('sensitive'))
+    else offer.resolve(outcome === 'accepted')
+    await tick()
+    assert.equal(attempts, 1)
+    if (outcome === 'unconfirmed') {
+      assert.equal(run.status().members[1].phase, 'faulted')
+      assert.equal(run.status().members[1].pending, 1)
+      assert.equal(calls.length, 1)
+      return
+    }
+    assert.equal(calls.length, 2)
+    assert.deepEqual(
+      calls[1].input.split('\n').map(JSON.parse),
+      outcome === 'declined' ? [first, second] : [second],
+    )
+    if (outcome === 'unknown') {
+      assert.ok(notices.some((n) => n.includes(first.id) && n.includes('uncertain')))
+      assert.doesNotMatch(JSON.stringify([events, notices]), /sensitive/)
+    }
+  })
+}
 
 test('watches work without publishers and reject ambiguous or malformed declarations', async (t) => {
   const { mkdtemp, writeFile, mkdir, rm } = await import('node:fs/promises')

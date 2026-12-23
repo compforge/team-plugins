@@ -357,35 +357,67 @@ test(
   },
 )
 
-test('DSH queues a reply once when the member is busy', async (t) => {
-  let reply
-  const { leader, model, settle, ids, ctx } = await fixture(t, (req) => {
-    if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined
-    if (req.turn === 1)
-      return req.call('post_message', { receivers: ['main'], content: 'Which time zone?' })
-    if (req.turn === 2) return req.call('read_members', {})
-  })
-  ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
-    if (agent !== leader && step === 2 && !reply) {
-      const exec = { agent: leader, signal }
-      const {
-        messages: [q],
-      } = JSON.parse(await ctx.tools.get('read_messages', leader).execute({ receiver: 'main' }, exec))
-      reply = JSON.parse(
-        await ctx.tools.get('post_message', leader).execute({ replyTo: q.id, content: 'Use UTC' }, exec),
-      ).message
+for (const mode of ['same task', 'no task', 'last step'])
+  test('DSH delivers a busy member reply once: ' + mode, { timeout: 15000 }, async (t) => {
+    let reply
+    const { leader, model, settle, ids, ctx } = await fixture(t, (req) => {
+      if (req.sessionId === 'leader') {
+        if (req.turn === 1) return reviewScript(req)
+        if (req.turn === 2)
+          return req.call('post_message', {
+            receivers: ['developer'],
+            content: 'Build',
+            task: mode === 'no task' ? undefined : 'csv',
+          })
+        return
+      }
+      if (req.turn === 1)
+        return req.call('post_message', { receivers: ['main'], content: 'Which time zone?' })
+      if (req.turn === 2 && mode !== 'last step') return req.call('read_members', {})
+    })
+    const sendReply = async (signal) => {
+      if (!reply) {
+        const exec = { agent: leader, signal }
+        const {
+          messages: [q],
+        } = JSON.parse(await ctx.tools.get('read_messages', leader).execute({ receiver: 'main' }, exec))
+        reply = JSON.parse(
+          await ctx.tools
+            .get('post_message', leader)
+            .execute({ replyTo: q.id, content: 'Use UTC' }, exec),
+        ).message
+      }
     }
-    return next()
+    ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
+      if (agent !== leader && step === 2 && mode !== 'last step') await sendReply(signal)
+      return next()
+    })
+    if (mode === 'last step') {
+      const stream = model.stream.bind(model)
+      model.stream = async function* (request) {
+        if (
+          request.sessionId !== 'leader' &&
+          !reply &&
+          model.requests.some((r) => r.sessionId === request.sessionId)
+        )
+          await sendReply(new AbortController().signal)
+        yield* stream(request)
+      }
+    }
+    prompt(leader, 'Use patch-review')
+    await settle()
+    const child = model.requests.filter((r) => r.sessionId === ids[0])
+    assert.ok(reply)
+    if (mode === 'same task') {
+      assert.equal(ids.length, 1)
+      assert.ok(JSON.stringify(child[1].messages).includes(reply.id))
+      return
+    }
+    assert.equal(ids.length, 2)
+    assert.equal(ids[0], ids[1])
+    assert.ok(!JSON.stringify(child[1].messages).includes(reply.id))
+    assert.ok(JSON.stringify(child.at(-1).messages).includes(reply.id))
   })
-  prompt(leader, 'Use patch-review')
-  await settle()
-  const child = model.requests.filter((r) => r.sessionId === ids[0])
-  assert.ok(reply)
-  assert.equal(ids.length, 2)
-  assert.equal(ids[0], ids[1])
-  assert.ok(!JSON.stringify(child[1].messages).includes(reply.id))
-  assert.ok(JSON.stringify(child.at(-1).messages).includes(reply.id))
-})
 
 test('DSH skips one automatic wakeup and accepts a new assignment', { timeout: 15000 }, async (t) => {
   const { leader, ids, settle, ctx } = await fixture(t, (req) => {
@@ -421,14 +453,11 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
           if (turn === 3)
             return call('post_message', { receivers: ['developer@api'], content: 'Build API' })
           if (messages.at(-1).source?.kind === 'user' && text.includes('Use UTC')) {
-            const questionId = text.match(/developer@api sent a message.*?([a-f0-9-]{36})/)?.[1]
+            const questionId = text.match(/([a-f0-9-]{36}).{1,10}sender.{1,10}developer@api/)?.[1]
             return call('post_message', { replyTo: questionId, content: 'Use UTC' })
           }
-        } else if (
-          (text.includes('main sent a message') && text.match(/main sent a message/g).length > 1) ||
-          text.includes('Fresh session for')
-        ) {
-          if (!text.includes('Use UTC')) return call('read_messages', { receiver: 'developer@api' })
+        } else if (text.includes('Use UTC') || text.includes('Fresh session for')) {
+          return
         } else {
           if (turn === 1) return call('read_members', {})
           if (turn === 2) return call('read_goals', {})
@@ -460,7 +489,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
     assert.match(history, /createdAt/)
     const leaderText = () =>
       JSON.stringify(model.requests.filter((r) => r.sessionId === 'leader').at(-1).messages)
-    assert.match(leaderText(), /developer@api sent a message/)
+    assert.match(leaderText(), /developer@api.*Which time zone/)
     if (mode === 'no persistence') assert.match(leaderText(), /fresh DSH session for each batch/)
     if (mode === 'unavailable' || mode === 'delivery rejected') {
       t.mock.method(ctx.subagents, 'sendMessage', async () => {
@@ -482,7 +511,7 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
     if (mode === 'unavailable') assert.match(leaderText(), /could not resume/)
     const answer = JSON.stringify(model.requests.filter((r) => r.sessionId === ids[1]).at(-1).messages)
     assert.match(answer, /You are developer@api/)
-    assert.match(answer, /main sent a message.*Use UTC/)
+    assert.match(answer, /main.*Use UTC/)
     if (mode !== 'reusable') {
       await assert.rejects(
         retired.tool.execute(
@@ -564,12 +593,11 @@ test(
           if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Implement' })
           const last = messages.at(-1)
           if (last.source?.kind === 'user' && text.includes('UTC')) {
-            const questionId = text.match(/developer sent a message.*?([a-f0-9-]{36})/)?.[1]
+            const questionId = text.match(/([a-f0-9-]{36}).{1,10}sender.{1,10}developer/)?.[1]
             return call('post_message', { replyTo: questionId, content: 'Use UTC' })
           }
         } else if (turn === 1)
           return call('post_message', { receivers: ['main'], content: 'Which time zone?' })
-        else if (turn === 3) return call('read_messages', { receiver: 'developer' })
       },
     )
     prompt(leader, 'Use patch-review')
@@ -577,17 +605,39 @@ test(
     assert.equal(ids.length, 1)
     assert.match(
       JSON.stringify(model.requests.filter((r) => r.sessionId === 'leader').at(-1).messages),
-      /developer sent a message/,
+      /developer.*Which time zone/,
     )
     prompt(leader, 'UTC')
     await settle()
     assert.deepEqual(ids, [ids[0], ids[0]])
     const last = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
-    assert.match(JSON.stringify(last.messages), /main sent a message.*Use UTC/)
+    assert.match(JSON.stringify(last.messages), /main.*Use UTC/)
     assert.ok(!last.tools.some((x) => x.name === 'write_goal'))
     assert.ok(last.tools.some((x) => x.name === 'post_message'))
   },
 )
+
+test('DSH steers a later turn in the same ACP session', { timeout: 20000 }, async (t) => {
+  const { leader, ctx, settle, ids } = await fixture(
+    t,
+    ({ turn, text, call }) => {
+      if (turn === 1) return call('playbook_activate', { name: 'patch-review', goal: 'Export data' })
+      if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'warm up' })
+      if (text.includes('ready for steer') && !text.includes('use UTC'))
+        return call('post_message', { receivers: ['developer'], task: 'csv', content: 'use UTC' })
+    },
+    [process.execPath, fileURLToPath(new URL('../../codex/test/member.mjs', import.meta.url))],
+  )
+  prompt(leader, 'Use patch-review')
+  await settle()
+  const exec = { agent: leader, signal: new AbortController().signal }
+  const invoke = async (name, args) => JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
+  await invoke('post_message', { receivers: ['developer'], task: 'csv', content: 'await correction' })
+  await settle()
+  const { messages } = await invoke('read_messages', { receiver: 'main' })
+  assert.match(messages.at(-1).preview, /received .* use UTC/)
+  assert.equal(ids.length, 2)
+})
 
 test(
   'external developer uses one ACP session across two MCP review rounds',
@@ -609,7 +659,7 @@ test(
     )
     assert.match(
       JSON.stringify(requests.filter((r) => r.sessionId === 'leader').at(-1).messages),
-      /reviewer sent a message \[reviews.approved\]/,
+      /reviewer.*reviews.approved/,
     )
     prompt(leader, 'Exit playbook')
     await settle()

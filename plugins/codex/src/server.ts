@@ -92,14 +92,20 @@ class Activation {
     }
     const run = new PlaybookRun(playbook, goal, host, { harness: 'codex', session: threadId })
     this.run = run
-    registerAcpRunners(host.runners, commands, run, async (id, turn, command, instructions) => {
-      try {
-        return await sessions.dispatch(run, id, command, cwd, turn, instructions)
-      } catch (error) {
-        if (error instanceof ExecutionUnconfirmed) throw error
-        throw new Error(diagnostic(error), { cause: error })
-      }
-    })
+    registerAcpRunners(
+      host.runners,
+      commands,
+      run,
+      sessions.steer,
+      async (id, turn, command, instructions) => {
+        try {
+          return await sessions.dispatch(run, id, command, cwd, turn, instructions)
+        } catch (error) {
+          if (error instanceof ExecutionUnconfirmed) throw error
+          throw new Error(diagnostic(error), { cause: error })
+        }
+      },
+    )
   }
 
   /** @spec Recover guidance for the Leader without reactivating. */

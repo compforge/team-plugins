@@ -106,7 +106,7 @@ can still block delivery until the defect is fixed. A child waiting for an answe
 `result`. Use `failure` only when an execution error prevents completion,
 such as when the reviewer cannot open the patch. This alerts the Leader.
 
-One Codex turn can handle multiple batches. New references received during
+One Codex turn can handle multiple batches. New messages received during
 work stay queued for the next batch.
 A repeated report cannot settle another batch. Reporting returns the next
 queued batch, or `idle` as soon as this member's queue drains. On idle the
@@ -115,7 +115,7 @@ child ends its Codex turn even if other members are working.
 Later work for that child appears in `native` with `state: "idle"`. The
 Leader resumes the existing child and tells it to call `codex_inbox`.
 For example, if a reviewer requests changes after the developer parks,
-the Board queues the hint and a Leader wait returns the developer's binding.
+the Board queues the message and a Leader wait returns the developer's binding.
 Exiting a Playbook revokes access. The Leader closes its children in Codex.
 
 Codex can reclaim an idle child. When the socket closes, Teamwork retires
@@ -180,7 +180,7 @@ alone leaves the last wake time unchanged.
 Send `kind: "progress"` using the bound message tool. Use `read_messages`
 with `kind` and optionally `sender` or `role`. See [message cursors](architecture.md#reading-messages)
 and [heartbeat](architecture.md#heartbeat) for the timing of active
-reminders and the one-time idle check for unopened references.
+reminders. A Board read has no effect on message delivery.
 
 The main member receives a review reminder through `Host.notify` while work
 is running or queued for execution. Open goals alone stay quiet.
@@ -193,17 +193,21 @@ Inspect the cited post and assign fresh work if still needed.
 
 ### Turn completion
 
-The core keeps [in-flight updates](architecture.md#dispatch) queued until
-the adapter calls `run.takeUpdates(memberId)` for a member that has picked
-up its batch. Native DSH children get this context in an accepted pre-step.
-Codex and ACP members receive an optional `updates` object with `batch` and
-`messages` on a successful Teamwork MCP tool response. No additional poll
-is needed. MCP cannot interrupt a running model or tool. A member with no
-further interaction receives the queued input as follow-up work.
+The [Controller](architecture.md#dispatch) can offer an eligible direct
+message to `Runner.steer`. Return `true` for acceptance or `false` when no
+delivery occurred. Throw if delivery is uncertain. A completed offer describes
+backend admission only. The model may still fail before acting.
 
-The handoff records delivery to the adapter. It cannot establish that the
-model read the message. After a disconnect, check the Board and any side
-effects before retrying.
+- Native DSH attaches the message to the current child's next accepted
+  pre-step. If the run ends first, the offer is declined and the message stays
+  queued. This avoids waking an idle child outside the Controller.
+- ACP under either host uses `acpx.steerTurn` against the current session.
+  `ACP_STEERING_UNSUPPORTED` and `ACP_TURN_NOT_ACTIVE` allow a follow-up.
+  A missing response after 60 seconds leaves delivery uncertain.
+  Starting another turn with mode `steer` would queue a separate prompt.
+- Native Codex MCP cannot safely push into a running child. The child picks up
+  pending messages in the next batch via `codex_inbox`. The Leader never needs
+  to forward their contents.
 
 Register runner factories on `Host.runners` for this activation. A factory
 receives a `Member` and returns a fresh `Runner` bound to that member.
@@ -253,7 +257,7 @@ post_message({ topic: "changes.ready", task: "export", content: "Patch A passes 
 post_message({ replyTo: messageId, content: "Ready for review" })
 ```
 
-Direct receivers get a reference even without a watch. Members can read
+Direct receivers get the full message even without a watch. Members can read
 any message on the Board, including messages addressed to someone else.
 
 ## Role harnesses

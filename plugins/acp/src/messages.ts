@@ -26,7 +26,7 @@ function tool<S extends z.ZodRawShape>(
 export const messageTools = [
   tool(
     'post_message',
-    'Post a message to the shared Board. Every member can read it. Address member IDs or supply a watched topic to request work. Only main can address an unassigned member directly (role or role@name). kind defaults to message. Use question for a question, answer with replyTo for a response, or progress for an update. A reply defaults to the original sender. For quiet progress omit receivers, topic and replyTo.',
+    'Post a message to the shared Board. Every member can read it. Address member IDs or supply a watched topic to request work. Only main can address an unassigned member directly (role or role@name). kind defaults to message. Use question for a question, answer with replyTo for a response, or progress for an update. A reply defaults to the original sender and task. Direct posts with a matching task may reach a running member. For quiet progress omit receivers, topic and replyTo.',
     {
       content: str,
       kind,

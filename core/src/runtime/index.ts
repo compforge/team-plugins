@@ -21,7 +21,7 @@ export interface Host {
 
 /**
  * @spec An activation binds one shared Board and owns one serial inbox per member. Hosts decide whether a stored member session can resume.
- * @case id=relay,desc=`review asks for a revision`,expect=`developer receives the queued hint from the Board`
+ * @case id=relay,desc=`review asks for a revision`,expect=`developer receives the complete message from the Board`
  * @link docs/architecture.md
  */
 export class PlaybookRun {

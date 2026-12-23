@@ -20,6 +20,8 @@ export class ExecutionUnconfirmed extends Error {
 /** One backend execution. Normal completion and ordinary errors both certify that the turn stopped. */
 export interface Runner {
   run(turn: RunInput): Promise<string>
+  /** Accept into this run only. False guarantees no delivery. Rejection means delivery is uncertain. */
+  steer?(input: string): Promise<boolean>
 }
 
 export type RunnerFactory = (member: Member) => Runner

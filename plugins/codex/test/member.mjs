@@ -7,6 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 const client = new Client({ name: 'test-member', version: '1.0.0' })
 let role
 let revision = 0
+const injected = Promise.withResolvers()
 let restored = false
 let selected
 function send(message) {
@@ -19,7 +20,11 @@ async function call(name, args) {
 }
 async function handle(method, params) {
   if (method === 'initialize')
-    return { protocolVersion: params.protocolVersion, agentCapabilities: { loadSession: true } }
+    return {
+      protocolVersion: params.protocolVersion,
+      agentCapabilities: { loadSession: true },
+      _meta: { steering: { supported: true } },
+    }
   if (method === 'session/load') {
     assert.equal(params.sessionId, 'test-session')
     if (process.argv.includes('--missing')) throw new Error('Unknown session')
@@ -46,11 +51,31 @@ async function handle(method, params) {
     return {}
   }
   if (process.argv.includes('--expect-quick')) assert.equal(selected, 'quick')
+  const input = params.prompt.at(-1).text
+  const message = JSON.parse(input.split('\n').at(-1))
+  if (method === '_session/steering') {
+    assert.equal(params.sessionId, 'test-session')
+    assert.equal(params._meta.steering.idleBehavior, 'promptRequired')
+    injected.resolve(message)
+    if (message.content === 'decline') return { outcome: 'idle' }
+    if (message.content === 'uncertain') throw new Error('reply lost')
+    return { outcome: 'injected' }
+  }
   assert.equal(method, 'session/prompt')
-  const raw = JSON.stringify(params.prompt)
-  const id = [...raw.matchAll(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/g)].at(-1)[0]
-  const [message] = (await call('read_messages', { ids: [id] })).messages
-  const input = raw + ' ' + message.content
+  if (message.content === 'await correction') {
+    await call('post_message', { receivers: ['main'], content: 'ready for steer' })
+    const correction = await injected.promise
+    if (correction.content === 'decline') return { stopReason: 'end_turn' }
+    await call('post_message', {
+      receivers: ['main'],
+      content: 'received ' + correction.id + ' ' + correction.content,
+    })
+    return { stopReason: 'end_turn' }
+  }
+  if (message.content === 'decline') {
+    await call('post_message', { receivers: ['main'], content: 'followup ' + message.id })
+    return { stopReason: 'end_turn' }
+  }
   if (!role) {
     role = input.match(/You are (developer|reviewer)/)?.[1]
     assert.ok(role)
@@ -104,7 +129,7 @@ async function handle(method, params) {
     assert.match(input, /changes.ready/)
     const changes = await call('read_messages', { topic: 'changes.ready', role: 'developer', limit: 1 })
     assert.equal(message.content, 'patch ' + ++revision)
-    assert.equal(changes.messages[0].id, id)
+    assert.equal(changes.messages[0].id, message.id)
     await call('post_message', {
       topic: revision === 1 ? 'reviews.changes_requested' : 'reviews.approved',
       content: 'review ' + revision,
@@ -126,7 +151,15 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line)
   if (id === undefined) continue
   try {
-    send({ id, result: await handle(method, params) })
+    const pending = handle(method, params)
+    if (method === 'session/prompt') {
+      pending.then(
+        (result) => send({ id, result }),
+        (e) => send({ id, error: { code: -32603, message: String(e) } }),
+      )
+      continue
+    }
+    send({ id, result: await pending })
   } catch (e) {
     send({ id, error: { code: -32603, message: String(e) } })
   }

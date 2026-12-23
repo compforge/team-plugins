@@ -10,8 +10,12 @@ Use read_members to find the responsible role by description. For direct
 delivery, put an ID from members in receivers. You can also post an exact
 topic from the role's watch list, even before a member is assigned.
 Use kind question to ask and kind answer with replyTo to respond. A reply
-defaults to the original sender and task. Everyone can read messages.
-Read each original with read_messages({ids:[...]}). Search by topic, task,
+defaults to the original sender and task. For a correction, address the
+member directly with the same task. Delivery during a turn depends on the
+backend. Native Codex queues follow-ups. Everyone can read messages.
+Delivered JSON lines contain full Board messages. Work from them directly.
+Verify sender, task, scope and evidence. Use read_messages({ids:[...]}) for
+missing context or clipped content. Search by topic, task,
 receiver, sender or query. Use read_goals and read_members for context.
 Check prior effects on heartbeat or reentry. Share quiet progress using
 kind progress without receivers, topic or replyTo. During long member work
@@ -21,7 +25,7 @@ report before 30 minutes without progress. Stop if rejected.
 
 If you received a Teamwork invitation, call codex_inbox with the invitation alone once and follow
 the returned role instructions. Check referenced skills in your own catalog.
-Call codex_inbox without arguments for the assignment or Board reference. Check current
+Call codex_inbox without arguments for the full batch. Check current
 context, do the work and share evidence. Ask the member who can resolve a
 blocker. Ask main if ownership is unclear or a decision is needed.
 Yield when waiting. Never poll for updates.
@@ -112,7 +116,8 @@ needed. A reminder alone calls for no new assignments.
 4. A Board post can trigger a new invitation or wake an existing member.
    For joined children, resume only idle bindings using followup_task
    or send_input. Tell them to call codex_inbox without arguments.
-   Work is already queued. Never repost it or repeat a failed batch.
+   Work is already queued. Never forward its contents manually, repost it
+   or repeat a failed batch.
    The backend handles session reuse or replacement for subsequent work.
    On failure, inspect Board evidence and prior effects. If a member is
    faulted, its execution may still be active. Keep it blocked. Confirm
@@ -122,7 +127,7 @@ needed. A reminder alone calls for no new assignments.
    Repeat on timeout while busy. Avoid short polls and parallel waits.
    Handle notices, native invitations, idle bindings and faults. A busy
    team with no action for you can keep working while you wait again.
-   Use read_messages for the referenced posts and read_members when you
+   Use read_messages for missing context and read_members when you
    need results, fault details or the full roster.
    On a loop warning or stop, read the cited post. Check prior effects
    and give a fresh assignment only if more work is needed.

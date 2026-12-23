@@ -25,6 +25,7 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 
 interface Child extends Seat {
+  steer?: { input: string; resolve: (accepted: boolean) => void }
   pending?: ReturnType<typeof Promise.withResolvers<SubagentRunEndInfo>>
 }
 
@@ -98,6 +99,7 @@ export function nativeSessions(ctx: Context) {
     async function runNative(
       { spec: { role }, metadata: { id: memberId } }: Member,
       { input, signal, batchId }: RunInput,
+      attach: (child: Child) => void,
     ) {
       signal.throwIfAborted()
       const saved = reusable && run.previousSession(memberId, 'dsh')
@@ -114,6 +116,7 @@ export function nativeSessions(ctx: Context) {
               .sendMessage(parent, previous, [{ type: 'text', text: input }], { signal })
               .then(() => {
                 if (restoring) run.bound(memberId, 'dsh', previous)
+                attach(child)
                 run.received(memberId, batchId)
               }),
             pending.promise,
@@ -164,6 +167,7 @@ export function nativeSessions(ctx: Context) {
           maxDepth: ctx.subagents.resolveMaxDepth(),
         })
         run.bound(memberId, 'dsh', childId)
+        attach(children.get(childId)!)
         run.received(memberId, batchId)
         const result = await activation.result
         if (result.stopReason !== 'completed')
@@ -180,7 +184,31 @@ export function nativeSessions(ctx: Context) {
     const host: Host = {
       cwd: ctx.workingDirectory.get(parent.session),
       nativeModel: parent.model.current()?.model,
-      runners: new RunnerRegistry((member) => ({ run: (turn) => runNative(member, turn) })),
+      runners: new RunnerRegistry((member) => {
+        let current: Child | undefined
+        return {
+          async run(turn) {
+            try {
+              return await runNative(member, turn, (child) => {
+                current = child
+              })
+            } finally {
+              // No next pre-step. Decline before settling so the queue can drain.
+              if (current) {
+                current.steer?.resolve(false)
+                current.steer = undefined
+                current = undefined
+              }
+            }
+          },
+          async steer(input) {
+            if (!current) return false
+            const { promise, resolve } = Promise.withResolvers<boolean>()
+            current.steer = { input, resolve }
+            return promise
+          },
+        }
+      }),
       notify(text, kind) {
         if (leaders.get(parent) !== run) return
         const message = createUserMessage({
@@ -203,7 +231,7 @@ export function nativeSessions(ctx: Context) {
       },
     }
     const run = new PlaybookRun(playbook, goal, host, { harness: 'dsh', session: parent.id })
-    registerAcpRunners(host.runners, commands, run, (id, turn, command, instructions) =>
+    registerAcpRunners(host.runners, commands, run, acp.steer, (id, turn, command, instructions) =>
       acp.dispatch(parent, run, id, command, turn, instructions),
     )
     leaders.set(parent, run)
@@ -246,14 +274,19 @@ export function nativeSessions(ctx: Context) {
     // Attach context only to the current batch's next model step. Steering could start a new turn.
     const child = children.get(agent.id)
     if (child) {
-      const item = child.run.takeReminder(child.id)
-      if (item)
-        messages.push(
-          createUserMessage({
-            content: [{ type: 'text', text: item }],
-            source: { kind: 'teamwork', activation: child.run.id },
-          }),
-        )
+      const steer = child.steer
+      for (const item of [steer?.input, child.run.takeReminder(child.id)])
+        if (item)
+          messages.push(
+            createUserMessage({
+              content: [{ type: 'text', text: item }],
+              source: { kind: 'teamwork', activation: child.run.id },
+            }),
+          )
+      if (steer) {
+        child.steer = undefined
+        steer.resolve(true)
+      }
     }
     return { ...decision, messages }
   })

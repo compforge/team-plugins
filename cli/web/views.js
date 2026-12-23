@@ -400,6 +400,7 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
   })
 }
 function eventSummary(e) {
+  if (e.type === 'member.steered') return e.outcome
   if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.topic].filter(Boolean).join(' · ')
   if (e.operation) {
     const { zone, action, detail } = e.operation
@@ -736,7 +737,9 @@ export function timeline({
   const fault = lanes.faults.get(related?.batchId)
   const references = new Set(related?.triggers.flatMap((t) => t.postIds ?? [t.postId]).filter(Boolean))
   const queue = new Set(
-    events.flatMap((e) => (related && e.batchId === related.batchId ? (e.queueIds ?? []) : [])),
+    events.flatMap((e) =>
+      related && e.batchId === related.batchId ? (e.queueIds ?? [e.queueId].filter(Boolean)) : [],
+    ),
   )
   const selected = events.filter(
     (e) =>

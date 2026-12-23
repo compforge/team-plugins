@@ -18,7 +18,8 @@ core/src/
   runtime/index.ts        PlaybookRun, activation and session bindings
   runtime/member.ts       Member metadata, spec and status
   runtime/manager.ts      MemberManager, capacity, routing and heartbeat timer
-  runtime/controller.ts   One member's inbox, status and serial execution
+  runtime/source.ts       Routed Board input and ordered member queue
+  runtime/controller.ts   One member's delivery decisions, status and serial execution
   runtime/runner.ts       Single-turn Runner interface and backend registry
   board/                  Roster, goals, message definitions and storage
   observation/            Event contract, session journals and batch summaries
@@ -42,7 +43,7 @@ scripts/distribution.mjs   Git packages and marketplace indexes
   a patch and what counts as evidence, in the Playbook. Keep the core independent
   of role names, delivery stages and harness SDKs.
 - Activation binds one validated Playbook and shared goal to a live conversation.
-  MemberManager routes references. Each Controller reconciles one member's inbox.
+  MemberManager routes complete Board messages. Each Controller reconciles one member's inbox.
   Hosts register factories in a per-activation `RunnerRegistry`. Backends
   supply a fresh `Runner` per turn and manage reusable sessions and tools.
   Keep ordering, permissions and routing in core so both hosts behave consistently.
