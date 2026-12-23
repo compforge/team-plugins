@@ -5,7 +5,7 @@ import { nativeMembers } from '../dist/native.js'
 import { connect as socketConnect } from 'node:net'
 import { setImmediate as tick } from 'node:timers/promises'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { ClientRegistry, PlaybookRun, loadPlaybook, summarize } from '@compforge/teamwork'
+import { ClientRegistry, BoardBinding, loadPlaybook, summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -537,7 +537,7 @@ test(
         events.push(e)
       },
     }
-    run = new PlaybookRun(playbook, 'Goal', host, { harness: 'codex', session: 'root' })
+    run = new BoardBinding(playbook, 'Goal', host, { harness: 'codex', session: 'root' })
     const endpoint = await listenMcp((socket) => native.accept(socket))
     native = nativeMembers(
       endpoint,

@@ -6,7 +6,7 @@ import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
   ExecutionUnconfirmed,
-  PlaybookRun,
+  BoardBinding,
   ClientRegistry,
   journal,
   listBoards,
@@ -58,7 +58,7 @@ const readInstructions =
   'Read the full instructions before choosing tasks or roles. If clipped, display the decoded instructions field alone in consecutive chunks from the saved result.'
 
 class Activation {
-  readonly run: PlaybookRun
+  readonly run: BoardBinding
   native?: ReturnType<typeof nativeMembers>
   stopHooks?: () => void
   private notices: string[] = []
@@ -88,7 +88,7 @@ class Activation {
         console.error('Teamwork', run.id, event, detail)
       },
     }
-    const run = new PlaybookRun(playbook, goal, host, { harness: 'codex', session: threadId })
+    const run = new BoardBinding(playbook, goal, host, { harness: 'codex', session: threadId })
     this.run = run
     registerAcpClients(
       host.clients,
@@ -212,7 +212,7 @@ server.registerTool(
     const nativeCount = [...playbook.roles.values()].filter(
       (role) => !delegationDisabled(playbook, role) && !commands.has(role.id),
     ).length
-    // Prepare the socket before PlaybookRun records a durable goal. Another binding can win meanwhile.
+    // Prepare the socket before BoardBinding records a durable goal. Another binding can win meanwhile.
     let seat: Activation
     const endpoint = nativeCount ? await listenMcp((socket) => seat.native!.accept(socket)) : undefined
     try {

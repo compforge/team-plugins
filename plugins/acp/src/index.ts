@@ -8,7 +8,7 @@ import {
 import {
   ExecutionUnconfirmed,
   guidance,
-  type PlaybookRun,
+  type BoardBinding,
   type Seat,
   type RunInput,
   type Client,
@@ -31,19 +31,22 @@ type Dispatch = (
 export function registerAcpClients(
   clients: ClientRegistry,
   commands: ReadonlyMap<string, string[]>,
-  run: PlaybookRun,
+  run: BoardBinding,
   onError: (error: unknown) => void,
   dispatch: Dispatch,
 ) {
   for (const [roleId, command] of commands) {
-    clients.register(roleId, ({ metadata: { id }, spec: { role } }) => {
-      const skills = role.skills.length
-        ? 'Check your own skill catalog for ' +
-          role.skills.join(', ') +
-          '. Report unavailable skills to the Leader.'
-        : ''
-      return acpClient({ run, id }, command, skills, onError, dispatch)
-    })
+    clients.register(
+      run.playbook.roles.get(roleId)!.identity,
+      ({ metadata: { id }, spec: { role } }) => {
+        const skills = role.skills.length
+          ? 'Check your own skill catalog for ' +
+            role.skills.join(', ') +
+            '. Report unavailable skills to the Leader.'
+          : ''
+        return acpClient({ run, id }, command, skills, onError, dispatch)
+      },
+    )
   }
 }
 

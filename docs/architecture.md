@@ -26,9 +26,9 @@ with different roles, topics and completion criteria.
 Ordinary requests stay with the current agent. The agent can match the
 request against Playbook descriptions even when it can do the work alone.
 [Discovery](../core/src/loader/index.ts) lists one entry per name using the
-effective `PLAYBOOK.md`. Listing creates neither a PlaybookRun nor a Board.
+effective `PLAYBOOK.md`. Listing creates neither a BoardBinding nor a Board.
 Activation loads the selected Playbook and all declared roles,
-validates their configuration and watches and binds a new [PlaybookRun](../core/src/runtime/index.ts)
+validates their configuration and watches and binds a new [BoardBinding](../core/src/runtime/index.ts)
 to the conversation. A definition can serve many conversations. Each activation
 opens the Board for the harness, Main Session ID and Playbook name. It
 owns its queues, timers and live subscriptions. Two conversations
@@ -244,8 +244,10 @@ same code in brackets so text-only hosts preserve it.
 
 A [Member](../core/src/runtime/member.ts) has stable `metadata` (address,
 name and identity), a `spec` referencing its role and a live `status`.
-[MemberManager](../core/src/runtime/manager.ts) owns the roster, quotas
-and routing. The Board pushes each stored message to its selected recipients.
+[Teamwork](../core/src/runtime/teamwork.ts) holds one BoardManager, MemberManager and
+ClientRegistry per Main Session. The [MemberManager](../core/src/runtime/manager.ts)
+indexes roles by `playbook/role` and controllers by `playbook/role/name`.
+A local roster resolves short addresses and enforces quotas and topic subscriptions. The Board pushes each stored message to its selected recipients.
 A member's [MessageSource](../core/src/runtime/source.ts) snapshots the routed
 post, inserts it in the member's queue and schedules reconciliation. Each [Controller](../core/src/runtime/controller.ts) serializes
 one member's inbox and tracks its heartbeat and batch state. The host drives

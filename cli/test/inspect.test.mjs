@@ -10,7 +10,7 @@ import {
   journal,
   loadPlaybook,
   ClientRegistry,
-  PlaybookRun,
+  BoardBinding,
   readBoard,
   summarize,
 } from '@compforge/teamwork'
@@ -464,7 +464,7 @@ test(
       clients: new ClientRegistry(() => ({ async close() {}, run: async () => 'done' })),
     }
     const scope = { harness: 'codex', session: 'thread' }
-    const first = new PlaybookRun(playbook, 'Original goal', host, scope)
+    const first = new BoardBinding(playbook, 'Original goal', host, scope)
     first.board.completeGoal('main', first.board.goals('main')[0])
     assert.match(run('thread').stdout, /patch-review\/leader\/main · main · leader · idle · Joined /)
     assert.match(run('thread', '--history').stdout, /leader\/main · leader · goals · complete/)
@@ -473,11 +473,11 @@ test(
       content: 'Summer **exhibit**\n~~~\nsecond',
     })
     first.close()
-    const second = new PlaybookRun(playbook, 'Check lighting', host, scope)
+    const second = new BoardBinding(playbook, 'Check lighting', host, scope)
     second.board.read('main', message.id)
     const progress = second.progress('main', undefined, 'Lighting checked')
     second.close()
-    new PlaybookRun(playbook, 'Other harness', host, { ...scope, harness: 'dsh' }).close()
+    new BoardBinding(playbook, 'Other harness', host, { ...scope, harness: 'dsh' }).close()
     const current = json('thread')
     assert.deepEqual(
       current.messages.map((p) => p.id),
@@ -525,7 +525,7 @@ test(
     assert.equal(run('thread', '--kind', 'bad').status, 1)
     assert.equal(run('thread', '--format', 'bad').status, 1)
     assert.match(run('--help').stdout, /--history/)
-    new PlaybookRun({ ...playbook, name: 'gallery' }, 'Second Board', host, scope).close()
+    new BoardBinding({ ...playbook, name: 'gallery' }, 'Second Board', host, scope).close()
     assert.match(run('thread').stderr, /--playbook/)
     assert.equal(json().length, 2)
     assert.deepEqual(json('thread', '--playbook', 'patch-review'), current)
@@ -564,7 +564,7 @@ test(
     assert.ok(view.groups[0].saved.has(message.id))
     assert.equal(view.groups[0].posts.length, 2)
 
-    const live = new PlaybookRun(playbook, 'Labels', host, scope)
+    const live = new BoardBinding(playbook, 'Labels', host, scope)
     const reports = Array.from({ length: 42 }, (_, i) => live.board.report('main', 'Label ' + i))
     const path = 'boards/thread/patch-review'
     const page = async (params = {}) => (await get(path + '?' + new URLSearchParams(params))).json()
@@ -646,18 +646,18 @@ test('Main Session joins Board actions to their journal entries once, even with 
     log() {},
     clients: new ClientRegistry(() => ({ async close() {}, run: async () => '' })),
   }
-  const first = new PlaybookRun(pb, 'First goal', host, scope)
+  const first = new BoardBinding(pb, 'First goal', host, scope)
   first.board.completeGoal('main', first.board.goals('main')[0])
   const post = first.board.report('main', 'Evidence')
   first.close()
-  const second = new PlaybookRun(pb, 'Next goal', host, scope)
+  const second = new BoardBinding(pb, 'Next goal', host, scope)
   const api = second.sendMessage('main', { content: 'Continue', receivers: ['developer@api'] })
     .receivers[0]
   second.bound(api, 'test')
   second.board.read(api, post.id)
   second.board.read(api, post.id)
   second.close()
-  const other = new PlaybookRun(
+  const other = new BoardBinding(
     { ...pb, name: 'other' },
     'Separate',
     { ...host, observe: undefined },

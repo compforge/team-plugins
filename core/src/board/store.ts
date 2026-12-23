@@ -33,7 +33,7 @@ export interface BoardOperation {
   role: string
   detail?: unknown
 }
-interface BoardState extends BoardInfo {
+export interface BoardState extends BoardInfo {
   members: BoardMember[]
   goals: Goal[]
 }
@@ -152,6 +152,10 @@ function inspect<T>(
   } finally {
     db.close()
   }
+}
+
+export function readBoardState(scope: BoardScope, name: string) {
+  return inspect(scope.harness, scope.session, name, (_, board) => board)
 }
 
 export function readBoard(harness: string, session: string, playbook: string): BoardSnapshot {

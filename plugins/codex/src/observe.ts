@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { dirname } from 'node:path'
-import type { PlaybookRun } from '@compforge/teamwork'
+import type { BoardBinding } from '@compforge/teamwork'
 import { hookPath, maxHookLength } from './hook-path.js'
 
 /**
@@ -12,7 +12,7 @@ import { hookPath, maxHookLength } from './hook-path.js'
  */
 export async function observeLeader(
   thread: string,
-  run: PlaybookRun,
+  run: BoardBinding,
   resolve: (target: string) => string | undefined,
 ) {
   if (process.env.TEAMWORK_OBSERVATION === 'off') return

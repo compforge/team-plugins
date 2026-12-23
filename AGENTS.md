@@ -15,9 +15,10 @@ activations. Never share messages, grants or wakeups across Boards. Codex uses n
 ```text
 core/src/
   loader/                 Discovery, roles, authority and message watches
-  runtime/index.ts        PlaybookRun, activation and session bindings
+  runtime/teamwork.ts     Main Session, BoardManager and qualified addressing
+  runtime/index.ts        BoardBinding, local addresses and session references
   runtime/member.ts       Member metadata, spec and status
-  runtime/manager.ts      MemberManager, capacity, routing and heartbeat timer
+  runtime/manager.ts      Session member directory and per-team routing, capacity and heartbeat
   runtime/source.ts       Routed Board input and ordered member queue
   runtime/controller.ts   One member's delivery decisions, status and serial execution
   runtime/client.ts       Per-member Client interface and backend registry

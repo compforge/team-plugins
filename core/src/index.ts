@@ -24,7 +24,9 @@ export {
 } from './board/message.js'
 export type { BoardMember } from './board/index.js'
 export { PlaybookError } from './errors.js'
-export { PlaybookRun, type Host } from './runtime/index.js'
+export { Teamwork, BoardManager, resolvePost } from './runtime/teamwork.js'
+export { MemberManager } from './runtime/manager.js'
+export { BoardBinding, type Host } from './runtime/index.js'
 export { delegationDisabled } from './runtime/manager.js'
 export type {
   Member,

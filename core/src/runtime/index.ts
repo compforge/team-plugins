@@ -1,7 +1,7 @@
 import { activationEvent, type Observation, type PlaybookEvent } from '../observation/events.js'
 import type { Controller } from './controller.js'
 import type { ClientRegistry } from './client.js'
-import { MemberManager } from './manager.js'
+import { MemberManager, Roster } from './manager.js'
 import type { MessageInput } from '../board/message.js'
 import { PlaybookError } from '../errors.js'
 import { BoardStore, type BoardOperation, type BoardScope } from '../board/store.js'
@@ -24,51 +24,54 @@ export interface Host {
  * @case id=relay,desc=`review asks for a revision`,expect=`developer receives the complete message from the Board`
  * @link docs/architecture.md
  */
-export class PlaybookRun {
+export class BoardBinding {
   readonly id = randomUUID()
   readonly board: Board
 
-  private readonly manager: MemberManager
+  private readonly roster: Roster
   private get main() {
-    return this.manager.main
+    return this.roster.main
   }
   get busy() {
-    return this.manager.busy
+    return this.roster.busy
   }
   get mainReminderDue() {
-    return this.manager.mainReminderDue
+    return this.roster.mainReminderDue
   }
   subscriptions(id: string) {
-    return this.manager.subscriptions(id)
+    return this.roster.subscriptions(id)
   }
   private readonly store: BoardStore
   constructor(
     readonly playbook: Playbook,
-    readonly goal: string,
+    readonly goal: string | undefined,
     private host: Host,
     scope?: BoardScope,
+    directory = new MemberManager(),
   ) {
-    required(goal, 'goal')
+    if (goal !== undefined) required(goal, 'goal')
     const joinedAt = new Date().toISOString()
 
     this.store = new BoardStore(scope, playbook.name, this.id)
-    this.manager = new MemberManager(
+    directory.register(playbook)
+    this.roster = new Roster(
+      directory,
       playbook,
       joinedAt,
       this.store,
       host,
       (event, time) => this.record(event, time),
-      () => this.store.save(this.manager.list()),
+      () => this.store.save(this.roster.list()),
       (m, action, time) => this.operation(m, 'members', action, undefined, time),
     )
     this.board = new Board(
       playbook,
       this.store,
       (id) => this.role(id),
-      () => this.manager.list(),
-      this.manager,
+      () => this.roster.list(),
+      this.roster,
       (event, time = new Date().toISOString(), detail) => {
-        const m = this.manager.get(event.role)
+        const m = this.roster.get(event.role)
         m.onBoard(event, time)
         switch (event.type) {
           case 'board.goal_added':
@@ -103,19 +106,20 @@ export class PlaybookRun {
       const saved = this.store.restore()
       if (host.observe) this.record(activationEvent(playbook), joinedAt)
       if (saved) this.resume(saved, joinedAt)
-      if (!saved?.goals.some((g) => g.text === goal)) {
+      if (goal !== undefined && !saved?.goals.some((g) => g.text === goal)) {
         if (saved && saved.goals.length >= this.board.maxGoals) {
-          this.manager.notice(
+          this.roster.notice(
             PlaybookError.goalQuota(this.board.maxGoals).message +
               ' This request is not on the Board yet.',
           )
         } else this.board.addGoal('main', goal)
       }
     } catch (error) {
+      void this.roster.close()
       this.store.close()
       throw error
     }
-    this.manager.start()
+    this.roster.start()
   }
   private operation(
     m: Controller,
@@ -124,7 +128,7 @@ export class PlaybookRun {
     detail?: unknown,
     time = new Date().toISOString(),
   ) {
-    this.store.save(this.manager.list(), {
+    this.store.save(this.roster.list(), {
       time,
       activationId: this.id,
       zone,
@@ -141,12 +145,12 @@ export class PlaybookRun {
    */
   private resume(saved: NonNullable<ReturnType<BoardStore['restore']>>, time: string) {
     this.board.restore(saved)
-    this.manager.restore(saved, time)
+    this.roster.restore(saved, time)
     this.operation(this.main, 'members', saved.members.length ? 'resume' : 'join', undefined, time)
   }
 
   takeReminder(id: string) {
-    return this.manager.get(id).takeReminder()
+    return this.roster.get(id).takeReminder()
   }
   private record(event: Observation, time?: string) {
     try {
@@ -166,7 +170,7 @@ export class PlaybookRun {
    * @link docs/sessions.md#the-host-contract
    */
   newSessionPrompt(id: string, input: string) {
-    return this.manager.get(id).newSessionPrompt(input)
+    return this.roster.get(id).newSessionPrompt(input)
   }
   private sessionTarget(m: Controller, backend: string) {
     const { harness, model } = m.member.spec.role.config
@@ -193,7 +197,7 @@ export class PlaybookRun {
    * @link docs/sessions.md#reopening-a-board
    */
   previousSession(id: string, backend: string) {
-    const m = this.manager.get(id)
+    const m = this.roster.get(id)
     if (!m.joined) return
     const ref = this.store.sessions.get(m.member.metadata.identity)
     if (!ref || ref.backend !== backend) return
@@ -203,23 +207,23 @@ export class PlaybookRun {
   }
 
   bound(role: string, backend: string, session?: string) {
-    const m = this.manager.find(role)
+    const m = this.roster.find(role)
     if (this.closed || !m) return
     const time = new Date().toISOString()
     const key = m.member.metadata.identity
     const prior = this.store.sessions.get(key)
     if (prior && (!session || this.previousSession(role, backend) !== session))
-      this.manager.notice(
+      this.roster.notice(
         role + ' started a fresh session. Check prior effects and supply missing context.',
       )
     if (session) this.store.sessions.set(key, { id: session, ...this.sessionTarget(m, backend) })
     else this.store.sessions.delete(key)
-    if (!m.join(time)) this.store.save(this.manager.list())
+    if (!m.join(time)) this.store.save(this.roster.list())
     this.record({ type: 'member.bound', role, backend, session }, time)
   }
   released(role: string, session: string) {
-    if (this.closed || !this.manager.find(role)) return
-    const key = this.manager.get(role).member.metadata.identity
+    if (this.closed || !this.roster.find(role)) return
+    const key = this.roster.get(role).member.metadata.identity
     if (this.store.sessions.get(key)?.id !== session) return
     // Releasing a live binding frees a slot. Keep the session ID until a successor binds.
     this.record({ type: 'member.released', role, session })
@@ -234,15 +238,15 @@ export class PlaybookRun {
     if (!this.closed) this.record({ type: 'user.input', input })
   }
   leaderAction(role: string, action: Extract<Observation, { type: 'leader.action' }>['action']) {
-    const member = this.manager.find(role)
+    const member = this.roster.find(role)
     if (!this.closed && member)
       this.record({ type: 'leader.action', action, role, batchId: member.batchId })
   }
   received(role: string, batchId?: string) {
-    if (!this.closed) this.manager.find(role)?.received(batchId)
+    if (!this.closed) this.roster.find(role)?.received(batchId)
   }
   progress(id: string, batchId: string | undefined, text?: string) {
-    const member = this.manager.get(id)
+    const member = this.roster.get(id)
     if (member === this.main) {
       if (batchId !== undefined) throw new Error('Main member has no dispatched batch')
       return this.board.report(id, required(text, 'text'))
@@ -254,10 +258,10 @@ export class PlaybookRun {
     )
   }
   get closed() {
-    return this.manager.closed
+    return this.roster.closed
   }
   role(id: string) {
-    return this.manager.get(id).role
+    return this.roster.get(id).role
   }
 
   /** @spec Resolve the complete address list before reserving any slots. A message is shared even with no receivers.
@@ -265,7 +269,7 @@ export class PlaybookRun {
    * @link docs/architecture.md#board-contract
    */
   sendMessage(id: string, input: MessageInput) {
-    const sender = this.manager.get(id)
+    const sender = this.roster.get(id)
     if (input.kind === 'progress' && sender !== this.main)
       return sender.report(this.board, sender.batchId, input)!
     return this.board.publish(id, input, sender.activeTask)
@@ -281,8 +285,8 @@ export class PlaybookRun {
       goal: this.goal,
       maxGoals: this.board.maxGoals,
       maxMembers: this.playbook.config.maxMembers,
-      roles: this.manager.roles(),
-      members: this.manager.diagnostics(),
+      roles: this.roster.roles(),
+      members: this.roster.diagnostics(),
     }
   }
 
@@ -292,7 +296,7 @@ export class PlaybookRun {
       return this.status()
     }
     return {
-      roles: this.manager.roles(),
+      roles: this.roster.roles(),
       maxMembers: this.playbook.config.maxMembers,
       members: this.board.members(id),
     }
@@ -302,7 +306,7 @@ export class PlaybookRun {
   close(reason = 'exit') {
     if (this.closing) return this.closing
     this.record({ type: 'playbook.closed', reason })
-    this.closing = this.manager.close()
+    this.closing = this.roster.close()
     this.store.close()
     return this.closing
   }
