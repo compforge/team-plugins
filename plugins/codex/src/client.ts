@@ -1,0 +1,259 @@
+import { z } from 'zod'
+import {
+  ExecutionUnconfirmed,
+  guidance,
+  type Client,
+  type RunInput,
+  type Seat,
+} from '@compforge/teamwork'
+import { messageTools, memberOutput } from '@compforge/teamwork-acp'
+import { AppServer, RpcError } from './app-server.js'
+
+const tools = messageTools.filter((t) => t.name !== 'write_goal')
+const dynamicTools = tools.map(({ name, description, inputSchema }) => ({
+  type: 'function',
+  name,
+  description,
+  inputSchema: z.toJSONSchema(inputSchema),
+}))
+const id = z.string().min(1)
+const thread = z.object({
+  thread: z.object({ id }),
+  sandbox: z.object({ type: z.enum(['readOnly', 'workspaceWrite']) }),
+})
+const turn = z.object({
+  id,
+  status: z.string(),
+  error: z.object({ message: z.string() }).nullish(),
+  items: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
+})
+const started = z.object({ turn })
+const event = z.object({ threadId: id, turn })
+const toolCall = z.object({ threadId: id, turnId: id, tool: id, arguments: z.unknown() })
+const text = (value: string) => [{ type: 'text', text: value, text_elements: [] }]
+const backend = 'codex-app-server'
+
+interface Active {
+  id?: string
+  batchId: string
+  done: PromiseWithResolvers<z.infer<typeof turn>>
+  output?: string
+  ended?: boolean
+}
+
+/** @spec A private App Server thread receives only its bound member tools.
+ * @case id=lost-response,desc=connection lost after submission,expect=block the member without replay
+ * @link docs/sessions.md#codex-app-server
+ */
+export class CodexClient implements Client {
+  private server?: AppServer
+  private threadId?: string
+  private active?: Active
+  private closing?: Promise<void>
+  constructor(
+    private readonly seat: Seat,
+    private readonly cwd: string,
+  ) {}
+
+  private request(method: string, params: unknown) {
+    // No delegation of human approval to a background model.
+    switch (method) {
+      case 'item/commandExecution/requestApproval':
+      case 'item/fileChange/requestApproval':
+        return { decision: 'decline' }
+      case 'item/permissions/requestApproval':
+        return { permissions: {}, scope: 'turn' }
+      case 'mcpServer/elicitation/request':
+        return { action: 'decline', content: null }
+      case 'item/tool/call':
+        break
+      default:
+        return
+    }
+    let success = false
+    let value: string
+    try {
+      const call = toolCall.parse(params)
+      if (
+        this.seat.run.closed ||
+        this.active?.ended ||
+        this.threadId !== call.threadId ||
+        this.active?.id !== call.turnId
+      )
+        throw new Error('Inactive member turn')
+      const tool = tools.find((t) => t.name === call.tool)
+      if (!tool) throw new Error('Unknown member tool')
+      const output = memberOutput(this.seat, tool.call(this.seat, call.arguments))
+      value = output.content[0]!.text
+      success = true
+    } catch (error) {
+      value = error instanceof Error ? error.message : 'Member tool failed'
+    }
+    return { success, contentItems: [{ type: 'inputText', text: value }] }
+  }
+
+  private receive(method: string, params: unknown) {
+    const active = this.active
+    if (!active) return
+    if (method === 'item/completed') {
+      const item = z
+        .object({
+          threadId: id,
+          turnId: id,
+          item: z.object({ type: z.literal('agentMessage'), text: z.string() }),
+        })
+        .safeParse(params)
+      if (item.success && item.data.threadId === this.threadId && item.data.turnId === active.id)
+        active.output = item.data.item.text
+      return
+    }
+    if (method !== 'turn/started' && method !== 'turn/completed') return
+    const data = event.parse(params)
+    if (data.threadId !== this.threadId) return
+    if (method === 'turn/started') active.id ??= data.turn.id
+    if (data.turn.id !== active.id) return
+    if (method === 'turn/completed') {
+      active.ended = true
+      active.done.resolve(data.turn)
+    } else this.seat.run.received(this.seat.id, active.batchId)
+  }
+
+  private async connect(signal: AbortSignal) {
+    const { run, id } = this.seat
+    const role = run.role(id)
+    const server = new AppServer(
+      this.cwd,
+      (method, data) => this.receive(method, data),
+      (method, data) => this.request(method, data),
+      (error) => {
+        if (this.active) this.active.done.reject(error)
+        else if (this.server === server && this.threadId && !run.closed) {
+          run.released(id, this.threadId)
+          this.threadId = undefined
+          this.server = undefined
+          void server.close()
+        }
+      },
+    )
+    this.server = server
+    await server.initialize()
+    signal.throwIfAborted()
+    const previous = run.previousSession(id, backend)
+    const options = {
+      cwd: this.cwd,
+      model: role.config.model,
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      developerInstructions:
+        guidance(
+          this.seat,
+          role.skills.length ? 'Use available skills: ' + role.skills.join(', ') : '',
+        ) +
+        '\nUse only the bound Board tools for collaboration. Finish the turn when done. Report denied permissions to main.',
+    }
+    let opened
+    if (previous) {
+      try {
+        opened = thread.parse(await server.request('thread/resume', { ...options, threadId: previous }))
+        if (opened.thread.id !== previous) throw new Error('Unexpected Codex resume identity')
+      } catch (error) {
+        if (!(
+          error instanceof RpcError &&
+          error.code === -32600 &&
+          error.message === 'no rollout found for thread id ' + previous
+        ))
+          throw error
+      }
+    }
+    const fresh = !opened
+    opened ??= thread.parse(await server.request('thread/start', { ...options, dynamicTools }))
+    signal.throwIfAborted()
+    this.threadId = opened.thread.id
+    if (!run.canBindSession(id, backend, this.threadId))
+      throw new Error('Codex thread belongs to another member')
+    run.bound(id, backend, this.threadId)
+    return fresh
+  }
+
+  async run({ batchId, input, signal }: RunInput) {
+    signal.throwIfAborted()
+    const { run, id } = this.seat
+    let submitted = false
+    let confirmed = false
+    let timer: NodeJS.Timeout | undefined
+    try {
+      if (!this.server && (await this.connect(signal))) input = run.newSessionPrompt(id, input)
+      signal.throwIfAborted()
+      const active: Active = { batchId, done: Promise.withResolvers() }
+      this.active = active
+      // A disconnect can precede the turn/start response.
+      void active.done.promise.catch(() => {})
+      submitted = true
+      const response = started.parse(
+        await this.server!.request('turn/start', { threadId: this.threadId, input: text(input) }),
+      )
+      if (active.id && active.id !== response.turn.id) throw new Error('Unexpected Codex turn')
+      active.id = response.turn.id
+      run.received(id, batchId)
+      timer = setTimeout(() => active.done.reject(new ExecutionUnconfirmed('stalled')), 1800000)
+      const end = await active.done.promise
+      confirmed = true
+      this.active = undefined
+      if (end.status !== 'completed') throw new Error(end.error?.message ?? 'Codex turn ' + end.status)
+      return end.items?.findLast((item) => item.type === 'agentMessage')?.text ?? active.output ?? ''
+    } catch (error) {
+      if (!run.closed && this.threadId) run.released(id, this.threadId)
+      if (!this.closing) await this.disconnect()
+      if (
+        submitted &&
+        !confirmed &&
+        !(error instanceof RpcError || error instanceof ExecutionUnconfirmed)
+      )
+        throw new ExecutionUnconfirmed('disconnected')
+      throw error
+    } finally {
+      clearTimeout(timer)
+      this.active = undefined
+    }
+  }
+
+  async steer(input: string) {
+    const expectedTurnId = this.active?.id
+    if (!expectedTurnId || this.active?.ended || !this.server) return false
+    try {
+      const result = await this.server.request(
+        'turn/steer',
+        { threadId: this.threadId, expectedTurnId, input: text(input) },
+        10000,
+      )
+      if (z.object({ turnId: id }).parse(result).turnId !== expectedTurnId)
+        throw new Error('Unconfirmed steering')
+      return true
+    } catch (error) {
+      if (
+        error instanceof RpcError &&
+        error.code === -32600 &&
+        error.message === 'no active turn to steer'
+      )
+        return false
+      throw error
+    }
+  }
+  private async disconnect() {
+    const server = this.server
+    if (server && this.active?.id) {
+      try {
+        await server.request('turn/interrupt', { threadId: this.threadId, turnId: this.active.id }, 2500)
+      } catch {
+        /* The process may have exited or the turn already stopped. */
+      }
+    }
+    this.server = undefined
+    this.threadId = undefined
+    await server?.close()
+  }
+  close() {
+    this.closing ??= this.disconnect()
+    return this.closing
+  }
+}

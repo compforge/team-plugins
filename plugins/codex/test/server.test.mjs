@@ -7,7 +7,16 @@ import { setImmediate as tick } from 'node:timers/promises'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { MainClient, ClientRegistry, BoardBinding, loadPlaybook, summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +41,7 @@ async function connect(t, id = 'first', acp = false, mode = 'full', existingHome
   const env = {
     HOME: cwd,
     TEAMWORK_OBSERVATION: mode,
-    PATH: process.env.PATH,
+    PATH: join(cwd, 'bin') + ':' + process.env.PATH,
   }
   if (acp) {
     mkdirSync(join(cwd, '.teamwork'))
@@ -1205,7 +1214,7 @@ test(
         },
         roles: {
           'patch-review/developer': { model: 'quick' },
-          'patch-review/reviewer': { harness: 'codex' },
+          'patch-review/reviewer': { harness: 'native' },
         },
       }),
     )
@@ -1705,3 +1714,104 @@ test('one Codex Leader directs two teams with identical roles and watches across
   assert.equal(again.native.find((m) => m.playbook === playbook).resumeThread, 'worker')
   assert.deepEqual((await call('read_goals')).goals, [left.goal])
 })
+
+async function appFixture(t) {
+  const fixture = await connect(t, 'app-main')
+  const { cwd } = fixture.initialGoal
+  const bin = join(cwd, 'bin')
+  mkdirSync(bin, { recursive: true })
+  const peer = join(bin, 'codex')
+  cpSync(fileURLToPath(new URL('app-server.mjs', import.meta.url)), peer)
+  chmodSync(peer, 0o755)
+  writeFileSync(
+    join(cwd, '.agents/playbooks/patch-review/roles/developer/config.json'),
+    JSON.stringify({ harness: 'codex', model: 'example' }),
+  )
+  const log = () => readFileSync(join(cwd, 'rpc.log'), 'utf8').trim().split('\n').map(JSON.parse)
+  const { call, initialGoal } = fixture
+  await call('write_goal', initialGoal)
+  const assign = (content) =>
+    call('post_message', { receivers: ['developer@api'], task: 'verify', content })
+  async function received() {
+    for (let i = 0; i < 100; i++) {
+      if ((await call('read_members')).members[1]?.current?.receivedAt) return
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    assert.fail('Member did not receive work')
+  }
+  return { call, initialGoal, log, assign, received }
+}
+
+test(
+  'App Server binds member tools, denies approvals and resumes only the saved thread',
+  { timeout: 15000 },
+  async (t) => {
+    const { call, initialGoal, log, assign } = await appFixture(t)
+    await assign('verify')
+    const state = await drain(call)
+    assert.equal(state.members[1].lastResult, 'Verified')
+    const first = log()
+    const start = first.find((r) => r.method === 'thread/start')
+    assert.equal(start.params.model, 'example')
+    assert.deepEqual(start.params.dynamicTools.map((t) => t.name).sort(), [
+      'post_message',
+      'read_goals',
+      'read_members',
+      'read_messages',
+    ])
+    assert.equal(first.find((r) => r.id === 'approval').result.decision, 'decline')
+    for (const id of ['late', 'forbidden', 'foreign', 'after'])
+      assert.equal(first.find((r) => r.id === id).result.success, false)
+    const result = (id) => JSON.parse(first.find((r) => r.id === id).result.contentItems[0].text)
+    assert.equal(result('post').message.sender, 'developer@api')
+    assert.deepEqual(
+      result('goals').goals.map((g) => g.playbook),
+      ['patch-review'],
+    )
+    assert.equal(result('directory').roles.length, 3)
+    const original = first.find((r) => r.method === 'turn/start').params.threadId
+    for (const missing of [false, true]) {
+      await call.restart()
+      if (missing) writeFileSync(join(initialGoal.cwd, 'missing'), '')
+      await call('playbook_list', { cwd: initialGoal.cwd })
+      await assign('another check')
+      assert.equal((await drain(call)).members[1].lastResult, 'Verified')
+      assert.equal(log().findLast((r) => r.method === 'thread/resume').params.threadId, original)
+      assert.equal(
+        log().findLast((r) => r.method === 'turn/start').params.threadId === original,
+        !missing,
+      )
+    }
+    assert.equal((await call('read_messages', { receiver: 'main' })).messages.length, 3)
+  },
+)
+for (const correction of ['steer', 'decline'])
+  test('App Server applies a correction once: ' + correction, { timeout: 10000 }, async (t) => {
+    const { call, log, assign, received } = await appFixture(t)
+    await assign('hold')
+    await received()
+    await assign(correction)
+    await drain(call)
+    assert.equal(log().filter((r) => r.method === 'turn/steer').length, 1)
+    assert.equal(log().filter((r) => r.method === 'turn/start').length, correction === 'steer' ? 1 : 2)
+  })
+test('App Server interrupts the live turn on shutdown', { timeout: 10000 }, async (t) => {
+  const { call, log, assign, received } = await appFixture(t)
+  await assign('hold')
+  await received()
+  await call.close()
+  assert.equal(log().filter((r) => r.method === 'turn/interrupt').length, 1)
+})
+test(
+  'App Server retries only new work after a failed turn and blocks uncertain delivery',
+  { timeout: 10000 },
+  async (t) => {
+    const { call, log, assign } = await appFixture(t)
+    await assign('fail')
+    assert.match((await drain(call)).members[1].failure, /failed/)
+    await assign('disconnect')
+    assert.equal((await drain(call)).members[1].phase, 'faulted')
+    await assign('no automatic replay')
+    assert.equal(log().filter((r) => r.method === 'turn/start').length, 2)
+  },
+)
