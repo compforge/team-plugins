@@ -32,7 +32,9 @@ become its Leader in this thread. Keep the original request and follow-ups
 here. Reopening the same Playbook by name in this thread restores its Board,
 even after exit or a plugin restart. Check board_goals and board_members.
 Use past posts as evidence. Verify what is still pending before delegating.
-After codex resume, check playbook_status. If inactive, playbook_list returns
+After Codex resume, check playbook_status. If instructions are missing after
+resume or compaction, use playbook_status({includeInstructions:true}) to recover
+the current role's instructions without reactivating. If inactive, playbook_list returns
 saved Board names in boards for this Main thread. Reopen the relevant
 Playbook with playbook_activate and reuse the open goal when continuing it.
 Use playbook_wait with seconds 0
@@ -57,8 +59,11 @@ or child turns.
    override user files at the same relative path.
 2. Select a requested Playbook or one whose description matches the goal. If
    none matches, continue normally. Call playbook_activate with cwd, Playbook name
-   and a goal safe to share. Tell the user which Playbook you are using. Follow its
-   instructions and check referenced skills against your catalog.
+   and a goal safe to share. Tell the user which Playbook you are using. Save
+   the result and read the full instructions before choosing tasks or roles.
+   If clipped, display the decoded instructions field alone in consecutive
+   chunks from the saved result. Follow the instructions and check referenced
+   skills against your catalog.
 3. Only main holds the implicit Leader role. Delegate specialist work by
    default, including simple edits. Call playbook_delegate with role, name and
    task. Check playbook_status for assigned names and board_members for joined

@@ -103,6 +103,31 @@ test('Codex activates one layered Playbook by name and reports the files in use'
   )
 })
 
+test('A clipped activation can recover full layered instructions without changing the Board', async (t) => {
+  const { call, activate } = await connect(t)
+  const cwd = join(activate.cwd, 'project')
+  const authority = join(cwd, '.agents/playbooks/patch-review/authority')
+  mkdirSync(authority, { recursive: true })
+  writeFileSync(join(authority, 'consult.md'), 'Ask before publishing.')
+  const manifest = join(activate.cwd, '.agents/playbooks/patch-review/PLAYBOOK.md')
+  const policy = 'Check the evidence. '.repeat(500) + 'Report outstanding risks.'
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('---\n', '---\nextra: true\n') + policy)
+
+  const opened = await call('playbook_activate', { ...activate, cwd, goal: 'Export data. '.repeat(50) })
+  const preview = JSON.stringify(opened).slice(0, 400)
+  assert.match(preview, /full instructions before choosing tasks or roles/)
+  assert.doesNotMatch(preview, /Report outstanding risks/)
+  assert.match(opened.warnings[0], /unknown field extra/)
+  const history = await call('board_history')
+  const status = await call('playbook_status')
+  assert.equal(status.instructions, undefined)
+  const recovered = await call('playbook_status', { includeInstructions: true })
+  assert.deepEqual(recovered, { ...status, instructions: opened.instructions })
+  assert.match(recovered.instructions, /Ask before publishing/)
+  assert.ok(recovered.instructions.endsWith(policy))
+  assert.deepEqual(await call('board_history'), history)
+})
+
 test(
   'Codex isolates simultaneous threads and rejects unbound tool calls',
   { timeout: 15000 },
@@ -647,6 +672,10 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
   assert.equal(history.operations.find((op) => op.action === 'cover').detail.reason, 'maxMembers=0')
   assert.match(dev.instructions, /covering developer/)
   assert.match(dev.instructions, /submit-change/)
+  assert.equal(
+    (await call('playbook_status', { includeInstructions: true })).instructions,
+    dev.instructions,
+  )
   const post = await call('playbook_call', { name: 'submit-change', input: { text: 'candidate' } })
   assert.equal(post.sender, 'main')
   assert.equal(post.role, 'developer')
@@ -665,7 +694,9 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
     ['main'],
   )
   await call('playbook_cover', { role: 'leader' })
-  assert.equal((await call('playbook_status')).covering, undefined)
+  const restored = await call('playbook_status', { includeInstructions: true })
+  assert.equal(restored.covering, undefined)
+  assert.equal(restored.instructions, playbook.instructions)
   await assert.rejects(
     call('playbook_call', { name: 'submit-change', input: { text: 'stale' } }),
     /cannot write/,
