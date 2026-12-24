@@ -80,6 +80,7 @@ export class BoardBinding {
           read: (id) => this.store.read(id),
         },
       }),
+      (id, now) => this.roster.get(id).markSilent(now),
       (envelope, receiver) => this.roster.get(receiver).system(envelope),
       (event) => this.record(event),
       (event, detail) => host.log(event, playbook.name + ' ' + detail),
@@ -165,7 +166,7 @@ export class BoardBinding {
   tick() {
     if (this.closed) return
     try {
-      this.roster.checkActivity(Date.now())
+      this.roster.reconcileProbes(Date.now())
       this.controllers.tick()
     } catch (error) {
       this.host.log('board tick failed', this.playbook.name + ' ' + String(error))

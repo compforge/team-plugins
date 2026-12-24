@@ -136,6 +136,50 @@ test('DSH yields while a member runs and pushes its reply only once', { timeout:
   assert.equal(replies.length, 1)
 })
 
+test(
+  'DSH probes a silent native agent in place without scheduling a new model turn',
+  { timeout: 15000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() })
+    const { leader, ctx, model, settle, ids } = await fixture(t, () => {})
+    const started = Promise.withResolvers()
+    const gate = Promise.withResolvers()
+    let calls = 0
+    const stream = model.stream.bind(model)
+    model.stream = async function* (request) {
+      if (request.sessionId !== 'leader') {
+        calls++
+        started.resolve()
+        await gate.promise
+      }
+      yield* stream(request)
+    }
+    const exec = { agent: leader, signal: new AbortController().signal }
+    const invoke = async (name, args = {}) =>
+      JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
+    await invoke('post_message', {
+      playbook: 'patch-review',
+      receivers: ['developer'],
+      content: 'Check',
+    })
+    try {
+      await started.promise
+      await new Promise((resolve) => setImmediate(resolve))
+      t.mock.timers.tick(630000)
+      await new Promise((resolve) => setImmediate(resolve))
+      const { members } = await invoke('read_members')
+      const health = members[1].conditions.find((c) => c.type === 'Healthy')
+      assert.equal(health?.reason, 'AgentRunning', JSON.stringify(members[1].conditions))
+      assert.equal(health.status, 'True')
+      assert.equal(ids.length, 1)
+      assert.equal(calls, 1)
+    } finally {
+      gate.resolve()
+      await settle()
+    }
+  },
+)
+
 test('DSH discovers a project override and activates the user definition by name', async (t) => {
   const { leader, ctx, cwd } = await fixture(t, () => {})
   const project = join(cwd, '.agents/playbooks/patch-review')

@@ -126,7 +126,10 @@ export function current({ board, path, read, controls, openTime, conversation })
               '',
               ...m.conditions.map((c) => {
                 const line = el('div', '', c.type + ' ' + c.status)
-                line.title = c.reason + ' · ' + boardTime(c.lastTransitionTime)
+                line.title = [c.reason, c.message, 'Changed ' + boardTime(c.lastTransitionTime)]
+                  .filter(Boolean)
+                  .join(' · ')
+                if (c.lastProbeTime) line.append(' ', small('Checked ' + boardTime(c.lastProbeTime)))
                 return line
               }),
             ),

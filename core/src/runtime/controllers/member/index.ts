@@ -8,7 +8,9 @@ import {
   activity,
   block,
   busy,
+  clearProbes,
   condition,
+  silent,
   idle,
   initialStatus,
   type Member,
@@ -22,6 +24,7 @@ import {
   type MemberObserver,
   type ClientFactory,
 } from '../../client.js'
+import { MemberProbes } from './probe.js'
 import { MessageSource } from '../source.js'
 import type { Host } from '../../index.js'
 
@@ -52,6 +55,7 @@ export class MemberController {
   readonly source: MessageSource
   private readonly state: MemberStatus
   private client?: Client
+  private probes?: MemberProbes
   private draining = false
   private task?: string
   private latestProgress?: string
@@ -114,6 +118,7 @@ export class MemberController {
     return this.task
   }
   async close() {
+    this.probes?.cancelAll()
     this.expireReminder()
     try {
       await this.client?.close()
@@ -176,9 +181,21 @@ export class MemberController {
       input,
     ].join('\n')
   }
+  private registerProbes() {
+    if (!this.probes && this.client?.probes?.length)
+      this.probes = new MemberProbes(this.client.probes, (kind) =>
+        this.ctx.host.log('invalid probe', this.id + ' ' + kind),
+      )
+  }
   bind(binding?: MemberBinding) {
-    if (binding) Object.assign(this.state, binding)
-    else {
+    this.probes?.cancelAll()
+    clearProbes(this.state)
+    if (binding) {
+      Object.assign(this.state, binding)
+      this.registerProbes()
+      this.reconcileProbes(Date.now())
+    } else {
+      this.probes = undefined
       delete this.state.harness
       delete this.state.harnessType
       delete this.state.backend
@@ -199,6 +216,7 @@ export class MemberController {
   observation() {
     return {
       ...this.snapshot(),
+      probes: this.probes?.snapshot() ?? [],
       reviewedAt: this.reviewedAt,
       reminderPending: !!this.reminder,
       reminderDeliveredAt: this.reminderDeliveredAt,
@@ -241,20 +259,51 @@ export class MemberController {
     })
     return JSON.stringify(message)
   }
-  checkActivity(now: number) {
-    const { busySince, lastActivityAt, conditions } = this.state
+  markSilent(now: number) {
     if (
-      !busySince ||
-      this.faulted ||
-      now - Math.max(Date.parse(busySince), Date.parse(lastActivityAt ?? busySince)) < 600_000
+      this.stopped ||
+      this.state.phase !== 'running' ||
+      this.state.conditions.some((c) => c.type === 'Silent')
     )
       return
-    if (conditions.some((c) => c.type === 'Responsive' && c.reason === 'NoRecentActivity')) return
     const time = new Date(now).toISOString()
-    condition(this.state, 'Responsive', 'Unknown', 'NoRecentActivity', time)
+    silent(this.state, time)
     this.ctx.record({ type: 'member.silent', role: this.id }, time)
     this.ctx.save()
     this.ctx.changed()
+    this.reconcileProbes(now)
+  }
+
+  /** @spec Only check health during silence. A result never counts as backend activity.
+   * @case id=unrelated-kind,desc=the same client also offers other checks,expect=only health runs
+   * @link docs/member.md#probe
+   */
+  reconcileProbes(now: number) {
+    if (this.stopped || !this.probes) return
+    const { phase, conditions } = this.state
+    if (phase === 'running' && conditions.some((c) => c.type === 'Silent' && c.status === 'True')) {
+      const last = conditions.find((c) => c.type === 'Healthy')?.lastProbeTime
+      if (!last || now - Date.parse(last) >= 60_000) this.probe('health', 'Healthy', 5_000)
+    }
+  }
+
+  private probe(kind: string, type: string, timeoutMs: number) {
+    void this.probes?.run(kind, timeoutMs, (result) => {
+      if (this.stopped) return
+      const time = new Date().toISOString()
+      const prior = this.state.conditions.find((c) => c.type === type)
+      const changed = prior?.status !== result.status || prior.reason !== result.reason
+      const value = condition(this.state, type, result.status, result.reason, time)
+      value.lastProbeTime = time
+      if (result.message) value.message = result.message
+      else delete value.message
+      if (changed) {
+        this.ctx.record({ type: 'member.probed', role: this.id, kind, condition: { ...value } }, time)
+        this.ctx.host.log('probe', [this.id, kind, type, value.status, value.reason].join(' '))
+      }
+      this.ctx.save()
+      this.ctx.changed()
+    })
   }
 
   private syncQueue() {
@@ -287,6 +336,7 @@ export class MemberController {
       const previous = this.state.activity
       const same = previous?.kind === kind && previous.name === name
       const value = same ? previous : { kind, name, startedAt: time }
+      this.probes?.cancel('health')
       activity(this.state, value, time)
       // Keep reads live without writing every model delta to SQLite and the journal.
       if (same && now - this.lastSample < 5000) return
@@ -326,6 +376,7 @@ export class MemberController {
         const { reason } = error
         this.state.fault = { id: faultId, reason, detectedAt: time }
         this.expireReminder()
+        this.probes?.cancelAll()
         block(this.state, reason, time)
         this.ctx.record({ type: 'member.faulted', role: this.id, faultId, reason }, time)
       }
@@ -341,6 +392,7 @@ export class MemberController {
       this.task = undefined
       this.expireReminder()
       const time = new Date().toISOString()
+      this.probes?.cancel('health')
       idle(this.state, time)
       this.ctx.record({ type: 'member.idle', role: this.id }, time)
       this.ctx.save()
@@ -361,7 +413,10 @@ export class MemberController {
       const method = trigger.kind === 'direct' && task && task === this.task ? 'steer' : 'run'
       const role = this.id
       try {
-        this.client ??= this.ctx.createClient(this.member, this.observer)
+        if (!this.client) {
+          this.client = this.ctx.createClient(this.member, this.observer)
+          this.registerProbes()
+        }
         await this.client[method]({
           playbook,
           deliveryId,

@@ -14,6 +14,7 @@ export interface ReadonlyBoard {
   readonly name: string
   readonly members: readonly Readonly<
     BoardMember & {
+      probes: readonly { readonly kind: string; readonly pending: boolean }[]
       reviewedAt?: string
       reminderPending: boolean
       reminderDeliveredAt?: number
@@ -34,9 +35,12 @@ export type Recommendation = Omit<SystemMessage, 'kind' | 'sender' | 'systemId'>
   unlessNotified?: boolean
 }
 
+// Board rules can flag silence. Readiness, activity and probe results remain member-owned.
+export type BoardEffect = Recommendation | { member: string; condition: 'Silent' }
+
 // Identify evidence in goals, members or messages. Address the member who can resolve it.
 export interface BoardController {
-  reconcile(board: ReadonlyBoard, now: number): readonly Recommendation[]
+  reconcile(board: ReadonlyBoard, now: number): readonly BoardEffect[]
 }
 
 export interface ControllerRegistration {

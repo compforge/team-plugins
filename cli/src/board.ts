@@ -55,7 +55,16 @@ export function messagesMarkdown(
               : []),
             m.joinedAt ? 'Joined ' + m.joinedAt : 'Not joined yet',
             m.pending + ' pending',
-            ...m.conditions.map((c) => c.type + ' ' + c.status + ' (' + c.reason + ')'),
+            ...m.conditions.map(
+              (c) =>
+                c.type +
+                ' ' +
+                c.status +
+                ' (' +
+                c.reason +
+                ')' +
+                (c.lastProbeTime ? ' checked ' + c.lastProbeTime : ''),
+            ),
             ...(m.busySince ? ['Busy since ' + m.busySince] : []),
             ...(m.activity ? ['Activity ' + m.activity.kind + ' since ' + m.activity.startedAt] : []),
             'Last delivery ' + (m.lastDeliveryAt ?? '—'),

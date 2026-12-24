@@ -17,7 +17,7 @@ import type {
 export const builtins: ControllerRegistration[] = [
   { name: 'heartbeat', triggers: ['tick'], create: () => new HeartbeatController() },
   { name: 'leader-heartbeat', triggers: ['tick'], create: () => new LeaderHeartbeatController() },
-  { name: 'silence', triggers: ['tick'], create: () => new SilenceController() },
+  { name: 'silence', triggers: ['tick', 'member.changed'], create: () => new SilenceController() },
   { name: 'idle', triggers: ['member.changed'], create: () => new IdleController() },
   { name: 'loop', triggers: ['message.published'], create: () => new LoopController() },
 ]
@@ -36,6 +36,7 @@ export class BoardControllers {
   constructor(
     registrations: Iterable<ControllerRegistration>,
     private readonly view: (published: readonly Publication[]) => ReadonlyBoard,
+    private readonly markSilent: (id: string, now: number) => void,
     private readonly deliver: (envelope: Envelope, receiver: string) => void,
     private readonly record: (event: Observation) => void,
     private readonly log: (event: string, detail: string) => void,
@@ -88,12 +89,19 @@ export class BoardControllers {
     }
     Object.freeze(published)
     // Finish all reads before any resulting system delivery changes the member queues.
+    const silent = new Set<string>()
     const outputs: Envelope[] = []
     const now = Date.now()
     for (const [{ name, triggers }, controller] of this.instances) {
       if (triggers && !triggers.some((t) => changes.has(t))) continue
       try {
         for (const draft of controller.reconcile(this.view(published), now)) {
+          if ('condition' in draft) {
+            if (name !== 'silence' || draft.condition !== 'Silent')
+              throw new Error('Invalid condition owner')
+            silent.add(draft.member)
+            continue
+          }
           const { suppressed, unlessNotified, receivers, references, content, task, delivery } = draft
           const reason = suppressed ?? (unlessNotified && notified ? 'already-notified' : undefined)
           const meta = { source: name, postIds: references, receivers }
@@ -121,6 +129,7 @@ export class BoardControllers {
         this.failed(name, error)
       }
     }
+    for (const id of silent) this.markSilent(id, now)
     for (const envelope of outputs) {
       for (const receiver of new Set(envelope.message.receivers)) {
         try {

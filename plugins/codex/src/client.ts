@@ -1,5 +1,11 @@
 import { z } from 'zod'
-import { ExecutionUnconfirmed, guidance, type Seat } from '@compforge/teamwork'
+import {
+  ExecutionUnconfirmed,
+  guidance,
+  type Probe,
+  type ProbeResult,
+  type Seat,
+} from '@compforge/teamwork'
 import {
   type BackendInput,
   type Backend,
@@ -21,6 +27,9 @@ const thread = z.object({
   thread: z.object({ id }),
   model: id.optional(),
   sandbox: z.object({ type: z.enum(['readOnly', 'workspaceWrite']) }),
+})
+const threadHealth = z.object({
+  thread: z.object({ id, status: z.object({ type: z.string() }) }),
 })
 const modelPage = z.object({
   data: z.array(z.object({ model: id })),
@@ -98,6 +107,34 @@ interface Active {
  * @link docs/harness.md#codex-app-server
  */
 export class CodexClient implements Backend {
+  readonly probes: readonly Probe[] = [{ kind: 'health', probe: (signal) => this.health(signal) }]
+
+  // Read only the bound thread. Neither a successful RPC nor an idle thread proves task completion.
+  private async health(signal: AbortSignal): Promise<ProbeResult> {
+    const { server, threadId } = this
+    if (!server || !threadId) return { status: 'Unknown', reason: 'ThreadUnbound' }
+    const response = await server.request(
+      'thread/read',
+      { threadId, includeTurns: false },
+      undefined,
+      signal,
+    )
+    const { thread } = threadHealth.parse(response)
+    if (thread.id !== threadId) return { status: 'Unknown', reason: 'ThreadMismatch' }
+    switch (thread.status.type) {
+      case 'active':
+        return { status: 'True', reason: 'ThreadActive' }
+      case 'idle':
+        return { status: 'True', reason: 'ThreadIdle' }
+      case 'systemError':
+        return { status: 'False', reason: 'ThreadSystemError' }
+      case 'notLoaded':
+        return { status: 'Unknown', reason: 'ThreadNotLoaded' }
+      default:
+        return { status: 'Unknown', reason: 'UnknownThreadStatus' }
+    }
+  }
+
   private readonly preferences: ModelPreferences
   private model?: string
   private server?: AppServer

@@ -34,6 +34,7 @@ export type { BoardMember } from './board/index.js'
 export { PlaybookError } from './errors.js'
 export { BoardManager } from './runtime/board-manager.js'
 export type {
+  BoardEffect,
   BoardController,
   ControllerRegistration,
   ReadonlyBoard,
@@ -58,6 +59,8 @@ export {
   type WaitInput,
   type WaitResult,
   type Notice,
+  type Probe,
+  type ProbeResult,
   type MemberObserver,
   type ClientFactory,
   type ClientInput,

@@ -60,7 +60,7 @@ teamwork board <session> --playbook patch-review --history --format json
 
 **Activity** 每位成员一行。从 `member.busy` 开始，到 `member.idle` 或 `member.faulted` 结束。点击条形放大这段时间并查看该成员的事件。**Longest busy interval** 定位最长忙碌时段。多个成员可能同时工作。
 
-未结束的区间只延伸到所属绑定的最后一条记录。`member.activity` 是插件上报的活动样本，`member.silent` 表示最近缺少活动证据。**Progress report** 来自 Board 共享进展，**Reminder** 表示产生提醒。
+未结束的区间只延伸到所属绑定的最后一条记录。`member.activity` 是插件上报的活动样本，`member.silent` 表示最近缺少活动证据。每项探测首次返回或状态、原因变化时记录 `member.probed`。Timeline 同时展示请求的 `kind` 和写入的 Condition，例如 `health · Healthy=True · ThreadActive`。重复结果会刷新成员状态中的 `lastProbeTime`，不会追加相同的事件。要核对最近一次检查时间，查看运行中 Board 的 `read_members`。**Progress report** 来自 Board 共享进展，**Reminder** 表示产生提醒。
 
 ### 系统消息
 
@@ -106,7 +106,7 @@ Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下
 
 ## 本地数据与隐私
 
-每块 Board 存放在 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。Codex 和 DSH 各自在同一主会话下共用 `~/.teamwork/sessions/<harness>/<session>/events.jsonl`。
+每块 Board 存放在 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。Codex 和 DSH 各自在同一主会话下共用 `~/.teamwork/sessions/<harness>/<session>/events.jsonl`。Board 覆盖保存最新成员快照，事件日志按会话追加，目前没有按大小自动轮转。
 
 在 Codex MCP 服务或 DSH 宿主进程的环境中设置 `TEAMWORK_OBSERVATION`。确认环境变量确实传给插件进程。
 

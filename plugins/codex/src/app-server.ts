@@ -88,10 +88,13 @@ export class AppServer {
     })
     this.send({ method: 'initialized' })
   }
-  async request(method: string, params: object, timeout = 30000) {
+  async request(method: string, params: object, timeout = 30000, signal?: AbortSignal) {
+    signal?.throwIfAborted()
     const id = ++this.seq
     const request = Promise.withResolvers<unknown>()
     this.pending.set(id, request)
+    const cancel = () => request.reject(signal?.reason)
+    signal?.addEventListener('abort', cancel, { once: true })
     const timer = setTimeout(
       () => request.reject(new Error('Codex timed out during ' + method)),
       timeout,
@@ -100,6 +103,7 @@ export class AppServer {
       this.send({ id, method, params })
       return await request.promise
     } finally {
+      signal?.removeEventListener('abort', cancel)
       clearTimeout(timer)
       this.pending.delete(id)
     }

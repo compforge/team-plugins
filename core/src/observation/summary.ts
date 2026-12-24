@@ -3,7 +3,8 @@ import {
   activity,
   busy,
   idle,
-  condition,
+  silent,
+  clearProbes,
   block,
   initialStatus,
   identity,
@@ -99,7 +100,10 @@ export function summarize(events: PlaybookEvent[]) {
           break
         }
         case 'member.bound':
-          if (member) member.joinedAt ??= e.time
+          if (member) {
+            member.joinedAt ??= e.time
+            clearProbes(member)
+          }
           bindings.set(e.role, {
             harness: e.harness,
             harnessType: e.harnessType,
@@ -109,7 +113,10 @@ export function summarize(events: PlaybookEvent[]) {
           })
           break
         case 'member.released':
-          if (bindings.get(e.role)?.session === e.session) bindings.delete(e.role)
+          if (bindings.get(e.role)?.session === e.session) {
+            bindings.delete(e.role)
+            if (member) clearProbes(member)
+          }
           break
         case 'member.busy': {
           if (member) busy(member, e.time)
@@ -137,7 +144,14 @@ export function summarize(events: PlaybookEvent[]) {
           if (member) activity(member, e.activity, e.time)
           break
         case 'member.silent':
-          if (member) condition(member, 'Responsive', 'Unknown', 'NoRecentActivity', e.time)
+          if (member) silent(member, e.time)
+          break
+        case 'member.probed':
+          if (member) {
+            const index = member.conditions.findIndex((c) => c.type === e.condition.type)
+            if (index >= 0) member.conditions[index] = { ...e.condition }
+            else member.conditions.push({ ...e.condition })
+          }
           break
         case 'member.reminder':
           if (member) member.lastReminderAt = e.time

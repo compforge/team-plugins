@@ -864,3 +864,24 @@ test('Inspector distinguishes loop advisories from controller faults and reminde
     ['loop', 'error', 'point'],
   )
 })
+
+test('Inspector only counts published progress, even if a probe has the same kind', () => {
+  const time = new Date(100).toISOString()
+  const lanes = activityLanes({
+    participants: ['writer'],
+    events: [
+      { type: 'member.probed', kind: 'health', time },
+      { type: 'member.probed', kind: 'progress', time },
+      { type: 'board.published', kind: 'progress', time },
+    ],
+    visible: () => true,
+    who: () => 'writer',
+    start: 0,
+    end: 200,
+    busyIntervals: [],
+  })
+  assert.deepEqual(
+    lanes.points.map((p) => p.marker),
+    ['point', 'point', 'progress'],
+  )
+})

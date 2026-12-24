@@ -11,6 +11,7 @@ export interface BackendInput extends ClientInput {
 }
 
 export interface Backend {
+  readonly probes?: Client['probes']
   run(input: BackendInput): Promise<string>
   steer?(text: string): Promise<boolean>
   close(): Promise<void>
@@ -112,6 +113,7 @@ export function memberClient(observer: MemberObserver, backend: Backend): Client
     }
   }
   return {
+    probes: backend.probes,
     run: (input) => admit(input, false),
     steer: (input) => admit(input, true),
     async close() {
