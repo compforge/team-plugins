@@ -25,7 +25,7 @@ Inspector 依次从当前 Codex Home 和本地配置中声明的 Codex Home 读�
 **All Playbooks** 合并展示各队数据，点击 Playbook 标签聚焦一个团队。合并只发生在 Inspector，成员的工具访问仍限定在自己的 Board。
 
 - **Members** 展示本地地址、完整身份、阶段和活动时间。刚排队的成员可能尚未加入。点击成员跳到 Timeline 查看操作。
-- **Goals** 按创建时间列出未完成目标。要看已完成目标，在 Timeline 选择 **Goals** 和 `board.goal_completed`。
+- **Goals** 按创建时间列出未完成目标。在 Timeline 选择 **Goals**，按目标 ID 对照 `board.goal_added`、`board.goal_updated` 和 `board.goal_completed` 中的各版内容。
 - **Messages** 从最新 20 条开始，底部最新。上滑加载更早消息，**Jump to latest** 返回最新。箭头显示显式收件人，订阅者可能不在箭头中。点击主题筛选，**Reply to** 跳到已加载的原文，时间旁的菜单可查看类型、角色、任务和完整 ID。
 
 按 `developer@api` 筛选单个发送者，按 `developer` 筛选发布时担任该角色的成员。跨团队视图使用 `patch-review/developer/api` 和 `patch-review/developer`。也可以按类型、主题或全文搜索。筛选只作用于消息。**Export messages (.md)** 导出全部匹配正文，包含尚未加载的页面。

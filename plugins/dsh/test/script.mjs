@@ -48,7 +48,7 @@ export class Script extends LlmAdapter {
 export const reviewScript = ({ turn, text, call, messages }) => {
   if (!text.includes('You are developer') && !text.includes('You are reviewer')) {
     if (turn === 1)
-      return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Add dates' })
+      return call('write_goal', { action: 'upsert', playbook: 'patch-review', text: 'Add dates' })
     if (turn === 2)
       return call('post_message', { receivers: ['developer'], content: 'Implement date filter' })
     if (turn === 4) return call('read_members', {})

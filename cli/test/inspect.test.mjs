@@ -359,9 +359,11 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.ok(!JSON.stringify(summaries).includes('Check lighting'))
   const [legacy, omitted] = (await current()).runs
   assert.deepEqual(legacy.goals, [])
-  assert.deepEqual(omitted.goals, [{ playbook: 'gallery', createdAt: goals.time }])
+  assert.deepEqual(omitted.goals, [
+    { playbook: 'gallery', createdAt: goals.time, updatedAt: goals.time },
+  ])
   const recorded = async () => (await (await get('events/reading')).json()).runs[0]
-  const open = [{ playbook: 'gallery', text: goals.input, createdAt: goals.time }]
+  const open = [{ playbook: 'gallery', text: goals.input, createdAt: goals.time, updatedAt: goals.time }]
   assert.deepEqual((await recorded()).goals, open)
   assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, open)
   assert.equal(run('board', 'reading').status, 1) // Event logs alone never create a Board.
@@ -475,7 +477,7 @@ test(
     }
     const scope = { harness: 'codex', session: 'thread' }
     const first = new BoardBinding(playbook, 'Original goal', host, scope)
-    first.board.completeGoal('main', first.board.goals('main')[0])
+    first.board.completeGoal('main', first.board.goals('main')[0].id)
     assert.match(run('thread').stdout, /patch-review\/leader\/main · main · leader · idle · Joined /)
     assert.match(run('thread', '--history').stdout, /leader\/main · leader · goals · complete/)
     const message = first.sendMessage('main', {
@@ -666,7 +668,8 @@ test('Main Session joins Board actions to their journal entries once, even with 
     clients: new ClientRegistry(() => ({ async close() {}, run: async () => '' })),
   }
   const first = new BoardBinding(pb, 'First goal', host, scope)
-  first.board.completeGoal('main', first.board.goals('main')[0])
+  const updated = first.board.upsertGoal('main', 'Revised goal', first.board.goals('main')[0].id)
+  first.board.completeGoal('main', first.board.goals('main')[0].id)
   const post = first.board.report('main', 'Evidence')
   first.close()
   const second = new BoardBinding(pb, 'Next goal', host, scope)
@@ -696,7 +699,11 @@ test('Main Session joins Board actions to their journal entries once, even with 
   assert.equal(delegation[0].assignments, 1)
   assert.equal(merged.filter((e) => e.via === 'read').length, 2)
   assert.equal(merged.filter((e) => e.operation).length, boards.flatMap((b) => b.history).length)
-  assert.equal(merged.find((e) => e.type === 'board.goal_completed').operation.detail.text, 'First goal')
+  assert.deepEqual(
+    merged.filter((e) => e.type === 'board.goal_updated').map((e) => e.operation.detail),
+    [updated],
+  )
+  assert.deepEqual(merged.find((e) => e.type === 'board.goal_completed').operation.detail, updated)
   assert.deepEqual(groups[0].posts[0].readers, [api])
   assert.deepEqual(groups[1].posts[0].readers, [])
   assert.equal(groups[0].runs.length, 2)

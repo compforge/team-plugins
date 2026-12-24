@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | `read_members` | 默认查看所有团队，可按 `playbook` 选择并用 `includeInstructions` 获取 Leader 指引 | 本队的岗位与成员 |
 | `read_goals` | 默认汇总各队未完成目标，可按团队筛选 | 本队未完成目标 |
-| `write_goal` | 在指定 Board 新增或完成目标 | 无此工具 |
+| `write_goal` | 在指定 Board 新增、更新或完成目标 | 无此工具 |
 | `read_messages` | 选择一块 Board 查询 | 本队任意消息 |
 | `post_message` | 通过完整地址或 `playbook` 选择一块 Board | 在本队使用本地地址 |
 
@@ -30,7 +30,15 @@ Codex Leader 第一次调用 `playbook_list` 或 Board 工具时提供项目绝�
 
 ### 目标
 
-目标是长期共享的交付要求。`read_goals` 按创建时间返回未完成目标。Leader 用 `write_goal({playbook, action: "add", text})` 添加，验收后用 `write_goal({playbook, action: "complete", text, createdAt})` 完成。从读取结果原样复制 `playbook`、`text`、`createdAt` 以区分同文目标。完成记录保留在历史中。
+目标是长期共享的交付要求。`read_goals` 按创建时间返回未完成目标，每条包含 `playbook`、`id`、`text`、`createdAt` 和 `updatedAt`。只有 Leader 可以通过 `write_goal` 写入目标。
+
+| 意图 | 调用 |
+|---|---|
+| 新增独立目标 | `write_goal({playbook, action: "upsert", text})` |
+| 调整已有目标的要求或验收标准 | `write_goal({playbook, action: "upsert", id, text})` |
+| 验收通过后完成目标 | `write_goal({playbook, action: "complete", id})` |
+
+更新和完成时从 `read_goals` 复制 `playbook` 和 `id`。已完成或不属于该 Board 的 ID 返回 `UNKNOWN_GOAL`。更新保留 ID、创建时间和排列顺序，即使名额已满也可以更新。文本发生变化时刷新 `updatedAt` 并记录新版本。历史保留创建、修改和完成时的内容。
 
 Playbook 根目录配置 `maxGoals` 限制同时打开的目标数，必须是正整数，默认 5。写入目标不会唤醒成员，派发工作要另外发消息。
 

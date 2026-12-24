@@ -41,6 +41,16 @@ function tool<S extends z.ZodRawShape>(
   }
 }
 
+export function goalWrite({ action, id, text }: Record<string, unknown>) {
+  if (action === 'complete') {
+    if (typeof id !== 'string' || text !== undefined)
+      throw new Error('Complete a goal with playbook and id from read_goals, without text')
+    return { action, id } as const
+  }
+  if (typeof text !== 'string') throw new Error('Goal upsert requires text')
+  return { action: 'upsert', id: id as string | undefined, text } as const
+}
+
 export const messageTools = [
   tool(
     'post_message',
@@ -103,19 +113,20 @@ export const messageTools = [
   ),
   tool(
     'write_goal',
-    'Leader only. Add a goal or complete one by copying playbook, text and createdAt from read_goals. Neither wakes members.',
+    'Leader only. Use upsert with text to create a goal. To revise an open goal, include its playbook and id from read_goals with the new text. Use complete with playbook and id after verification. Writes do not wake members.',
     {
-      action: z.enum(['add', 'complete']),
-      text: str,
-      createdAt: opt,
+      action: z.enum(['upsert', 'complete']),
+      id: opt.describe('Open goal ID from read_goals. Omit only when creating a goal.'),
+      text: opt.describe('Required for upsert. Omit for complete.'),
     },
-    ({ run, id }, { action, text, createdAt }) => {
-      if (action === 'complete') {
-        if (!createdAt) throw new Error('Copy createdAt from read_goals')
-        return { goal: run.board.completeGoal(id, { playbook: run.playbook.name, text, createdAt }) }
+    ({ run, id }, args) => {
+      const write = goalWrite(args)
+      return {
+        goal:
+          write.action === 'complete'
+            ? run.board.completeGoal(id, write.id)
+            : run.board.upsertGoal(id, write.text, write.id),
       }
-      if (createdAt) throw new Error('Only complete takes createdAt')
-      return { goal: run.board.addGoal(id, text) }
     },
   ),
 ]

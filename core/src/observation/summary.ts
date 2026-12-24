@@ -1,4 +1,4 @@
-import type { BoardMember } from '../board/index.js'
+import type { BoardMember, Goal } from '../board/index.js'
 import {
   activity,
   busy,
@@ -117,7 +117,7 @@ export function summarize(events: PlaybookEvent[]) {
     }
     const hasMain = activation?.roles[0]?.id === 'main'
     if (hasMain) membership.set('main', initialStatus(activation.time, activation.time))
-    const goals: { playbook?: string; text?: string; createdAt: string }[] = []
+    const goals: (Partial<Goal> & { createdAt: string })[] = []
     const byId = new Map<string, Delivery>()
     const phaseIntervals: PhaseInterval[] = []
     const active = new Map<string, PhaseInterval>()
@@ -130,12 +130,26 @@ export function summarize(events: PlaybookEvent[]) {
     for (const e of group) {
       const member = 'role' in e ? membership.get(e.role) : undefined
       switch (e.type) {
-        case 'board.goal_completed':
-          goals.splice(e.index, 1)
+        case 'board.goal_completed': {
+          const index = 'index' in e ? e.index : goals.findIndex((g) => g.id === e.goalId)
+          if (index >= 0) goals.splice(index, 1)
           break
+        }
         case 'board.goal_added':
-          goals.push({ playbook: activation?.playbook, text: e.input, createdAt: e.time })
+        case 'board.goal_updated': {
+          const createdAt = e.type === 'board.goal_added' ? e.time : e.createdAt
+          const goal = {
+            id: e.goalId,
+            playbook: activation?.playbook,
+            text: e.input,
+            createdAt,
+            updatedAt: e.time,
+          }
+          const index = e.type === 'board.goal_updated' ? goals.findIndex((g) => g.id === e.goalId) : -1
+          if (index < 0) goals.push(goal)
+          else goals[index] = goal
           break
+        }
         case 'user.input':
           coordination.inputs++
           break

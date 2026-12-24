@@ -195,12 +195,17 @@ test('DSH discovers a project override and activates the user definition by name
     entries[0].layers.map((layer) => layer.source),
     ['project', 'user'],
   )
-  const goal = { action: 'add', playbook: 'patch-review', text: 'Check edits' }
+  const goal = { action: 'upsert', playbook: 'patch-review', text: 'Check edits' }
   await writeFile(join(project, 'config.json'), '{"maxGoals":-1}')
   await assert.rejects(invoke('write_goal', goal), /maxGoals/)
   await writeFile(join(project, 'config.json'), '{"maxGoals":1}')
-  assert.equal((await invoke('write_goal', goal)).playbook, goal.playbook)
-  await assert.rejects(invoke('write_goal', { action: 'add', text: 'Another goal' }), /maxGoals/)
+  const { goal: first } = await invoke('write_goal', goal)
+  assert.equal(first.playbook, goal.playbook)
+  const { goal: updated } = await invoke('write_goal', { ...goal, id: first.id, text: 'Check tests' })
+  assert.equal(updated.id, first.id)
+  assert.equal(updated.text, 'Check tests')
+  assert.deepEqual((await invoke('read_goals')).goals, [updated])
+  await assert.rejects(invoke('write_goal', { action: 'upsert', text: 'Another goal' }), /maxGoals/)
 })
 
 test('DSH reopens the Board only for the same root session', async (t) => {
@@ -210,7 +215,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
     JSON.parse(
       await ctx.tools.get(name, agent).execute(args, { agent, signal: new AbortController().signal }),
     )
-  const goal = { action: 'add', playbook: 'patch-review', text: 'Review changes' }
+  const goal = { action: 'upsert', playbook: 'patch-review', text: 'Review changes' }
   const first = await invoke(leader, 'write_goal', goal)
   {
     const { properties } = ctx.tools.get('read_messages', leader).parameters
@@ -266,7 +271,7 @@ test('DSH does not spawn a child if none of the requested models are advertised'
   const { leader, model, settle, cwd, ids } = await fixture(t, ({ sessionId, turn, call }) => {
     if (sessionId !== 'leader') return
     if (turn === 1)
-      return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Inspect' })
+      return call('write_goal', { action: 'upsert', playbook: 'patch-review', text: 'Inspect' })
     if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Inspect' })
   })
   await writeFile(
@@ -289,7 +294,7 @@ test(
         if (sessionId !== 'leader') return turn === 1 ? call('read_members', {}) : undefined
         if (turn === 1)
           return call('write_goal', {
-            action: 'add',
+            action: 'upsert',
             playbook: 'patch-review',
             text: 'Inspect patch',
           })
@@ -359,7 +364,7 @@ for (const scope of ['Playbook', 'role']) {
         t,
         ({ turn, call }) => {
           if (turn === 1)
-            return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Export' })
+            return call('write_goal', { action: 'upsert', playbook: 'patch-review', text: 'Export' })
           if (turn === 2) return call('post_message', { topic: 'changes.ready', content: 'patch A' })
         },
         undefined,
@@ -389,8 +394,12 @@ for (const scope of ['Playbook', 'role']) {
       const exec = { agent: leader, signal: new AbortController().signal }
       const invoke = async (name, args) =>
         JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
-      const { goal: added } = await invoke('write_goal', { action: 'add', text: 'Check export' })
-      assert.deepEqual((await invoke('write_goal', { action: 'complete', ...added })).goal, added)
+      const { goal: added } = await invoke('write_goal', { action: 'upsert', text: 'Check export' })
+      assert.deepEqual(
+        (await invoke('write_goal', { action: 'complete', playbook: added.playbook, id: added.id }))
+          .goal,
+        added,
+      )
       assert.deepEqual(
         (await invoke('read_goals', {})).goals.map((g) => g.text),
         ['Export'],
@@ -451,7 +460,7 @@ test(
     const { leader, model, settle, ids, ctx } = await fixture(t, ({ sessionId, turn, text, call }) => {
       if (sessionId === 'leader') {
         if (turn === 1)
-          return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Export' })
+          return call('write_goal', { action: 'upsert', playbook: 'patch-review', text: 'Export' })
         if (turn === 2) return call('post_message', { receivers: ['developer@api'], content: 'Build' })
         return
       }
@@ -597,8 +606,8 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
       ({ sessionId, turn, text, messages, call }) => {
         if (sessionId === 'leader') {
           if (turn === 1)
-            return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Export' })
-          if (turn === 2) return call('write_goal', { action: 'add', text: 'Choose time zone' })
+            return call('write_goal', { action: 'upsert', playbook: 'patch-review', text: 'Export' })
+          if (turn === 2) return call('write_goal', { action: 'upsert', text: 'Choose time zone' })
           if (turn === 3)
             return call('post_message', { receivers: ['developer@api'], content: 'Build API' })
           if (messages.at(-1).source?.kind === 'user' && text.includes('Use UTC')) {
@@ -735,7 +744,7 @@ test(
         if (sessionId === 'leader') {
           if (turn === 1)
             return call('write_goal', {
-              action: 'add',
+              action: 'upsert',
               playbook: 'patch-review',
               text: 'Filter by date',
             })
@@ -771,7 +780,7 @@ test('DSH steers a later turn in the same ACP session', { timeout: 20000 }, asyn
     t,
     ({ turn, text, call }) => {
       if (turn === 1)
-        return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Export data' })
+        return call('write_goal', { action: 'upsert', playbook: 'patch-review', text: 'Export data' })
       if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'warm up' })
       if (text.includes('ready for steer') && !text.includes('use UTC'))
         return call('post_message', { receivers: ['developer'], task: 'csv', content: 'use UTC' })
@@ -858,7 +867,7 @@ test(
           .get(name, leader)
           .execute(args, { agent: leader, signal: new AbortController().signal }),
       )
-    const goal = { action: 'add', playbook: 'patch-review', text: 'Verify sessions' }
+    const goal = { action: 'upsert', playbook: 'patch-review', text: 'Verify sessions' }
     const task = { receivers: ['developer@api'], content: 'Inspect' }
     await invoke('write_goal', goal)
     await invoke('post_message', task)
@@ -890,7 +899,7 @@ test('DSH 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t) =
         .get(name, leader)
         .execute(args, { agent: leader, signal: new AbortController().signal }),
     )
-  await invoke('write_goal', { action: 'add', playbook: 'patch-review', text: 'check' })
+  await invoke('write_goal', { action: 'upsert', playbook: 'patch-review', text: 'check' })
   assert.ok(!tools().includes('playbook_delegate'))
   const { message } = await invoke('post_message', {
     receivers: ['developer'],

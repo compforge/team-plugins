@@ -185,7 +185,7 @@ async function connect(t, id = 'first', acp = false, mode = 'full', existingHome
     call,
     listTools: () => client.listTools(),
     close: () => client.close(),
-    initialGoal: { action: 'add', playbook: 'patch-review', text: 'Export data', cwd },
+    initialGoal: { action: 'upsert', playbook: 'patch-review', text: 'Export data', cwd },
   }
 }
 
@@ -275,7 +275,7 @@ test(
     )
     const [initial] = (await call('read_goals')).goals
     assert.equal(initial.text, initialGoal.text)
-    const { goal: dates } = await call('write_goal', { action: 'add', text: 'Check dates' })
+    const { goal: dates } = await call('write_goal', { action: 'upsert', text: 'Check dates' })
     assert.equal(dates.text, 'Check dates')
     assert.equal(new Date(dates.createdAt).toISOString(), dates.createdAt)
     assert.deepEqual(
@@ -448,6 +448,17 @@ test('Board tools page through matching progress and read full evidence beyond t
   await call.close()
 })
 
+test('invalid goal writes leave an unopened Board untouched', async (t) => {
+  const { call, initialGoal, close } = await connect(t)
+  const { cwd, playbook } = initialGoal
+  await assert.rejects(call('write_goal', { cwd, playbook, action: 'upsert' }), /text/)
+  await assert.rejects(call('write_goal', { cwd, playbook, action: 'complete' }), /id/)
+  await assert.rejects(call('write_goal', { ...initialGoal, id: 'unknown' }), /UNKNOWN_GOAL/)
+  await assert.rejects(call('write_goal', { ...initialGoal, id: '' }), /non-empty/)
+  assert.deepEqual((await call('playbook_list', { cwd })).boards, [])
+  await close()
+})
+
 test('Leader frees a goal slot explicitly before adding another', async (t) => {
   const { call, initialGoal } = await connect(t)
   writeFileSync(join(initialGoal.cwd, '.agents/playbooks/patch-review/config.json'), '{"maxGoals":1}')
@@ -455,13 +466,23 @@ test('Leader frees a goal slot explicitly before adding another', async (t) => {
   assert.equal((await call('read_members')).maxGoals, 1)
   const [goal] = (await call('read_goals')).goals
   await assert.rejects(
-    call('write_goal', { action: 'add', text: 'extra' }),
+    call('write_goal', { action: 'upsert', text: 'extra' }),
     /GOAL_QUOTA_EXCEEDED.*maxGoals=1/,
   )
   assert.deepEqual((await call('read_goals')).goals, [goal])
-  await call('write_goal', { action: 'complete', ...goal })
-  const { goal: next } = await call('write_goal', { action: 'add', text: 'next' })
-  await assert.rejects(call('write_goal', { action: 'complete', ...goal }), /UNKNOWN_GOAL/)
+  const write = { ...initialGoal, id: goal.id, text: 'Revised export' }
+  const { goal: revised } = await call('write_goal', write)
+  assert.equal(revised.id, goal.id)
+  assert.equal(revised.createdAt, goal.createdAt)
+  assert.ok(revised.updatedAt > goal.updatedAt)
+  assert.deepEqual((await call('read_goals')).goals, [revised])
+  await call('write_goal', { action: 'complete', playbook: goal.playbook, id: goal.id })
+  await assert.rejects(call('write_goal', write), /UNKNOWN_GOAL/)
+  const { goal: next } = await call('write_goal', { action: 'upsert', text: 'next' })
+  await assert.rejects(
+    call('write_goal', { action: 'complete', playbook: goal.playbook, id: goal.id }),
+    /UNKNOWN_GOAL/,
+  )
   assert.deepEqual((await call('read_goals')).goals, [next])
   await call.close()
 })
@@ -580,7 +601,7 @@ test(
       }),
     )
     await call('write_goal', initialGoal)
-    await call('write_goal', { action: 'add', text: 'Export API' })
+    await call('write_goal', { action: 'upsert', text: 'Export API' })
     const job = await call('post_message', { receivers: ['developer@api'], content: 'Add export' })
     assert.equal(job.message.receivers[0], 'developer@api')
     const blocked = await call('wait_updates')
@@ -713,11 +734,18 @@ test('the Board survives a Codex process restart with observation off', async (t
   await assert.rejects(other.call('write_goal', { ...initialGoal, text: 'Rejected' }), /already active/)
   assert.deepEqual((await other.call('read_messages', { ids: [post.id] })).messages, [post])
   await close()
-  const reopened = await other.call('write_goal', { ...initialGoal, text: 'Check dates' })
+  await assert.rejects(other.call('write_goal', { ...initialGoal, id: 'missing' }), /UNKNOWN_GOAL/)
+  const reopened = await other.call('write_goal', {
+    ...initialGoal,
+    id: first.goal.id,
+    text: 'Check dates',
+  })
+  assert.equal(reopened.goal.id, first.goal.id)
+  assert.equal(reopened.goal.createdAt, first.goal.createdAt)
   assert.notEqual(reopened.activation, first.activation)
   assert.deepEqual(
     (await other.call('read_goals')).goals.map((g) => g.text),
-    [initialGoal.text, 'Check dates'],
+    ['Check dates'],
   )
   assert.deepEqual(
     (await other.call('read_messages', { kind: 'progress' })).messages.map((m) => m.id),
@@ -818,13 +846,11 @@ test('one Codex Leader directs two teams with identical roles and watches across
     call('write_goal', initialGoal),
     call('write_goal', { ...initialGoal, playbook: other }),
   ])
+  await assert.rejects(call('write_goal', { ...initialGoal, id: right.goal.id }), /UNKNOWN_GOAL/)
   const goals = (await call('read_goals')).goals
   assert.deepEqual(goals.map((g) => g.playbook).sort(), [playbook, other])
-  assert.deepEqual(Object.keys(right.goal).sort(), ['createdAt', 'playbook', 'text'])
-  await assert.rejects(
-    call('write_goal', { action: 'complete', text: left.goal.text, createdAt: left.goal.createdAt }),
-    /playbook/,
-  )
+  assert.deepEqual(Object.keys(right.goal).sort(), ['createdAt', 'id', 'playbook', 'text', 'updatedAt'])
+  await assert.rejects(call('write_goal', { action: 'complete', id: left.goal.id }), /playbook/)
   await assert.rejects(
     call('post_message', { topic: 'changes.ready', content: 'ambiguous' }),
     /Specify playbook/,
@@ -868,7 +894,7 @@ test('one Codex Leader directs two teams with identical roles and watches across
   }
   const requests = rpc().filter((r) => r.method === 'turn/start')
   assert.equal(new Set(requests.map((r) => r.params.threadId)).size, 2)
-  await call('write_goal', { action: 'complete', ...right.goal })
+  await call('write_goal', { action: 'complete', playbook: right.goal.playbook, id: right.goal.id })
   await call.restart()
   assert.deepEqual((await call('read_goals', { cwd })).goals, [left.goal])
   await call('post_message', { receivers: [playbook + '/developer/api'], content: 'Follow up' })

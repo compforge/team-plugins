@@ -108,17 +108,17 @@ export class BoardBinding {
         m.onBoard(event, time)
         switch (event.type) {
           case 'board.goal_added':
-            this.operation(
-              m,
-              'goals',
-              'add',
-              { playbook: this.playbook.name, text: event.input, createdAt: time },
-              time,
-            )
+          case 'board.goal_updated':
+          case 'board.goal_completed': {
+            const action = {
+              'board.goal_added': 'add',
+              'board.goal_updated': 'update',
+              'board.goal_completed': 'complete',
+            }[event.type]
+            this.operation(m, 'goals', action, detail, time)
+            this.controllers.change('goal.changed')
             break
-          case 'board.goal_completed':
-            this.operation(m, 'goals', 'complete', detail, time)
-            break
+          }
           case 'board.published':
             this.operation(m, 'messages', 'publish', detail, time)
             break
@@ -138,8 +138,7 @@ export class BoardBinding {
             message: event.input,
             subscribers: Object.freeze([...event.subscribers]),
           })
-        } else if (event.type === 'board.goal_added' || event.type === 'board.goal_completed')
-          this.controllers.change('goal.changed')
+        }
         this.record(event, time)
       },
     )
@@ -153,7 +152,7 @@ export class BoardBinding {
             PlaybookError.goalQuota(this.board.maxGoals).message +
               ' This request is not on the Board yet.',
           )
-        } else this.board.addGoal('main', goal)
+        } else this.board.upsertGoal('main', goal)
       }
     } catch (error) {
       this.controllers.close()
