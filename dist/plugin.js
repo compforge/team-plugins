@@ -1600,69 +1600,13 @@ var PlaybookError = class _PlaybookError extends Error {
     const reuse = existing.length ? ` Reuse ${existing.join(", ")} and queue work if busy.` : "";
     return new _PlaybookError("MEMBER_QUOTA_EXCEEDED", `Cannot assign ${target}. ${reasons.join(". ")}.${reuse} Check read_members.`);
   }
-  static suspectedLoop(path2) {
-    return new _PlaybookError("SUSPECTED_LOOP", path2);
-  }
   static unknownMember(id) {
     return new _PlaybookError("UNKNOWN_MEMBER", `Unknown member ${id}. Check read_members for a role ID or assigned name.`);
   }
 };
 
-// ../../core/dist/runtime/controller.js
-import { randomUUID as randomUUID3 } from "node:crypto";
-
-// ../../core/dist/runtime/heartbeat.js
-var Heartbeat = class {
-  reviewedAt;
-  pending = false;
-  deliveredAt = 0;
-  due(startedAt, now, reportedAt, remindedAt) {
-    const baseline = Math.max(Date.parse(startedAt), this.deliveredAt, Date.parse(reportedAt ?? startedAt), Date.parse(remindedAt ?? startedAt));
-    return !this.pending && now - baseline >= 10 * 6e4;
-  }
-};
-var reviewReminder = "Playbook heartbeat: review open goals, members and their progress. Check questions and missing updates. Act only where needed.";
-var progressReminder = "Playbook heartbeat: check your assignment. Use post_message with kind progress for updates. Ask the member who can resolve a blocker, or ask main for help.";
-
-// ../../core/dist/runtime/loop-guard.js
-import { randomUUID } from "node:crypto";
-function ancestry(inputs) {
-  let merged;
-  for (const { trace } of inputs) {
-    if (!trace)
-      continue;
-    merged ??= { depth: 0, counts: /* @__PURE__ */ new Map() };
-    merged.depth = Math.max(merged.depth, trace.depth);
-    for (const [edge, n] of trace.counts)
-      merged.counts.set(edge, Math.max(n, merged.counts.get(edge) ?? 0));
-  }
-  return merged;
-}
-var LoopGuard = class {
-  emit;
-  constructor(emit) {
-    this.emit = emit;
-  }
-  /** @spec Skip only this automatic wakeup. Explicit Leader assignments start a fresh path.
-   * @link docs/member.md#loop-guard
-   */
-  follow(parent, to, trigger) {
-    const { by: from, topic, postId } = trigger;
-    const edge = JSON.stringify([from, topic, to]);
-    const counts = new Map(parent?.counts);
-    const repetitions = (counts.get(edge) ?? 0) + 1;
-    counts.set(edge, repetitions);
-    const depth = (parent?.depth ?? 0) + 1;
-    const stop = repetitions >= 5 || depth >= 20;
-    if (stop || repetitions === 3) {
-      const loop = { id: randomUUID(), from, to, topic, postId, repetitions, depth };
-      this.emit(stop ? "stopped" : "warning", loop);
-      if (stop)
-        return;
-    }
-    return { counts, depth };
-  }
-};
+// ../../core/dist/runtime/controllers/member/index.js
+import { randomUUID as randomUUID2 } from "node:crypto";
 
 // ../../core/dist/runtime/member.js
 function identity(playbook, role, name2) {
@@ -1769,28 +1713,66 @@ var ClientRegistry = class {
   }
 };
 
-// ../../core/dist/runtime/source.js
-import { randomUUID as randomUUID2 } from "node:crypto";
+// ../../core/dist/runtime/controllers/source.js
+import { randomUUID } from "node:crypto";
+
+// ../../core/dist/runtime/controllers/fifo.js
+var Fifo = class {
+  items = [];
+  get length() {
+    return this.items.length;
+  }
+  get head() {
+    return this.items[0];
+  }
+  push(item) {
+    this.items.push(item);
+  }
+  shift() {
+    return this.items.shift();
+  }
+  takeAll() {
+    const items = this.items;
+    this.items = [];
+    return items;
+  }
+};
+
+// ../../core/dist/runtime/controllers/source.js
 var MessageSource = class {
   queued;
-  queue = [];
+  queue = new Fifo();
   constructor(queued) {
     this.queued = queued;
   }
-  receive(post, trigger, trace, note) {
+  receive(post, trigger, note) {
     this.enqueue({
-      id: randomUUID2(),
+      id: randomUUID(),
       text: note ? note + "\n" + JSON.stringify(post) : JSON.stringify(post),
       task: post.task,
-      trigger,
-      trace
+      trigger
     });
   }
-  notice(text, kind2 = "notice") {
+  system({ message, source, delivery }) {
+    const { systemId, references = [] } = message;
     this.enqueue({
-      id: randomUUID2(),
+      id: randomUUID(),
+      text: JSON.stringify(message),
+      task: message.task,
+      trigger: {
+        kind: "system",
+        systemId,
+        source,
+        postIds: references,
+        reminder: delivery === "reminder"
+      }
+    });
+  }
+  notice(text) {
+    this.enqueue({
+      id: randomUUID(),
       text,
-      trigger: { kind: kind2, postIds: [] }
+      trigger: { kind: "notice", postIds: [] }
     });
   }
   enqueue(item) {
@@ -1799,17 +1781,18 @@ var MessageSource = class {
   }
 };
 
-// ../../core/dist/runtime/controller.js
-var Controller = class {
+// ../../core/dist/runtime/controllers/member/index.js
+var MemberController = class {
   ctx;
   member;
-  clock = new Heartbeat();
+  reviewedAt;
+  reminder;
+  reminderDeliveredAt;
   source;
   state;
   client;
   draining = false;
   task;
-  chain;
   latestProgress;
   latestMessage;
   lastResult;
@@ -1845,9 +1828,6 @@ var Controller = class {
   get role() {
     return this.member.spec.role;
   }
-  get trace() {
-    return this.chain;
-  }
   get joined() {
     return !!this.state.joinedAt;
   }
@@ -1861,6 +1841,7 @@ var Controller = class {
     return this.task;
   }
   async close() {
+    this.expireReminder();
     try {
       await this.client?.close();
     } catch (error) {
@@ -1892,7 +1873,7 @@ var Controller = class {
       lastReminderAt
     });
     if (this.ctx.review)
-      this.clock.reviewedAt = now;
+      this.reviewedAt = now;
   }
   remember(post) {
     if (post.kind === "progress")
@@ -1902,13 +1883,14 @@ var Controller = class {
   }
   onBoard(event, time) {
     if (event.type === "board.read" && this.ctx.review && event.via !== "read")
-      this.clock.reviewedAt = time;
+      this.reviewedAt = time;
     if (event.type !== "board.published")
       return;
     this.remember({ id: event.postId, kind: event.kind });
     if (event.kind === "progress") {
       this.state.lastProgressAt = time;
-      this.clock.pending = false;
+      this.ctx.changed();
+      this.expireReminder();
     }
   }
   newSessionPrompt(input) {
@@ -1929,6 +1911,7 @@ var Controller = class {
       delete this.state.backend;
       delete this.state.model;
     }
+    this.ctx.changed();
   }
   join(time) {
     if (this.joined)
@@ -1939,36 +1922,66 @@ var Controller = class {
   }
   get reviewDue() {
     const { lastReminderAt } = this.state;
-    return !!lastReminderAt && (!this.clock.reviewedAt || this.clock.reviewedAt < lastReminderAt);
+    return !!lastReminderAt && (!this.reviewedAt || this.reviewedAt < lastReminderAt);
+  }
+  observation() {
+    return {
+      ...this.snapshot(),
+      reviewedAt: this.reviewedAt,
+      reminderPending: !!this.reminder,
+      reminderDeliveredAt: this.reminderDeliveredAt
+    };
+  }
+  system(envelope) {
+    if (envelope.delivery === "reminder") {
+      const time = (/* @__PURE__ */ new Date()).toISOString();
+      this.state.lastReminderAt = time;
+      this.ctx.save();
+      this.ctx.record({ type: "member.reminder", role: this.id }, time);
+      if (!this.ctx.review) {
+        this.reminder = envelope;
+        return;
+      }
+    }
+    this.source.system(envelope);
+  }
+  expireReminder() {
+    if (!this.reminder)
+      return;
+    const { source, message } = this.reminder;
+    this.reminder = void 0;
+    this.ctx.record({
+      type: "system_message.expired",
+      role: this.id,
+      source,
+      systemId: message.systemId
+    });
   }
   takeReminder() {
-    if (!this.state.busySince || this.faulted || !this.clock.pending)
+    if (!this.state.busySince || this.faulted || !this.reminder)
       return;
-    this.clock.pending = false;
-    this.clock.deliveredAt = Date.now();
-    return progressReminder;
+    const { source, message } = this.reminder;
+    this.reminder = void 0;
+    this.reminderDeliveredAt = Date.now();
+    this.ctx.record({
+      type: "system_message.delivered",
+      role: this.id,
+      source,
+      systemId: message.systemId
+    });
+    return JSON.stringify(message);
   }
-  heartbeat(now) {
-    const main = !!this.ctx.review;
-    const since = main ? this.state.joinedAt : this.state.busySince;
-    if (!since || this.faulted)
+  checkActivity(now) {
+    const { busySince, lastActivityAt, conditions } = this.state;
+    if (!busySince || this.faulted || now - Math.max(Date.parse(busySince), Date.parse(lastActivityAt ?? busySince)) < 6e5)
+      return;
+    if (conditions.some((c) => c.type === "Responsive" && c.reason === "NoRecentActivity"))
       return;
     const time = new Date(now).toISOString();
-    const { lastActivityAt, lastProgressAt, lastReminderAt } = this.state;
-    if (!main && lastActivityAt && now - Date.parse(lastActivityAt) >= 6e5 && this.state.conditions.some((c) => c.type === "Responsive" && c.status === "True")) {
-      condition(this.state, "Responsive", "Unknown", "NoRecentActivity", time);
-      this.ctx.record({ type: "member.silent", role: this.id }, time);
-      this.ctx.save();
-    }
-    if (!this.clock.due(since, now, main ? this.clock.reviewedAt : lastProgressAt, lastReminderAt))
-      return;
-    this.state.lastReminderAt = time;
+    condition(this.state, "Responsive", "Unknown", "NoRecentActivity", time);
+    this.ctx.record({ type: "member.silent", role: this.id }, time);
     this.ctx.save();
-    this.ctx.record({ type: "member.reminder", role: this.id }, time);
-    if (main)
-      this.source.notice(reviewReminder, "heartbeat");
-    else
-      this.clock.pending = true;
+    this.ctx.changed();
   }
   syncQueue() {
     this.state.pending = this.source.queue.length;
@@ -1985,7 +1998,6 @@ var Controller = class {
         return;
       this.priorWork ||= !!this.state.busySince;
       this.task = input.task;
-      this.chain = input.trace;
       this.failure = this.lastResult = void 0;
       if (this.state.busySince)
         return;
@@ -2008,19 +2020,16 @@ var Controller = class {
         return;
       this.lastSample = now;
       this.ctx.record({ type: "member.activity", role: this.id, activity: value }, time);
+      this.ctx.changed();
       this.ctx.save();
     },
     onSteer: (input) => {
       if (this.stopped)
         return () => {
         };
-      const prior = this.chain;
-      this.chain = ancestry([{ trace: prior }, input]);
       return (outcome) => {
         if (this.stopped)
           return;
-        if (outcome === "declined")
-          this.chain = prior;
         this.ctx.record({ type: "member.steered", role: this.id, deliveryId: input.deliveryId, outcome });
         if (outcome === "unknown")
           this.ctx.notice("Delivery " + input.deliveryId + " (post " + input.postId + ") to " + this.id + " is uncertain. It will not be replayed. Check the Board and prior effects.");
@@ -2038,9 +2047,10 @@ var Controller = class {
       this.failure = String(error);
       if (error instanceof ExecutionUnconfirmed) {
         const time = (/* @__PURE__ */ new Date()).toISOString();
-        const faultId = randomUUID3();
+        const faultId = randomUUID2();
         const { reason } = error;
         this.state.fault = { id: faultId, reason, detectedAt: time };
+        this.expireReminder();
         block(this.state, reason, time);
         this.ctx.record({ type: "member.faulted", role: this.id, faultId, reason }, time);
       }
@@ -2055,8 +2065,7 @@ var Controller = class {
         return;
       this.priorWork = true;
       this.task = void 0;
-      this.chain = void 0;
-      this.clock.pending = false;
+      this.expireReminder();
       const time = (/* @__PURE__ */ new Date()).toISOString();
       idle(this.state, time);
       this.ctx.record({ type: "member.idle", role: this.id }, time);
@@ -2072,7 +2081,7 @@ var Controller = class {
     const { playbook, signal } = this.ctx;
     const queue = this.source.queue;
     while (!this.stopped && queue.length) {
-      const { id: deliveryId, trigger, task, text: input, trace } = queue[0];
+      const { id: deliveryId, trigger, task, text: input } = queue.head;
       const postId = "postId" in trigger ? trigger.postId : void 0;
       const method = trigger.kind === "direct" && task && task === this.task ? "steer" : "run";
       const role = this.id;
@@ -2084,8 +2093,7 @@ var Controller = class {
           postId,
           task,
           input,
-          trace,
-          heartbeat: trigger.kind === "heartbeat",
+          heartbeat: trigger.kind === "system" && trigger.reminder,
           signal
         });
       } catch (error) {
@@ -2111,6 +2119,14 @@ var Controller = class {
       this.state.lastDeliveryAt = time;
       this.join(time);
       this.ctx.record({ type: "member.delivered", role, deliveryId, method }, time);
+      if (trigger.kind === "system")
+        this.ctx.record({
+          type: "system_message.delivered",
+          source: trigger.source,
+          systemId: trigger.systemId,
+          role,
+          deliveryId
+        }, time);
       this.ctx.membership(this, "deliver", time, { deliveryId, method, postId });
       this.ctx.host.log("delivered", role + " " + method + " delivery=" + deliveryId);
     }
@@ -2149,12 +2165,14 @@ var Roster = class {
   directory;
   playbook;
   store;
-  host;
+  controllers;
   record;
   addresses = /* @__PURE__ */ new Map();
   register(controller) {
     this.directory.add(controller);
     this.addresses.set(controller.id, controller);
+    if (controller.id !== "main")
+      this.controllers.change("member.changed");
   }
   main;
   context;
@@ -2164,11 +2182,11 @@ var Roster = class {
   }
   assigned = /* @__PURE__ */ new Map();
   watches = /* @__PURE__ */ new Map();
-  constructor(directory2, playbook, joinedAt, store, host, record, save, membership) {
+  constructor(directory2, playbook, joinedAt, store, host, controllers, record, save, membership) {
     this.directory = directory2;
     this.playbook = playbook;
     this.store = store;
-    this.host = host;
+    this.controllers = controllers;
     this.record = record;
     this.context = {
       host,
@@ -2179,13 +2197,10 @@ var Roster = class {
       save,
       membership,
       notice: (text) => this.notice(text),
-      changed: () => {
-        this.dirty = true;
-        this.flushSoon();
-      }
+      changed: () => this.controllers.change("member.changed")
     };
     const main = metadata(playbook.name, playbook.leader, "main");
-    this.main = new Controller(main, playbook.leader, {
+    this.main = new MemberController(main, playbook.leader, {
       ...this.context,
       review: true,
       createClient: () => host.main,
@@ -2203,21 +2218,6 @@ var Roster = class {
       }
     }
   }
-  start() {
-    const timer = setInterval(() => this.tick(), 3e4);
-    timer.unref?.();
-    this.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
-  }
-  loops = new LoopGuard((action, loop) => {
-    const { id, ...edge } = loop;
-    this.record({ type: `loop.${action}`, loopId: id, ...edge });
-    this.host.log("loop " + action, id);
-    const next = action === "stopped" ? "This wakeup was skipped. Review the message before assigning new work." : "Review the latest reports and intervene if needed.";
-    this.notice(PlaybookError.suspectedLoop(`${loop.from} \u2192 ${loop.topic ?? "direct"} \u2192 ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`).message);
-  });
-  dirty = false;
-  scheduled = false;
-  alerted = false;
   subscriber(role, task) {
     if (role === this.playbook.leader)
       return "main";
@@ -2292,30 +2292,19 @@ var Roster = class {
       by: post.sender,
       topic: post.topic
     };
-    const sender = this.get(post.sender);
-    const trace = this.loops.follow(sender === this.main ? void 0 : sender.trace, id, trigger);
-    if (!trace)
-      return;
     const blocked = recipient === this.main ? roles.filter((role) => role !== this.playbook.leader.id) : [];
     const note = blocked.length ? `Matching roles: ${roles.join(", ")}. ${this.quota(blocked)}` : void 0;
-    recipient.source.receive(post, trigger, trace, note);
+    recipient.source.receive(post, trigger, note);
   }
   get mainReminderDue() {
     return !this.closed && this.main.reviewDue && this.busy;
   }
-  tick() {
-    if (this.closed)
-      return;
-    const now = Date.now();
-    for (const m2 of this.addresses.values()) {
-      if (m2 === this.main && !this.busy)
-        continue;
-      try {
-        m2.heartbeat(now);
-      } catch (error) {
-        this.host.log("heartbeat delivery failed", m2.id + " " + String(error));
-      }
-    }
+  checkActivity(now) {
+    for (const member of this.addresses.values())
+      member.checkActivity(now);
+  }
+  observations() {
+    return Array.from(this.addresses.values(), (m2) => m2.observation());
   }
   async close() {
     this.abort.abort();
@@ -2394,7 +2383,7 @@ var Roster = class {
     assigned.push(id);
     this.assigned.set(role, assigned);
     const time = (/* @__PURE__ */ new Date()).toISOString();
-    this.register(new Controller(member, role, this.context, void 0, time));
+    this.register(new MemberController(member, role, this.context, void 0, time));
     this.record({
       type: "member.created",
       role: id,
@@ -2464,25 +2453,8 @@ var Roster = class {
   notice(text) {
     if (this.closed)
       return;
-    this.alerted = true;
+    this.controllers.notified();
     this.main.source.notice(text);
-    this.flushSoon();
-  }
-  flushSoon() {
-    if (this.scheduled || this.closed)
-      return;
-    this.scheduled = true;
-    queueMicrotask(() => {
-      this.scheduled = false;
-      const alerted = this.alerted;
-      this.alerted = false;
-      if (this.closed || !this.dirty || this.busy)
-        return;
-      this.dirty = false;
-      if (alerted)
-        return;
-      this.main.source.notice([...this.addresses.values()].some((m2) => m2.faulted) ? "No runnable work remains. Check read_members for blocked members and verify prior effects." : "All members are idle. Check read_members and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.");
-    });
   }
 };
 
@@ -2596,7 +2568,7 @@ async function resolveHarnesses(playbook, host, options = {}) {
 }
 
 // ../../core/dist/board/message.js
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 var messageKinds = ["message", "progress", "question", "answer"];
 function isMessageKind(value) {
   return messageKinds.some((kind2) => kind2 === value);
@@ -2634,38 +2606,10 @@ function prepareMessage(sender, input, read, activeTask) {
 function createMessage(draft, receivers) {
   return Object.freeze({
     ...draft,
-    id: randomUUID4(),
+    id: randomUUID3(),
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
     receivers: Object.freeze(receivers)
   });
-}
-
-// ../../core/dist/observation/events.js
-import { createHash as createHash2 } from "node:crypto";
-function activationEvent(playbook, codexHomeId) {
-  const roles = [playbook.leader, ...playbook.roles.values()];
-  const definition2 = roles.map(({ id, description, instructions, skills, watch, config }) => ({
-    id,
-    description,
-    instructions,
-    skills,
-    watch,
-    config
-  }));
-  const specHash = createHash2("sha256").update(JSON.stringify([playbook.authority, definition2])).update(JSON.stringify(playbook.config)).digest("hex");
-  return {
-    type: "playbook.activated",
-    codexHomeId,
-    playbook: playbook.name,
-    specHash,
-    files: playbook.files.map(({ path: path2, source, layer }) => ({ path: path2, source, layer })),
-    maxMembers: playbook.config.maxMembers,
-    roles: roles.map(({ id, watch, config }) => ({
-      id: id === "leader" ? "main" : id,
-      watch,
-      ...config
-    }))
-  };
 }
 
 // ../../core/dist/board/store.js
@@ -3064,6 +3008,364 @@ var BoardStore = class {
   }
 };
 
+// ../../core/dist/runtime/controllers/board/index.js
+import { randomUUID as randomUUID4 } from "node:crypto";
+
+// ../../core/dist/runtime/controllers/board/types.js
+function working(board) {
+  return board.members.some((m2) => m2.id !== "main" && (m2.phase === "running" || m2.phase === "queued"));
+}
+
+// ../../core/dist/runtime/controllers/board/heartbeat.js
+var interval = 10 * 6e4;
+function at2(value) {
+  return value ? Date.parse(value) : 0;
+}
+var HeartbeatController = class {
+  reconcile(board, now) {
+    const messages = [];
+    for (const m2 of board.members) {
+      if (m2.id === "main" || m2.phase !== "running" || !m2.busySince || m2.reminderPending)
+        continue;
+      const baseline = Math.max(at2(m2.busySince), at2(m2.lastProgressAt), at2(m2.lastReminderAt), m2.reminderDeliveredAt ?? 0);
+      if (now - baseline >= interval)
+        messages.push({
+          receivers: [m2.id],
+          delivery: "reminder",
+          content: "Playbook heartbeat: check your assignment. Use post_message with kind progress for updates. Ask the member who can resolve a blocker, or ask main for help."
+        });
+    }
+    return messages;
+  }
+};
+var LeaderHeartbeatController = class {
+  reconcile(board, now) {
+    if (!working(board))
+      return [];
+    const main = board.members.find((m2) => m2.id === "main");
+    if (!main?.joinedAt || main.phase === "faulted")
+      return [];
+    const baseline = Math.max(at2(main.joinedAt), at2(main.reviewedAt), at2(main.lastReminderAt));
+    if (now - baseline < interval)
+      return [];
+    return [
+      {
+        receivers: ["main"],
+        delivery: "reminder",
+        content: "Playbook heartbeat: review open goals, members and their progress. Check questions and missing updates. Act only where needed."
+      }
+    ];
+  }
+};
+
+// ../../core/dist/runtime/controllers/board/idle.js
+var IdleController = class {
+  active = false;
+  reconcile(board) {
+    const wasActive = this.active;
+    this.active = working(board);
+    if (this.active || !wasActive)
+      return [];
+    const blocked = board.members.some((m2) => m2.phase === "faulted");
+    const content = blocked ? "No runnable work remains. Check read_members for blocked members and verify prior effects." : "All members are idle. Check read_members and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.";
+    const goals = board.goals.length;
+    return [
+      {
+        receivers: ["main"],
+        content: goals ? content + " Open goals: " + goals + "." : content,
+        unlessNotified: true
+      }
+    ];
+  }
+};
+
+// ../../core/dist/runtime/controllers/board/loop.js
+var windowMs = 5 * 6e4;
+var cooldown = 10 * 6e4;
+var threshold = 8;
+var LoopController = class {
+  exchanges = /* @__PURE__ */ new Map();
+  reconcile(board, now) {
+    const alerts = [];
+    for (const [key, exchange] of this.exchanges) {
+      exchange.turns = exchange.turns.filter((t) => now - t.time <= windowMs);
+      if (!exchange.turns.length && exchange.quietUntil <= now)
+        this.exchanges.delete(key);
+    }
+    for (const { message, subscribers } of board.messages.published) {
+      const { sender, task, receivers, id } = message;
+      if (sender === "main") {
+        if (receivers.length >= 2) {
+          for (const [key, exchange] of this.exchanges) {
+            if (exchange.task === task && exchange.pair.every((peer) => receivers.includes(peer)))
+              this.exchanges.delete(key);
+          }
+        }
+        continue;
+      }
+      for (const peer of subscribers) {
+        if (peer === "main" || peer === sender)
+          continue;
+        const pair = [sender, peer].sort();
+        const key = JSON.stringify([task, ...pair]);
+        let exchange = this.exchanges.get(key);
+        if (!exchange) {
+          exchange = { task, pair, turns: [], quietUntil: 0 };
+          this.exchanges.set(key, exchange);
+        }
+        const turns = exchange.turns;
+        if (turns.at(-1)?.sender === sender)
+          turns.pop();
+        turns.push({ sender, time: now, id });
+        if (turns.length < threshold)
+          continue;
+        const suppressed = now < exchange.quietUntil;
+        alerts.push({
+          receivers: ["main"],
+          task,
+          references: turns.map((t) => t.id),
+          content: `${pair.join(" and ")} exchanged ${threshold} alternating messages in ${windowMs / 6e4} minutes. Check the cited posts for disagreement. If needed, send both members a decision on this task.`,
+          suppressed: suppressed ? "cooldown" : void 0
+        });
+        if (!suppressed)
+          exchange.quietUntil = now + cooldown;
+        turns.length = 0;
+      }
+    }
+    return alerts;
+  }
+};
+
+// ../../core/dist/runtime/controllers/board/silence.js
+var SilenceController = class {
+  reported = /* @__PURE__ */ new Map();
+  reconcile(board) {
+    const messages = [];
+    for (const m2 of board.members) {
+      if (m2.id === "main" || m2.phase !== "running")
+        continue;
+      const condition2 = m2.conditions.find((c) => c.type === "Responsive");
+      if (condition2?.reason !== "NoRecentActivity" || this.reported.get(m2.id) === condition2.lastTransitionTime)
+        continue;
+      this.reported.set(m2.id, condition2.lastTransitionTime);
+      messages.push({
+        receivers: ["main"],
+        content: m2.id + " has had no observed backend activity for ten minutes. Check read_members and prior effects before intervening."
+      });
+    }
+    return messages;
+  }
+};
+
+// ../../core/dist/runtime/controllers/board/index.js
+var builtins = [
+  { name: "heartbeat", triggers: ["tick"], create: () => new HeartbeatController() },
+  { name: "leader-heartbeat", triggers: ["tick"], create: () => new LeaderHeartbeatController() },
+  { name: "silence", triggers: ["tick"], create: () => new SilenceController() },
+  { name: "idle", triggers: ["member.changed"], create: () => new IdleController() },
+  { name: "loop", triggers: ["message.published"], create: () => new LoopController() }
+];
+var BoardControllers = class {
+  view;
+  deliver;
+  record;
+  log;
+  instances = /* @__PURE__ */ new Map();
+  pending = new Fifo();
+  alerted = false;
+  scheduled = false;
+  closed = false;
+  constructor(registrations, view, deliver, record, log) {
+    this.view = view;
+    this.deliver = deliver;
+    this.record = record;
+    this.log = log;
+    for (const registration of registrations) {
+      try {
+        this.instances.set(registration, registration.create());
+      } catch (error) {
+        this.failed(registration.name, error);
+      }
+    }
+  }
+  failed(source, error) {
+    const reason = error instanceof Error ? error.name : "unknown";
+    this.record({ type: "controller.failed", source, reason });
+    this.log("controller failed", source + " " + reason);
+  }
+  notified() {
+    this.alerted = true;
+    this.schedule();
+  }
+  change(change, post) {
+    if (this.closed)
+      return;
+    this.pending.push({ change, post });
+    this.schedule();
+  }
+  schedule() {
+    if (this.closed || this.scheduled)
+      return;
+    this.scheduled = true;
+    queueMicrotask(() => {
+      this.scheduled = false;
+      this.flush();
+    });
+  }
+  tick() {
+    if (this.closed)
+      return;
+    this.pending.push({ change: "tick" });
+    this.flush();
+  }
+  flush() {
+    if (this.closed)
+      return;
+    const notified = this.alerted;
+    this.alerted = false;
+    if (!this.pending.length)
+      return;
+    const changes = /* @__PURE__ */ new Set();
+    const published = [];
+    for (const { change, post } of this.pending.takeAll()) {
+      changes.add(change);
+      if (post)
+        published.push(Object.freeze(post));
+    }
+    Object.freeze(published);
+    const outputs = [];
+    const now = Date.now();
+    for (const [{ name: name2, triggers }, controller] of this.instances) {
+      if (triggers && !triggers.some((t) => changes.has(t)))
+        continue;
+      try {
+        for (const draft of controller.reconcile(this.view(published), now)) {
+          const { suppressed, unlessNotified, receivers, references, content, task, delivery } = draft;
+          const reason = suppressed ?? (unlessNotified && notified ? "already-notified" : void 0);
+          const meta = { source: name2, postIds: references, receivers };
+          if (reason) {
+            this.record({ type: "controller.suppressed", ...meta, reason });
+            continue;
+          }
+          const systemId = randomUUID4();
+          this.record({ type: "controller.triggered", ...meta, systemId });
+          outputs.push({
+            source: name2,
+            delivery,
+            message: {
+              kind: "message",
+              sender: `system:${name2}`,
+              systemId,
+              receivers,
+              references,
+              content,
+              task
+            }
+          });
+        }
+      } catch (error) {
+        this.failed(name2, error);
+      }
+    }
+    for (const envelope of outputs) {
+      for (const receiver of new Set(envelope.message.receivers)) {
+        try {
+          this.deliver(envelope, receiver);
+        } catch (error) {
+          this.failed(envelope.source, error);
+        }
+      }
+    }
+  }
+  close() {
+    this.closed = true;
+    this.instances.clear();
+    this.pending.takeAll();
+  }
+};
+
+// ../../core/dist/runtime/board-manager.js
+var BoardManager = class {
+  scope;
+  live = /* @__PURE__ */ new Map();
+  timer;
+  registrations = [...builtins];
+  register(controller) {
+    if (this.live.size)
+      throw new Error("Register controllers before opening Boards");
+    if (this.registrations.some((c) => c.name === controller.name))
+      throw new Error("Duplicate Board controller " + controller.name);
+    this.registrations.push(controller);
+  }
+  controllers() {
+    return this.registrations.values();
+  }
+  constructor(scope) {
+    this.scope = scope;
+  }
+  get(name2) {
+    return this.live.get(name2);
+  }
+  values() {
+    return this.live.values();
+  }
+  names() {
+    const saved = this.scope ? listBoards(this.scope.harness, this.scope.session) : [];
+    return [.../* @__PURE__ */ new Set([...this.live.keys(), ...saved.map((b2) => b2.playbook)])];
+  }
+  snapshot(name2) {
+    if (this.scope)
+      return readBoardState(this.scope, name2);
+  }
+  add(binding) {
+    this.live.set(binding.playbook.name, binding);
+    if (this.timer)
+      return;
+    this.timer = setInterval(() => {
+      for (const board of this.live.values())
+        board.tick();
+    }, 3e4);
+    this.timer.unref?.();
+  }
+  remove(binding) {
+    if (this.get(binding.playbook.name) !== binding)
+      return;
+    this.live.delete(binding.playbook.name);
+    if (!this.live.size) {
+      clearInterval(this.timer);
+      this.timer = void 0;
+    }
+  }
+};
+
+// ../../core/dist/observation/events.js
+import { createHash as createHash2 } from "node:crypto";
+function activationEvent(playbook, codexHomeId) {
+  const roles = [playbook.leader, ...playbook.roles.values()];
+  const definition2 = roles.map(({ id, description, instructions, skills, watch, config }) => ({
+    id,
+    description,
+    instructions,
+    skills,
+    watch,
+    config
+  }));
+  const specHash = createHash2("sha256").update(JSON.stringify([playbook.authority, definition2])).update(JSON.stringify(playbook.config)).digest("hex");
+  return {
+    type: "playbook.activated",
+    codexHomeId,
+    playbook: playbook.name,
+    specHash,
+    files: playbook.files.map(({ path: path2, source, layer }) => ({ path: path2, source, layer })),
+    maxMembers: playbook.config.maxMembers,
+    roles: roles.map(({ id, watch, config }) => ({
+      id: id === "leader" ? "main" : id,
+      watch,
+      ...config
+    }))
+  };
+}
+
 // ../../core/dist/runtime/index.js
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID as randomUUID5 } from "node:crypto";
@@ -3103,10 +3405,13 @@ var Board = class {
   get currentGoal() {
     return this.openGoals[0]?.text;
   }
+  goalSnapshot() {
+    return structuredClone(this.openGoals);
+  }
   goals(id) {
     this.role(id);
     this.record({ type: "board.read", role: id, via: "goals", postIds: [] });
-    return structuredClone(this.openGoals);
+    return this.goalSnapshot();
   }
   /** @spec Goal order records what was added, without inferring which goals still apply.
    * @case id=coexisting-goals,desc=`Leader adds a second goal`,expect=`both remain visible without waking anyone`
@@ -3193,9 +3498,11 @@ var Board = class {
 var BoardBinding = class {
   playbook;
   host;
+  boards;
   id = randomUUID5();
   board;
   roster;
+  controllers;
   get main() {
     return this.roster.main;
   }
@@ -3215,15 +3522,26 @@ var BoardBinding = class {
     return this.roster.subscriptions(id);
   }
   store;
-  constructor(playbook, goal, host, scope, directory2 = new MemberManager()) {
+  constructor(playbook, goal, host, scope, directory2 = new MemberManager(), boards = new BoardManager()) {
     this.playbook = playbook;
     this.host = host;
+    this.boards = boards;
     if (goal !== void 0)
       required(goal, "goal");
     const joinedAt = (/* @__PURE__ */ new Date()).toISOString();
     this.store = new BoardStore(scope, playbook.name, this.id);
+    this.controllers = new BoardControllers(boards.controllers(), (published) => ({
+      name: playbook.name,
+      goals: this.board.goalSnapshot(),
+      members: this.roster.observations(),
+      messages: {
+        published,
+        list: (options) => this.store.list(options),
+        read: (id) => this.store.read(id)
+      }
+    }), (envelope, receiver) => this.roster.get(receiver).system(envelope), (event) => this.record(event), (event, detail) => host.log(event, playbook.name + " " + detail));
     directory2.register(playbook);
-    this.roster = new Roster(directory2, playbook, joinedAt, this.store, host, (event, time) => this.record(event, time), () => this.store.save(this.roster.list()), (m2, action, time, detail) => this.operation(m2, "members", action, detail, time));
+    this.roster = new Roster(directory2, playbook, joinedAt, this.store, host, this.controllers, (event, time) => this.record(event, time), () => this.store.save(this.roster.list()), (m2, action, time, detail) => this.operation(m2, "members", action, detail, time));
     this.board = new Board(playbook, this.store, (id) => this.role(id), () => this.roster.list(), this.roster, (event, time = (/* @__PURE__ */ new Date()).toISOString(), detail) => {
       const m2 = this.roster.get(event.role);
       m2.onBoard(event, time);
@@ -3242,6 +3560,13 @@ var BoardBinding = class {
           this.operation(m2, zone, zone === "messages" ? event.via : "read", zone === "messages" ? { postIds: event.postIds } : void 0, time);
         }
       }
+      if (event.type === "board.published" && event.input) {
+        this.controllers.change("message.published", {
+          message: event.input,
+          subscribers: Object.freeze([...event.subscribers])
+        });
+      } else if (event.type === "board.goal_added" || event.type === "board.goal_completed")
+        this.controllers.change("goal.changed");
       this.record(event, time);
     });
     try {
@@ -3257,11 +3582,22 @@ var BoardBinding = class {
           this.board.addGoal("main", goal);
       }
     } catch (error) {
+      this.controllers.close();
       void this.roster.close();
       this.store.close();
       throw error;
     }
-    this.roster.start();
+    boards.add(this);
+  }
+  tick() {
+    if (this.closed)
+      return;
+    try {
+      this.roster.checkActivity(Date.now());
+      this.controllers.tick();
+    } catch (error) {
+      this.host.log("board tick failed", this.playbook.name + " " + String(error));
+    }
   }
   operation(m2, zone, action, detail, time = (/* @__PURE__ */ new Date()).toISOString()) {
     this.store.save(this.roster.list(), {
@@ -3436,38 +3772,16 @@ var BoardBinding = class {
   close(reason = "exit") {
     if (this.closing)
       return this.closing;
-    this.record({ type: "playbook.closed", reason });
+    this.boards.remove(this);
+    this.controllers.close();
     this.closing = this.roster.close();
+    this.record({ type: "playbook.closed", reason });
     this.store.close();
     return this.closing;
   }
 };
 
 // ../../core/dist/runtime/teamwork.js
-var BoardManager = class {
-  scope;
-  live = /* @__PURE__ */ new Map();
-  constructor(scope) {
-    this.scope = scope;
-  }
-  get(name2) {
-    return this.live.get(name2);
-  }
-  values() {
-    return this.live.values();
-  }
-  names() {
-    const saved = this.scope ? listBoards(this.scope.harness, this.scope.session) : [];
-    return [.../* @__PURE__ */ new Set([...this.live.keys(), ...saved.map((b2) => b2.playbook)])];
-  }
-  snapshot(name2) {
-    if (this.scope)
-      return readBoardState(this.scope, name2);
-  }
-  add(binding) {
-    this.live.set(binding.playbook.name, binding);
-  }
-};
 var Teamwork = class {
   clients;
   main;
@@ -3490,9 +3804,7 @@ var Teamwork = class {
     const existing = this.boards.get(playbook.name);
     if (existing)
       return existing;
-    const binding = new BoardBinding(playbook, goal, { ...host, clients: this.clients, main: this.main }, this.scope, this.members);
-    this.boards.add(binding);
-    return binding;
+    return new BoardBinding(playbook, goal, { ...host, clients: this.clients, main: this.main }, this.scope, this.members, this.boards);
   }
   wait(signal, seconds) {
     if (this.closed)
@@ -3551,10 +3863,10 @@ function guidance({ run, id }, skills) {
     leader && `Open goal limit: maxGoals=${run.board.maxGoals}.`,
     maxMembers !== void 0 && `Playbook maxMembers=${maxMembers} across all roles, excluding the Leader. Direct messages and watch wakeups share this limit.`,
     [
-      "Spec 0.4. Use read_goals, read_members and read_messages. Search by task, sender, receiver, topic or query. Each delivered JSON line is a full Board message. Use read_messages({ids:[...]}) only for missing context or clipped content. Verify prior effects on reentry.",
+      'Spec 0.4. Use read_goals, read_members and read_messages. Search by task, sender, receiver, topic or query. Board messages carry the original sender and content. Runtime reminders have kind "message" and a sender starting with "system:". Address follow-ups to members. Never use a systemId as replyTo. Use read_messages({ids:[...]}) for cited references, missing context or clipped content. Verify prior effects on reentry.',
       "Use post_message({content,receivers,task,topic,replyTo}) for shared work. Only content is required for a normal message. Set kind to question for questions or answer with replyTo for answers. A reply defaults to the original sender and task. For a running member, address a correction directly with the same task. The backend can deliver it during this turn or queue it automatically. A watched topic also notifies the matching roles. All members can read all messages. For a quiet update use kind progress without topic, receivers or replyTo.",
       "Verify the sender, task and prior effects, then share results and finish. On a heartbeat, check for missed work without repeating completed effects. Preserve task labels.",
-      leader ? 'When a defined role matches and delegation is available, delegate even simple edits and focus on coordination. Use post_message with a role ID for automatic assignment or a named address such as ["developer@api"]. Only main can start named members. Queue work for a suitable busy member. Let members coordinate directly. Avoid relaying or duplicating work already routed by a watched topic. Handle escalations and verify evidence against the goal. Use write_goal with action add or complete and read_members for results. If no role matches or delegation is unavailable, do the work yourself as Leader within your permissions and explain the constraint. Check prior effects before taking over interrupted work. Your own work cannot satisfy an independent check. Preserve approvals. Review skipped wakeups before assigning new work. Teamwork starts or resumes members automatically. Continue independent work. When only required feedback remains, call wait_updates without polling. Process updated notices, reassess on timeout, end this turn on yield, and verify results on idle. Report optional work still pending.' : "Use read_members to find the responsible role by description. Send to a role ID even before assignment, an existing member ID or an exact watched topic. Main is notified if a direct post is rejected for a missing role or capacity limit. Use replyTo to return answers directly to the requester. Escalate unresolved conflicts, scope or authorization decisions to main. Yield when blocked. Do not poll.",
+      leader ? 'When a defined role matches and delegation is available, delegate even simple edits and focus on coordination. Use post_message with a role ID for automatic assignment or a named address such as ["developer@api"]. Only main can start named members. Queue work for a suitable busy member. Let members coordinate directly. Avoid relaying or duplicating work already routed by a watched topic. Handle escalations and verify evidence against the goal. Use write_goal with action add or complete and read_members for results. If no role matches or delegation is unavailable, do the work yourself as Leader within your permissions and explain the constraint. Check prior effects before taking over interrupted work. Your own work cannot satisfy an independent check. Preserve approvals. On a loop advisory, check the cited exchange. Delivery continues. Send any decision directly to both members on the same task. Teamwork starts or resumes members automatically. Continue independent work. When only required feedback remains, call wait_updates without polling. Process updated notices, reassess on timeout, end this turn on yield, and verify results on idle. Report optional work still pending.' : "Use read_members to find the responsible role by description. Send to a role ID even before assignment, an existing member ID or an exact watched topic. Main is notified if a direct post is rejected for a missing role or capacity limit. Use replyTo to return answers directly to the requester. Escalate unresolved conflicts, scope or authorization decisions to main. Yield when blocked. Do not poll.",
       ...leader ? summary : []
     ].join("\n"),
     subscriptions.length && "Board wakeups: " + subscriptions.join(", "),
