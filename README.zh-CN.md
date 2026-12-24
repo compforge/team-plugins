@@ -22,10 +22,21 @@
 
 准备已登录、支持插件和 App Server 动态工具的 Codex CLI（已验证 0.180.0）。插件需要在 PATH 中找到 Node.js 24 和 `codex`。
 
+**首次安装**时，使用 GitHub 仓库地址 `compforge/teamwork`。
+
 ```sh
 codex plugin marketplace add compforge/teamwork
 codex plugin add teamwork@teamwork
 ```
+
+**升级**时，使用已注册的市场名 `teamwork`。第一条命令刷新 Git 市场和已安装的插件，第二条命令的 `VERSION` 列显示本机版本。
+
+```sh
+codex plugin marketplace upgrade teamwork
+codex plugin list -m teamwork
+```
+
+安装或升级后重启 Codex。如果提示 `not configured as a Git marketplace`，运行 `codex plugin marketplace list` 核对市场名和来源。[从源码构建](#从源码构建)的本地市场有单独的更新步骤。
 
 默认成员通过 Codex App Server 执行，使用本机 CLI 的登录和沙箱配置。支持只读和工作区写入，交互式审批请求会被拒绝。请先检查工作区权限。
 
@@ -104,8 +115,20 @@ pnpm build
 pnpm teamwork validate ./examples/patch-review
 ```
 
-- Codex 本地市场使用 `codex plugin marketplace add "$PWD/dist/codex"`，然后执行 `codex plugin add teamwork@teamwork`。
-- DSH 从现有开发 profile 安装，执行 `dsh plugin --profile <profile> add ./plugins/dsh`。源码更新后重新构建并重启宿主。
+### Codex 本地市场
+
+本地市场和 Git 市场都叫 `teamwork`。切换来源时，先运行一次 `codex plugin marketplace remove teamwork` 移除原注册。使用本地构建时，在仓库根目录执行以下命令。
+
+```sh
+codex plugin marketplace add "$PWD/dist/codex"
+codex plugin add teamwork@teamwork
+```
+
+本地市场不支持 `marketplace upgrade`。源码变更后，运行 `pnpm build`，再次执行 `codex plugin add teamwork@teamwork` 并重启 Codex。要恢复接收正式版本，移除本地市场注册，再按 [Git 市场首次安装](#codex) 操作。
+
+### DSH 本地插件
+
+从现有开发 profile 安装，执行 `dsh plugin --profile <profile> add ./plugins/dsh`。源码更新后重新构建并重启宿主。
 
 ## 延伸阅读
 

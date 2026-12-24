@@ -1,0 +1,74 @@
+name: Codex plugin distribution
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-distribution-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    outputs:
+      ready: ${{ steps.stage.outputs.ready }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the package manager
+        run: |
+          manager=$(node -p 'require("./package.json").packageManager')
+          npm install --prefix "$RUNNER_TEMP/cli" "$manager"
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: pnpm --filter teamwork --filter '@compforge/teamwork-cli...' --filter '@compforge/teamwork-codex...' install --frozen-lockfile
+      - run: make verify-codex
+      - name: Verify the Codex marketplace and stage new versions
+        id: stage
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            node scripts/distribution.mjs codex "$RUNNER_TEMP/distribution"
+            if test -f "$RUNNER_TEMP/distribution/release.bundle"; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            node scripts/distribution.mjs codex
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.stage.outputs.ready == 'true'
+        with:
+          name: codex-distribution
+          path: ${{ runner.temp }}/distribution/release.bundle
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: verify
+    if: needs.verify.outputs.ready == 'true' && github.repository == 'compforge/teamwork' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: codex-distribution
+          path: ${{ runner.temp }}
+      - name: Publish the verified Codex plugin
+        run: |
+          git fetch --no-tags "$RUNNER_TEMP/release.bundle" refs/heads/dist-codex:refs/heads/dist-codex
+          git push origin refs/heads/dist-codex

@@ -14,6 +14,14 @@ function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 }
 
+// Each plugin stages only its own release history in an empty, disposable repository.
+function init(directory) {
+  const run = (...args) => git(directory, ...args)
+  run('init', '-q', '-b', 'staging')
+  run('config', 'user.name', 'github-actions[bot]')
+  run('config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com')
+}
+
 // The install root contains only built runtime files. Never ship workspace references or build hooks.
 function commitFiles(directory, branch, files, history, message) {
   const run = (...args) => git(directory, ...args)
@@ -30,6 +38,7 @@ function commitFiles(directory, branch, files, history, message) {
 }
 
 export function stageCodex(directory, root, source, history, ref = 'refs/heads/dist-codex') {
+  init(directory)
   const manifest = 'plugins/teamwork/.codex-plugin/plugin.json'
   const { version } = JSON.parse(readFileSync(join(root, manifest), 'utf8'))
   if (history) {
@@ -58,8 +67,8 @@ export function stageCodex(directory, root, source, history, ref = 'refs/heads/d
   )
 }
 
-// Use a disposable Git repository. No release operation changes the source checkout.
-export function stage(directory, plugin, source, history, refs = 'refs/heads') {
+export function stageDsh(directory, plugin, source, history, refs = 'refs/heads') {
+  init(directory)
   const pkg = JSON.parse(readFileSync(join(plugin, 'package.json'), 'utf8'))
   const { name, version, description, type, main, dsh, engines, dependencies, peerDependencies } = pkg
   const manifest = {
@@ -77,9 +86,6 @@ export function stage(directory, plugin, source, history, refs = 'refs/heads') {
     gitHead: source,
   }
   const run = (...args) => git(directory, ...args)
-  run('init', '-q', '-b', 'staging')
-  run('config', 'user.name', 'github-actions[bot]')
-  run('config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com')
   let previous = []
   if (history) {
     run(
@@ -96,7 +102,6 @@ export function stage(directory, plugin, source, history, refs = 'refs/heads') {
       throw new Error('Distribution branch and market index disagree')
     const latest = current.versions[0].version
     if (version === latest) {
-      console.log('Already distributed ' + version + '. Keeping existing commits.')
       return saved
     }
     if (!semver.gt(version, latest)) throw new Error('Expected a newer plugin version than ' + latest)
@@ -141,31 +146,38 @@ export function stage(directory, plugin, source, history, refs = 'refs/heads') {
   return index
 }
 
-if (import.meta.main) {
-  const output = process.argv[2]
+/**
+ * @spec Each host owns its release refs. A retry of an existing version publishes nothing.
+ * @case id=codex-only,desc=DSH is unchanged,expect=Codex stages without a DSH installation or smoke test
+ * @link AGENTS.md#开发验证与发布
+ */
+function distribute(host, output) {
+  if (host !== 'codex' && host !== 'dsh') throw new Error('Expected codex or dsh')
   const dir = mkdtempSync(join(tmpdir(), 'teamwork-git-'))
   try {
-    const refs = git(
-      '.',
-      'for-each-ref',
-      '--format=%(refname)',
-      'refs/remotes/origin/dist-dsh',
-      'refs/remotes/origin/gh-pages',
-    )
-    const history = output && refs ? resolve('.') : undefined
+    const branches = host === 'codex' ? ['dist-codex'] : ['dist-dsh', 'gh-pages']
+    const remote = 'refs/remotes/origin'
+    const refs = branches.map((branch) => remote + '/' + branch)
+    const history =
+      output && git('.', 'for-each-ref', '--format=%(refname)', ...refs) ? resolve('.') : undefined
     const source = git('.', 'rev-parse', 'HEAD')
-    stage(dir, 'plugins/dsh', source, history, 'refs/remotes/origin')
-    const ref = 'refs/remotes/origin/dist-codex'
-    const codexHistory =
-      output && git('.', 'for-each-ref', '--format=%(refname)', ref) ? resolve('.') : undefined
-    console.log('Codex marketplace', stageCodex(dir, 'dist/codex', source, codexHistory, ref))
-    git(dir, 'symbolic-ref', 'HEAD', 'refs/heads/dist-dsh')
-    const sha = git(dir, 'rev-parse', 'dist-dsh')
-    execFileSync(
-      process.execPath,
-      ['plugins/dsh/test/smoke.mjs', 'git+' + pathToFileURL(dir).href + '#' + sha],
-      { stdio: 'inherit' },
-    )
+    if (host === 'codex') stageCodex(dir, 'dist/codex', source, history, refs[0])
+    else stageDsh(dir, 'plugins/dsh', source, history, remote)
+
+    const sha = git(dir, 'rev-parse', branches[0])
+    if (history && sha === git('.', 'rev-parse', refs[0])) {
+      console.log(host, 'already published at', sha)
+      return
+    }
+    console.log('Staged', host, sha, 'from', source)
+    if (host === 'dsh') {
+      git(dir, 'symbolic-ref', 'HEAD', 'refs/heads/dist-dsh')
+      execFileSync(
+        process.execPath,
+        ['plugins/dsh/test/smoke.mjs', 'git+' + pathToFileURL(dir).href + '#' + sha],
+        { stdio: 'inherit' },
+      )
+    }
     if (output) {
       mkdirSync(output, { recursive: true })
       git(
@@ -173,12 +185,12 @@ if (import.meta.main) {
         'bundle',
         'create',
         resolve(output, 'release.bundle'),
-        'refs/heads/dist-dsh',
-        'refs/heads/gh-pages',
-        'refs/heads/dist-codex',
+        ...branches.map((b) => 'refs/heads/' + b),
       )
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+if (import.meta.main) distribute(process.argv[2], process.argv[3])

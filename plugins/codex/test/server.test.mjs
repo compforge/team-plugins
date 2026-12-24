@@ -75,7 +75,12 @@ async function connect(t, id = 'first', acp = false, mode = 'full', existingHome
     writeFileSync(
       join(cwd, '.teamwork/config.json'),
       JSON.stringify({
-        harnesses: { script: [process.execPath, fileURLToPath(new URL('member.mjs', import.meta.url))] },
+        harnesses: {
+          script: [
+            process.execPath,
+            fileURLToPath(new URL('../../acp/test/member.mjs', import.meta.url)),
+          ],
+        },
         roles: {
           'patch-review/developer': { harness: 'script' },
           'patch-review/reviewer': { harness: 'script' },
@@ -480,7 +485,7 @@ test(
           codex: ['unused-on-codex'],
           external: [
             process.execPath,
-            fileURLToPath(new URL('member.mjs', import.meta.url)),
+            fileURLToPath(new URL('../../acp/test/member.mjs', import.meta.url)),
             '--expect-quick',
           ],
         },
@@ -671,7 +676,7 @@ test('Codex 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t)
   const { call, initialGoal } = await connect(t, 'leader', true)
   const config = join(initialGoal.cwd, '.teamwork/config.json')
   const host = JSON.parse(readFileSync(config, 'utf8'))
-  host.harnesses.script[1] = fileURLToPath(new URL('../../dsh/test/acp-fixture.mjs', import.meta.url))
+  host.harnesses.script[1] = fileURLToPath(new URL('../../acp/test/acp-fixture.mjs', import.meta.url))
   writeFileSync(config, JSON.stringify(host))
   await call('write_goal', initialGoal)
   await call('post_message', { receivers: ['developer'], kind: 'question', content: 'inspect' })

@@ -1,4 +1,4 @@
-name: Plugin distribution
+name: DSH plugin distribution
 
 on:
   pull_request:
@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   verify:
+    outputs:
+      ready: ${{ steps.stage.outputs.ready }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -33,18 +35,21 @@ jobs:
           version=$(node -p 'require("./plugins/dsh/package.json").engines.dsh')
           npm install --prefix "$RUNNER_TEMP/cli" "$manager" "@deepseek-ai/dsh@$version"
           echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
-      - run: pnpm install --frozen-lockfile
-      - run: make lint
-      - run: make test
-      - name: Install the built plugin from Git and run a headless review
+      - run: pnpm --filter teamwork --filter '@compforge/teamwork-cli...' --filter '@compforge/dsh-teamwork...' install --frozen-lockfile
+      - run: make verify-dsh
+      - name: Verify the DSH Git package and stage new versions
+        id: stage
         run: |
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            node scripts/distribution.mjs "$RUNNER_TEMP/distribution"
+            node scripts/distribution.mjs dsh "$RUNNER_TEMP/distribution"
+            if test -f "$RUNNER_TEMP/distribution/release.bundle"; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+            fi
           else
-            node scripts/distribution.mjs
+            node scripts/distribution.mjs dsh
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.ref == 'refs/heads/main'
+        if: steps.stage.outputs.ready == 'true'
         with:
           name: dsh-distribution
           path: ${{ runner.temp }}/distribution/release.bundle
@@ -53,7 +58,7 @@ jobs:
 
   publish:
     needs: verify
-    if: github.repository == 'compforge/teamwork' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: needs.verify.outputs.ready == 'true' && github.repository == 'compforge/teamwork' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -68,9 +73,8 @@ jobs:
         run: |
           git fetch --no-tags "$RUNNER_TEMP/release.bundle" \
             refs/heads/dist-dsh:refs/heads/dist-dsh \
-            refs/heads/dist-codex:refs/heads/dist-codex \
             refs/heads/gh-pages:refs/heads/gh-pages
-          git push --atomic origin refs/heads/dist-dsh refs/heads/dist-codex refs/heads/gh-pages
+          git push --atomic origin refs/heads/dist-dsh refs/heads/gh-pages
           mkdir "$RUNNER_TEMP/site"
           git show gh-pages:index.json > "$RUNNER_TEMP/site/index.json"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4

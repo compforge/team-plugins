@@ -590,7 +590,11 @@ test('Leader sees a failure when an external adapter skips MCP setup', { timeout
   const { leader, model, settle, ids } = await fixture(
     t,
     (req) => (req.turn <= 2 ? reviewScript(req) : undefined),
-    [process.execPath, fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), '--no-mcp'],
+    [
+      process.execPath,
+      fileURLToPath(new URL('../../acp/test/acp-fixture.mjs', import.meta.url)),
+      '--no-mcp',
+    ],
   )
   prompt(leader, 'Use patch-review')
   await settle()
@@ -678,7 +682,7 @@ test('DSH steers a later turn in the same ACP session', { timeout: 20000 }, asyn
       if (text.includes('ready for steer') && !text.includes('use UTC'))
         return call('post_message', { receivers: ['developer'], task: 'csv', content: 'use UTC' })
     },
-    [process.execPath, fileURLToPath(new URL('../../codex/test/member.mjs', import.meta.url))],
+    [process.execPath, fileURLToPath(new URL('../../acp/test/member.mjs', import.meta.url))],
   )
   prompt(leader, 'Use patch-review')
   await settle()
@@ -697,7 +701,7 @@ test(
   async (t) => {
     const { leader, model, ids, settle } = await fixture(t, reviewScript, [
       process.execPath,
-      fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+      fileURLToPath(new URL('../../acp/test/acp-fixture.mjs', import.meta.url)),
     ])
     prompt(leader, 'Use patch-review')
     await settle()
@@ -736,7 +740,7 @@ test('Leader can retry after an ACP handshake failure', { timeout: 20000 }, asyn
     },
     [
       process.execPath,
-      fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+      fileURLToPath(new URL('../../acp/test/acp-fixture.mjs', import.meta.url)),
       join(dir, 'attempt'),
     ],
   )
@@ -784,7 +788,7 @@ test(
 test('DSH 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t) => {
   const { leader, ctx, settle, tools } = await fixture(t, () => {}, [
     process.execPath,
-    fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+    fileURLToPath(new URL('../../acp/test/acp-fixture.mjs', import.meta.url)),
   ])
   const invoke = async (name, args = {}) =>
     JSON.parse(
