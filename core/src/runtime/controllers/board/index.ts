@@ -36,7 +36,7 @@ export class BoardControllers {
   constructor(
     registrations: Iterable<ControllerRegistration>,
     private readonly view: (published: readonly Publication[]) => ReadonlyBoard,
-    private readonly deliver: (message: Envelope, receiver: string) => void,
+    private readonly deliver: (envelope: Envelope, receiver: string) => void,
     private readonly record: (event: Observation) => void,
     private readonly log: (event: string, detail: string) => void,
   ) {
@@ -93,30 +93,40 @@ export class BoardControllers {
     for (const [{ name, triggers }, controller] of this.instances) {
       if (triggers && !triggers.some((t) => changes.has(t))) continue
       try {
-        for (const { suppressed, unlessNotified, ...draft } of controller.reconcile(
-          this.view(published),
-          now,
-        )) {
+        for (const draft of controller.reconcile(this.view(published), now)) {
+          const { suppressed, unlessNotified, receivers, references, content, task, delivery } = draft
           const reason = suppressed ?? (unlessNotified && notified ? 'already-notified' : undefined)
-          const meta = { source: name, postIds: draft.references, receivers: draft.receivers }
+          const meta = { source: name, postIds: references, receivers }
           if (reason) {
             this.record({ type: 'controller.suppressed', ...meta, reason })
             continue
           }
-          const message: Envelope = { ...draft, kind: 'system', source: name, systemId: randomUUID() }
-          this.record({ type: 'controller.triggered', ...meta, systemId: message.systemId })
-          outputs.push(message)
+          const systemId = randomUUID()
+          this.record({ type: 'controller.triggered', ...meta, systemId })
+          outputs.push({
+            source: name,
+            delivery,
+            message: {
+              kind: 'message',
+              sender: `system:${name}`,
+              systemId,
+              receivers,
+              references,
+              content,
+              task,
+            },
+          })
         }
       } catch (error) {
         this.failed(name, error)
       }
     }
-    for (const message of outputs) {
-      for (const receiver of new Set(message.receivers)) {
+    for (const envelope of outputs) {
+      for (const receiver of new Set(envelope.message.receivers)) {
         try {
-          this.deliver(message, receiver)
+          this.deliver(envelope, receiver)
         } catch (error) {
-          this.failed(message.source, error)
+          this.failed(envelope.source, error)
         }
       }
     }

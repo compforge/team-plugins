@@ -1,4 +1,4 @@
-import type { SystemMessage } from '../system.js'
+import type { Envelope, SystemMessage } from '../system.js'
 import type { BoardMember, Goal } from '../../../board/index.js'
 import type { Message } from '../../../board/message.js'
 import type { BoardStore } from '../../../board/store.js'
@@ -27,8 +27,9 @@ export interface ReadonlyBoard {
   }
 }
 
-// The runtime stamps kind and source. A suppressed recommendation is only journaled.
-export type Recommendation = Omit<SystemMessage, 'kind' | 'source'> & {
+// The runtime assigns the sender and message identity from the registration.
+export type Recommendation = Omit<SystemMessage, 'kind' | 'sender' | 'systemId'> & {
+  delivery?: Envelope['delivery']
   suppressed?: 'cooldown'
   unlessNotified?: boolean
 }

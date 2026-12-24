@@ -49,11 +49,13 @@ satisfy an independent check.
   On yield, end the turn and let the host notify you. Avoid short polls
   and parallel waits. Ending a Codex turn requires new input to resume.
 - Check read_members for results, failures and pending work. Use read_messages
-  for missing context or full evidence by ID. On a heartbeat, review progress.
-  On a loop advisory, inspect the cited posts. Delivery continues. If a decision
-  is needed, send it directly to both members on the same task. Check prior effects before any
+  for missing context or full evidence by ID. Check prior effects before any
   reassignment. A faulted member may still be executing. Confirm it stopped
   before assigning overlapping work.
+- A sender prefixed with `system:` identifies a runtime reminder. Address
+  follow-ups to members. On a heartbeat, review progress. For `system:loop`,
+  inspect the cited posts. Delivery continues. If a decision is needed,
+  send it directly to both members on the same task.
 - On resume, use playbook_list with cwd, then read_goals and read_members.
   Both reads cover all teams by default. Pass playbook to focus on one.
   Collect pending notices with wait_updates({seconds:0}) on a new turn.

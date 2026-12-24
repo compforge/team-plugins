@@ -22,7 +22,7 @@ export function guidance({ run, id }: Seat, skills: string) {
     maxMembers !== undefined &&
       `Playbook maxMembers=${maxMembers} across all roles, excluding the Leader. Direct messages and watch wakeups share this limit.`,
     [
-      'Spec 0.4. Use read_goals, read_members and read_messages. Search by task, sender, receiver, topic or query. Board messages carry the original sender and content. Runtime reminders have kind system and source. Use read_messages({ids:[...]}) for cited references, missing context or clipped content. Verify prior effects on reentry.',
+      'Spec 0.4. Use read_goals, read_members and read_messages. Search by task, sender, receiver, topic or query. Board messages carry the original sender and content. Runtime reminders have kind "message" and a sender starting with "system:". Address follow-ups to members. Never use a systemId as replyTo. Use read_messages({ids:[...]}) for cited references, missing context or clipped content. Verify prior effects on reentry.',
       'Use post_message({content,receivers,task,topic,replyTo}) for shared work. Only content is required for a normal message. Set kind to question for questions or answer with replyTo for answers. A reply defaults to the original sender and task. For a running member, address a correction directly with the same task. The backend can deliver it during this turn or queue it automatically. A watched topic also notifies the matching roles. All members can read all messages. For a quiet update use kind progress without topic, receivers or replyTo.',
       'Verify the sender, task and prior effects, then share results and finish. On a heartbeat, check for missed work without repeating completed effects. Preserve task labels.',
       leader

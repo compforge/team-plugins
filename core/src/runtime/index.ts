@@ -80,7 +80,7 @@ export class BoardBinding {
           read: (id) => this.store.read(id),
         },
       }),
-      (message, receiver) => this.roster.get(receiver).system(message),
+      (envelope, receiver) => this.roster.get(receiver).system(envelope),
       (event) => this.record(event),
       (event, detail) => host.log(event, playbook.name + ' ' + detail),
     )

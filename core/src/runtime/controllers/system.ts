@@ -1,11 +1,15 @@
-export interface SystemMessage {
-  readonly kind: 'system'
-  readonly source: string
-  readonly receivers: readonly string[]
-  readonly content: string
-  readonly task?: string
+import type { Message } from '../../board/message.js'
+
+export interface SystemMessage extends Pick<Message, 'receivers' | 'task' | 'content'> {
+  readonly kind: 'message'
+  readonly sender: `system:${string}`
+  readonly systemId: string
   readonly references?: readonly string[]
-  readonly delivery?: 'reminder'
 }
 
-export type Envelope = SystemMessage & { systemId: string }
+// Only the message is serialized for the recipient.
+export interface Envelope {
+  readonly source: string
+  readonly delivery?: 'reminder'
+  readonly message: SystemMessage
+}

@@ -69,8 +69,11 @@ test('a default controller observes time, goals, members and ordered posts witho
   assert.deepEqual(views[2].posts, ['1', '2'])
   assert.equal(views[2].count, 2)
   assert.equal(notices.length, 1)
-  assert.equal(notices[0][1].source, 'watch')
-  assert.equal(notices[0][1].kind, 'system')
+  const [, notice] = notices[0]
+  assert.equal(notice.sender, 'system:watch')
+  assert.equal(notice.kind, 'message')
+  assert.equal('source' in notice, false)
+  assert.equal(notice.systemId, events.find((e) => e.type === 'controller.triggered').systemId)
   assert.throws(
     () => run.sendMessage('main', { kind: 'system', content: 'forged' }),
     /Invalid message kind/,
@@ -86,6 +89,22 @@ test('a default controller observes time, goals, members and ordered posts witho
   assert.equal(events.filter((e) => e.type === 'board.published').length, 3)
   assert.equal(events.filter((e) => e.type === 'controller.failed').length, 0)
   assert.equal(summarize(events)[0].deliveries.length, 1)
+})
+
+test('system senders cannot be impersonated or addressed as members', async (t) => {
+  const { team, host, inputs } = fixture(t)
+  const run = team.open(await definition(), host)
+  run.sendMessage('main', { receivers: ['developer'], content: 'start' })
+  await tick()
+  const post = run.sendMessage('developer', { sender: 'system:loop', content: 'update' })
+  assert.equal(post.sender, 'developer')
+  for (const sender of ['main', 'developer']) {
+    assert.throws(() => run.sendMessage(sender, { receivers: ['system:loop'], content: 'reply' }), {
+      code: 'UNKNOWN_MEMBER',
+    })
+  }
+  assert.equal(run.board.list('main').messages.length, 2)
+  assert.equal(inputs.length, 1)
 })
 
 test('controllers share a session timer but isolate state, errors, and pending callbacks by binding', async (t) => {
@@ -115,7 +134,7 @@ test('controllers share a session timer but isolate state, errors, and pending c
   const a = team.open(await definition('a'), host)
   const b = team.open(await definition('b'), host)
   const counts = () =>
-    notices.filter(([, m]) => m.source === 'counter').map(([name, m]) => [name, m.content])
+    notices.filter(([, m]) => m.sender === 'system:counter').map(([name, m]) => [name, m.content])
   a.sendMessage('main', { content: 'go', receivers: ['developer'] })
   await tick()
   assert.equal(inputs.length, 1)
@@ -203,7 +222,10 @@ test('silence is reported once until activity resumes and stale reminders expire
   await tick()
   assert.equal(triggers('silence').length, 2)
   const reminder = JSON.parse(run.takeReminder('developer'))
-  assert.equal(reminder.source, 'heartbeat')
+  assert.equal(reminder.sender, 'system:heartbeat')
+  assert.equal(reminder.kind, 'message')
+  assert.equal('source' in reminder, false)
+  assert.equal('delivery' in reminder, false)
   assert.ok(
     events.some((e) => e.type === 'system_message.delivered' && e.systemId === reminder.systemId),
   )
@@ -245,8 +267,9 @@ test('a Board rule can address the responsible member without posting or countin
   assert.equal(inputs.length, 2)
   assert.equal(inputs[0].postId, question.id)
   const system = JSON.parse(inputs[1].input)
-  assert.equal(system.kind, 'system')
-  assert.equal(system.source, 'follow-up')
+  assert.equal(system.kind, 'message')
+  assert.equal(system.sender, 'system:follow-up')
+  assert.equal('source' in system, false)
   assert.equal(inputs[1].task, 'dates')
   assert.deepEqual(system.references, [question.id])
   assert.equal(run.board.list('main').messages.length, 1)

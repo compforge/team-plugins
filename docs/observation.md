@@ -64,7 +64,7 @@ teamwork board <session> --playbook patch-review --history --format json
 
 ### 系统消息
 
-在 Timeline 按 `source` 定位 Board Controller。规则产生提醒时记录 `controller.triggered`，用 `systemId` 关联系统消息，`postIds` 可以回查触发告警的共享帖子。冷却或同轮已有告警时可见 `controller.suppressed`，规则异常记录为 `controller.failed`。未命中的时钟检查不产生告警事件。
+在 Timeline 按事件的 `source` 定位 Board Controller。例如，`source` 为 `loop` 的提醒在成员收到的消息中显示为 `sender: "system:loop"`。规则产生提醒时记录 `controller.triggered`，用 `systemId` 关联系统消息，`postIds` 可以回查触发告警的共享帖子。冷却或同轮已有告警时可见 `controller.suppressed`，规则异常记录为 `controller.failed`。未命中的时钟检查不产生告警事件。
 
 `system_message.delivered` 表示 Client 接收主动通知或插件取走成员提醒。成员已报告进展、结束工作或关闭绑定时，未取走的进展提醒记录为 `system_message.expired`。交付确认不代表 Agent 已采取行动。系统消息不计入共享帖子或直接委派次数。
 

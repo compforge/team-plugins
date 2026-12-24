@@ -122,7 +122,9 @@ Board Controller 从 Leader 的视角观察协作。每当相关数据变化或�
 
 两种 Controller 共用 [FIFO](../core/src/runtime/controllers/fifo.ts)。成员逐条等待接收确认。Board 每轮取出当前所有待处理变化，合并同一规则的重复触发，保留每条新帖的顺序和路由收件人。`board.messages.published` 提供本轮增量，`list({after})` 和 `read(id)` 可查历史。规则读取不会生成 Agent 阅读记录，也不会推迟 Leader 复查。收集完本轮结果再投递，单条规则失败会单独记录。
 
-运行时添加 `kind: system`、规则名 `source` 和 `systemId`，只向当前 Board 上的指定成员发送。系统消息不写入共享历史，不触发订阅或下一轮发帖观察。可以在 [Timeline](observation.md#系统消息) 查看提醒的来源和投递情况。Agent 无权用 `post_message` 构造系统消息。主动通知进入收件人队列，忙碌成员的进展提醒随执行交付。
+Board Controller 的提醒沿用 `kind: "message"`。运行时根据控制器注册名填写 `sender`，例如 `system:loop` 和 `system:heartbeat`。`system:` 是保留前缀，成员不能冒用这些身份，也不能向它们投递消息。需要回应时，直接联系相关成员。可用 `references` 中的帖子 ID 回查证据，`systemId` 只用于关联[观测事件](observation.md#系统消息)，不能用作 `replyTo`。
+
+提醒只发给当前 Board 上的指定成员，不写入共享历史，不触发订阅或下一轮发帖观察。主动通知进入收件人队列，忙碌成员的进展提醒随执行交付。
 
 ### Heartbeat
 

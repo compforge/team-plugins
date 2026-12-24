@@ -204,34 +204,39 @@ export class MemberController {
       reminderDeliveredAt: this.reminderDeliveredAt,
     }
   }
-  system(message: Envelope) {
-    if (message.delivery === 'reminder') {
+  system(envelope: Envelope) {
+    if (envelope.delivery === 'reminder') {
       const time = new Date().toISOString()
       this.state.lastReminderAt = time
       this.ctx.save()
       this.ctx.record({ type: 'member.reminder', role: this.id }, time)
       if (!this.ctx.review) {
-        this.reminder = message
+        this.reminder = envelope
         return
       }
     }
-    this.source.system(message)
+    this.source.system(envelope)
   }
   private expireReminder() {
     if (!this.reminder) return
-    const { source, systemId } = this.reminder
+    const { source, message } = this.reminder
     this.reminder = undefined
-    this.ctx.record({ type: 'system_message.expired', role: this.id, source, systemId })
+    this.ctx.record({
+      type: 'system_message.expired',
+      role: this.id,
+      source,
+      systemId: message.systemId,
+    })
   }
   takeReminder() {
     if (!this.state.busySince || this.faulted || !this.reminder) return
-    const message = this.reminder
+    const { source, message } = this.reminder
     this.reminder = undefined
     this.reminderDeliveredAt = Date.now()
     this.ctx.record({
       type: 'system_message.delivered',
       role: this.id,
-      source: message.source,
+      source,
       systemId: message.systemId,
     })
     return JSON.stringify(message)

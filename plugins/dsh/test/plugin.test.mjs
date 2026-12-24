@@ -428,8 +428,19 @@ test(
       request.messages.filter(
         (m) => m.source?.kind === 'teamwork' && JSON.stringify(m).includes('Playbook heartbeat'),
       )
-    assert.equal(reminders(child[1]).length, 1)
-    assert.equal(reminders(model.requests.filter((r) => r.sessionId === 'leader').at(-1)).length, 1)
+    const main = model.requests.filter((r) => r.sessionId === 'leader').at(-1)
+    for (const [request, sender] of [
+      [child[1], 'system:heartbeat'],
+      [main, 'system:leader-heartbeat'],
+    ]) {
+      const messages = reminders(request)
+      assert.equal(messages.length, 1)
+      const text = messages[0].content[0].text.replace(/^Teamwork \[patch-review\] /, '')
+      const reminder = JSON.parse(text)
+      assert.equal(reminder.sender, sender)
+      assert.equal(reminder.kind, 'message')
+      assert.equal('source' in reminder, false)
+    }
     const exec = { agent: leader, signal: new AbortController().signal }
     const result = JSON.parse(
       await ctx.tools.get('read_messages', leader).execute({ kind: 'progress' }, exec),

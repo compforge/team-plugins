@@ -29,8 +29,8 @@ export class MessageSource {
     })
   }
 
-  system(message: Envelope) {
-    const { source, systemId, references = [], delivery } = message
+  system({ message, source, delivery }: Envelope) {
+    const { systemId, references = [] } = message
     this.enqueue({
       id: randomUUID(),
       text: JSON.stringify(message),
