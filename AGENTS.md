@@ -40,7 +40,7 @@ flowchart TB
 1. Leader 通过 `playbook_list` 发现定义，`read_members` 查看岗位和容量。读取目录不启动成员。首次 `write_goal` 或 `post_message` 打开对应 Board，创建本次运行的 BoardBinding。
 2. 一条消息只进入一个 Board。团队内的 Roster 解析地址、名额和订阅。消息保存后，MessageSource 将命中的输入放入各成员队列。同一成员命中多条规则也只收到一次。
 3. Controller 串行处理一个成员的队列。首次派发时创建专用 Client，后续批次复用。Backend 绑定工具，尝试延续兼容的成员会话。不同成员可以并行工作。
-4. 成员通过 `post_message` 分享成果。发给 Main 的消息和内部通知经该团队的 Controller 交给 MainClient。宿主决定如何把通知交给主 Agent。
+4. 成员通过 `post_message` 分享成果。发给 Main 的消息和内部通知经该团队的 Controller 交给 MainClient。Leader 通过 `wait_updates` 等待各队进展。MainClient.wait 与投递队列独立，宿主可以返回通知或主动唤醒 Main。
 5. 宿主关闭时等待 `Teamwork.close()`，取消执行、关闭 Client、释放 Board 写入权。下次打开恢复持久化内容和会话引用，从新工作开始。
 
 ## 代码地图
@@ -64,11 +64,14 @@ teamwork/
 │   ├── codex/
 │   │   ├── plugin/             # Leader Skill、插件清单、Hook 和 MCP 配置
 │   │   └── src/
-│   │       ├── server.ts       # 主会话、Leader 工具和通知
+│   │       ├── server.ts       # 主会话与 MCP 工具
+│   │       ├── main.ts         # 主会话通知缓存与等待
 │   │       ├── client.ts       # 成员会话、执行与工具绑定
 │   │       └── app-server.ts   # App Server 的 stdio 连接与请求管理
 │   ├── dsh/
-│   │   └── src/                # Cordis 插件、子 Agent 和外部角色的生命周期
+│   │   └── src/
+│   │       ├── main.ts         # 主会话主动通知
+│   │       └── sessions.ts     # 子 Agent 和外部角色的生命周期
 │   └── acp/
 │       └── src/                # 两宿主共用的 Leader 工具、Harness 选择和 ACP 适配
 ├── cli/

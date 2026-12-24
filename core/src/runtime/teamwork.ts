@@ -58,8 +58,19 @@ export class Teamwork {
     this.boards.add(binding)
     return binding
   }
+  wait(signal: AbortSignal, seconds: number) {
+    if (this.closed) throw new Error('Main session closed')
+    return this.main.wait({
+      signal,
+      seconds,
+      busy: () => Array.from(this.boards.values()).some((board) => board.busy),
+    })
+  }
   close(reason = 'shutdown') {
-    this.closing ??= Promise.all(Array.from(this.boards.values(), (b) => b.close(reason))).then(() => {})
+    this.closing ??= Promise.all([
+      this.main.close(),
+      ...Array.from(this.boards.values(), (b) => b.close(reason)),
+    ]).then(() => {})
     return this.closing
   }
 }

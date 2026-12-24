@@ -101,6 +101,41 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
   return { leader, errors, model, tools, ids, settle, cwd, ctx, restart }
 }
 
+test('DSH yields while a member runs and pushes its reply only once', { timeout: 10000 }, async (t) => {
+  const { leader, ctx, model, settle } = await fixture(t, ({ sessionId, turn, call }) => {
+    if (sessionId !== 'leader' && turn === 1)
+      return call('post_message', { receivers: ['main'], content: 'Evidence from the developer' })
+  })
+  const gate = Promise.withResolvers()
+  const stream = model.stream.bind(model)
+  model.stream = async function* (request) {
+    if (request.sessionId !== 'leader') await gate.promise
+    yield* stream(request)
+  }
+  const exec = { agent: leader, signal: new AbortController().signal }
+  const invoke = async (name, args = {}) =>
+    JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
+  assert.deepEqual(await invoke('wait_updates'), { status: 'idle' })
+  await invoke('post_message', {
+    playbook: 'patch-review',
+    receivers: ['developer'],
+    content: 'Inspect',
+  })
+  try {
+    assert.deepEqual(await invoke('wait_updates', { seconds: 0 }), { status: 'timeout' })
+    assert.deepEqual(await invoke('wait_updates'), { status: 'yield' })
+  } finally {
+    gate.resolve()
+  }
+  await settle()
+  assert.deepEqual(await invoke('wait_updates'), { status: 'idle' })
+  const messages = model.requests.filter((r) => r.sessionId === 'leader').at(-1).messages
+  const replies = messages.filter(
+    (m) => m.source?.kind === 'teamwork' && m.content[0].text.includes('Evidence from the developer'),
+  )
+  assert.equal(replies.length, 1)
+})
+
 test('DSH discovers a project override and activates the user definition by name', async (t) => {
   const { leader, ctx, cwd } = await fixture(t, () => {})
   const project = join(cwd, '.agents/playbooks/patch-review')
@@ -213,7 +248,7 @@ test(
     assert.match(JSON.stringify(response.messages.at(-1)), /patch-review\/leader\/main/)
     for (const name of ['read_members', 'read_goals', 'read_messages'])
       assert.ok(member.tools.some((tool) => tool.name === name))
-    assert.ok(!member.tools.some((tool) => tool.name === 'write_goal'))
+    assert.ok(!member.tools.some((tool) => tool.name === 'write_goal' || tool.name === 'wait_updates'))
     assert.equal(member.model, 'small')
   },
 )

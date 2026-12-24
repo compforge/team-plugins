@@ -44,15 +44,26 @@
 
 每个团队的 Leader Controller 都使用同一个 MainClient。它按顺序向现有主会话交付通知，返回 `{ delivered: true }` 表示宿主已接收。用户轮次的启停由宿主控制。关闭某一块 Board 只取消该绑定的待投递输入，不能关闭其他团队共用的主会话。
 
+Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main Session，无需指定 Playbook，也不会打开 Board。普通成员由 Controller 唤醒。等待独立于 MainClient 的串行投递队列，投递可以随时唤醒等待者。
+
+| 返回状态 | Leader 下一步 |
+| --- | --- |
+| `updated` | 按 `notices` 中每条通知的 `playbook` 和 `text` 处理进展、故障或提醒 |
+| `timeout` | 仍有委派工作，尚无新通知。重新判断是否还需要等待 |
+| `idle` | 当前各团队均无可运行的委派工作。检查故障和验收证据 |
+| `yield` | 宿主能主动通知 Main，可以结束当前轮次 |
+
+`seconds` 是等待上限，取 0 到 45 的整数，默认 45 秒。传 0 立即检查，忙碌且没有可取通知时返回 `timeout`。超时或取消等待都不会取消成员工作。
+
 ### Codex Leader
 
-[Leader Skill](../plugins/codex/plugin/skills/teamwork/SKILL.md) 引导当前 Agent 发现团队、派发和等待。[MCP 服务](../plugins/codex/src/server.ts) 按线程缓存各团队的通知。必需工作未完成时，Leader 调用 `codex_wait`，在有通知、空闲或超时后检查 `busy` 与 `notices`。单次默认等待 45 秒，可缩短，超时仍忙则继续等待。取消等待会保留待取通知。
+[CodexMainClient](../plugins/codex/src/main.ts) 按主线程缓存各团队的通知。已有通知优先返回，Heartbeat 按团队合并，取出时跳过过期提醒。每个主会话同时只允许一次等待，取消等待保留待取通知。
 
-可异步处理的建议性工作可以留在后台。主轮结束后需要新输入，通知无法自行开启 Codex 对话。下一轮用 `codex_wait({seconds: 0})` 取已有通知，用 `read_members` 核对结果和故障。宿主进程重启后改查 Board，内存通知不会恢复。
+可异步处理的建议性工作可以留在后台。主轮结束后需要新输入，通知无法自行开启 Codex 对话。下一轮用 `wait_updates({seconds: 0})` 取已有通知，用 `read_members` 核对结果和故障。宿主进程重启后改查 Board，内存通知不会恢复。
 
 ### DSH Leader
 
-[DSH 插件](../plugins/dsh/src/sessions.ts) 可通过 `agent.steer` 提示原根 Agent，Leader 可以结束等待中的轮次。恢复的子 Agent 也可能向父会话发送结束消息。插件只过滤自己创建的成员产生的重复通知，必要时等待空的父轮次结束后再投递。
+[DshMainClient](../plugins/dsh/src/main.ts) 通过 `agent.steer` 通知根 Agent。委派工作仍在进行时，默认等待立即返回 `yield`。已推送的通知不会再由工具返回。恢复的子 Agent 也可能向父会话发送结束消息。插件只过滤自己创建的成员产生的重复通知，必要时等待空的父轮次结束后再投递。
 
 ## Backend 实现
 

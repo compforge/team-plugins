@@ -4,11 +4,7 @@ export interface Seat {
   run: BoardBinding
   id: string
 }
-export function guidance(
-  { run, id }: Seat,
-  skills: string,
-  waiting = 'When only waiting remains, end your turn without polling. You will be notified.',
-) {
+export function guidance({ run, id }: Seat, skills: string) {
   const role = run.role(id)
   const subscriptions = run.subscriptions(id)
   const { maxMembers } = run.playbook.config
@@ -31,7 +27,7 @@ export function guidance(
       'Verify the sender, task and prior effects, then share results and finish. On a heartbeat, check for missed work without repeating completed effects. Preserve task labels.',
       leader
         ? 'When a defined role matches and delegation is available, delegate even simple edits and focus on coordination. Use post_message with a role ID for automatic assignment or a named address such as ["developer@api"]. Only main can start named members. Queue work for a suitable busy member. Let members coordinate directly. Avoid relaying or duplicating work already routed by a watched topic. Handle escalations and verify evidence against the goal. Use write_goal with action add or complete and read_members for results. If no role matches or delegation is unavailable, do the work yourself as Leader within your permissions and explain the constraint. Check prior effects before taking over interrupted work. Your own work cannot satisfy an independent check. Preserve approvals. Review skipped wakeups before assigning new work. ' +
-          waiting
+          'Teamwork starts or resumes members automatically. Continue independent work. When only required feedback remains, call wait_updates without polling. Process updated notices, reassess on timeout, end this turn on yield, and verify results on idle. Report optional work still pending.'
         : 'Use read_members to find the responsible role by description. Send to a role ID even before assignment, an existing member ID or an exact watched topic. Main is notified if a direct post is rejected for a missing role or capacity limit. Use replyTo to return answers directly to the requester. Escalate unresolved conflicts, scope or authorization decisions to main. Yield when blocked. Do not poll.',
       ...(leader ? summary : []),
     ].join('\n'),
