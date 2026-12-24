@@ -70,8 +70,8 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   run.sendMessage(developer, { content: 'shared question', receivers: ['main'] })
   run.board.report('main', 'Review in progress')
   const goal = run.board.goals('main')[0]
-  run.board.completeGoal('main', goal)
-  run.board.addGoal('main', 'Check offsets')
+  run.board.completeGoal('main', goal.id)
+  run.board.upsertGoal('main', 'Check offsets')
   const previous = snapshot()
   assert.equal(previous.members[0].identity, 'patch-review/leader/main')
   assert.equal(previous.members[0].role, 'leader')
@@ -154,6 +154,32 @@ test('same member on separate Boards has no shared context across sessions, harn
   )
 })
 
+test('goal revisions survive reopen in creation order and completion preserves the final text', () => {
+  const run = new BoardBinding(playbook, 'First', host, scope)
+  const [first] = run.board.goals('main')
+  const second = run.board.upsertGoal('main', 'Second')
+  const revised = run.board.upsertGoal('main', 'Revised', first.id)
+  assert.deepEqual(run.board.upsertGoal('main', 'Revised', first.id), revised)
+  run.close()
+  assert.deepEqual(snapshot().goals, [revised, second])
+  const next = new BoardBinding(playbook, undefined, host, scope)
+  assert.equal(next.goal, 'Revised')
+  assert.deepEqual(next.board.completeGoal('main', first.id), revised)
+  next.close()
+  const { goals, history } = snapshot()
+  assert.deepEqual(goals, [second])
+  assert.deepEqual(
+    history
+      .filter((op) => op.zone === 'goals' && op.detail?.id === first.id)
+      .map((op) => [op.action, op.detail]),
+    [
+      ['add', first],
+      ['update', revised],
+      ['complete', revised],
+    ],
+  )
+})
+
 test('a full Board can be resumed without silently evicting a goal', async () => {
   const pb = { ...playbook, config: { ...playbook.config, maxGoals: 1 } }
   const notices = []
@@ -169,9 +195,9 @@ test('a full Board can be resumed without silently evicting a goal', async () =>
   )
   await tick()
   assert.match(notices.join(' '), /not on the Board/)
-  assert.throws(() => run.board.addGoal('main', 'Overflow'))
-  run.board.completeGoal('main', snapshot().goals[0])
-  run.board.addGoal('main', 'Later')
+  assert.throws(() => run.board.upsertGoal('main', 'Overflow'))
+  run.board.completeGoal('main', snapshot().goals[0].id)
+  run.board.upsertGoal('main', 'Later')
   run.close()
   assert.deepEqual(
     snapshot().goals.map((g) => g.text),

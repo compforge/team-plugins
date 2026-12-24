@@ -119,17 +119,20 @@ function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
   let lastGoalTime = -1
   for (const row of db
     .prepare(
-      "SELECT payload FROM operations WHERE json_extract(payload,'$.action') IN ('add','complete') ORDER BY seq",
+      "SELECT payload FROM operations WHERE json_extract(payload,'$.zone')='goals' AND json_extract(payload,'$.action') IN ('add','update','complete') ORDER BY seq",
     )
     .iterate()) {
     const op = operation(row.payload)
+    lastGoalTime = Math.max(lastGoalTime, Date.parse(op.time))
+    const saved = op.detail as Goal
+    if (!saved.id) throw new Error('Invalid Board goal history: missing goal ID')
     if (op.action === 'add') {
-      goals.push({ ...(op.detail as Goal), playbook })
-      lastGoalTime = Date.parse(op.time)
+      goals.push(saved)
     } else {
-      const i = goals.findIndex((g) => g.createdAt === (op.detail as Goal).createdAt)
+      const i = goals.findIndex((g) => g.id === saved.id)
       if (i < 0) throw new Error('Invalid Board goal history')
-      goals.splice(i, 1)
+      if (op.action === 'update') goals[i] = saved
+      else goals.splice(i, 1)
     }
   }
   const board = {

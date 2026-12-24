@@ -267,8 +267,9 @@ test('goal history replays creation times and completion without disclosing omit
     main: new MainClient(() => {}),
     log() {},
   })
-  const entry = run.board.addGoal('main', 'updated goal')
-  run.board.completeGoal('main', run.board.goals('main')[0])
+  const added = run.board.upsertGoal('main', 'another goal')
+  const entry = run.board.upsertGoal('main', 'updated goal', added.id)
+  run.board.completeGoal('main', run.board.goals('main')[0].id)
   const post = run.sendMessage('main', { kind: 'progress', content: 'shared progress' })
   run.close()
   await Promise.all([full.flush(), metadata.flush()])
@@ -285,7 +286,7 @@ test('goal history replays creation times and completion without disclosing omit
   )
   const [summary] = summarize(omitted)
   assert.deepEqual(JSON.parse(JSON.stringify(summary.goals)), [
-    { playbook: entry.playbook, createdAt: entry.createdAt },
+    { id: entry.id, playbook: entry.playbook, createdAt: entry.createdAt, updatedAt: entry.updatedAt },
   ])
   assert.equal(summary.posts, 1)
   assert.equal(summary.roster[0].latestProgress, undefined)

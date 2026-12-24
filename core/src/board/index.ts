@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { PlaybookError } from '../errors.js'
 import { createMessage, prepareMessage, type Message, type MessageInput } from './message.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
@@ -12,6 +13,8 @@ export interface BoardMember extends MemberMetadata, Omit<MemberStatus, 'fault'>
 }
 
 export interface Goal {
+  id: string
+  updatedAt: string
   playbook: string
   text: string
   createdAt: string
@@ -49,7 +52,14 @@ export class Board {
     private record: (
       event: Extract<
         Observation,
-        { type: 'board.published' | 'board.read' | 'board.goal_added' | 'board.goal_completed' }
+        {
+          type:
+            | 'board.published'
+            | 'board.read'
+            | 'board.goal_added'
+            | 'board.goal_updated'
+            | 'board.goal_completed'
+        }
       >,
       time?: string,
       detail?: Goal | Message,
@@ -84,35 +94,61 @@ export class Board {
     return this.goalSnapshot()
   }
 
-  /** @spec Goal order records what was added, without inferring which goals still apply.
-   * @case id=coexisting-goals,desc=`Leader adds a second goal`,expect=`both remain visible without waking anyone`
+  // Keep edits and completion ordered in the timeline even within one clock tick.
+  private nextGoalTime() {
+    this.lastGoalTime = Math.max(Date.now(), this.lastGoalTime + 1)
+    return new Date(this.lastGoalTime).toISOString()
+  }
+
+  private goalIndex(goalId: string) {
+    const index = this.openGoals.findIndex((g) => g.id === goalId)
+    if (index < 0) throw PlaybookError.unknownGoal()
+    return index
+  }
+
+  /** @spec Only an omitted ID creates a goal. Edits keep the goal's position and consume no slots.
+   * @case id=edit-at-capacity,desc=Leader refines the first goal on a full Board,expect=the same goal stays first without waking anyone
    * @link docs/board.md#目标
    */
-  addGoal(id: string, text: string) {
+  upsertGoal(id: string, text: string, goalId?: string) {
     this.role(id)
-    if (id !== 'main') throw new Error('Only the Leader can add Board goals')
+    if (id !== 'main') throw new Error('Only the Leader can write Board goals')
     required(text, 'goal')
+    if (goalId !== undefined) {
+      const index = this.goalIndex(goalId)
+      const current = this.openGoals[index]!
+      if (current.text === text) return { ...current }
+      const updatedAt = this.nextGoalTime()
+      const goal = { ...current, text, updatedAt }
+      this.record(
+        { type: 'board.goal_updated', role: id, goalId, createdAt: goal.createdAt, input: text },
+        updatedAt,
+        goal,
+      )
+      this.openGoals[index] = goal
+      return { ...goal }
+    }
+
     if (this.openGoals.length >= this.maxGoals) throw PlaybookError.goalQuota(this.maxGoals)
-    // A completion references playbook, text and createdAt. Never reuse a timestamp, even after removal.
-    this.lastGoalTime = Math.max(Date.now(), this.lastGoalTime + 1)
+    const createdAt = this.nextGoalTime()
     const goal = {
+      id: randomUUID(),
       playbook: this.playbook.name,
       text,
-      createdAt: new Date(this.lastGoalTime).toISOString(),
+      createdAt,
+      updatedAt: createdAt,
     }
-    this.record({ type: 'board.goal_added', role: id, input: goal.text }, goal.createdAt)
+    this.record({ type: 'board.goal_added', role: id, goalId: goal.id, input: text }, createdAt, goal)
     this.openGoals.push(goal)
     return { ...goal }
   }
 
-  completeGoal(id: string, goal: Goal) {
+  completeGoal(id: string, goalId: string) {
     this.role(id)
     if (id !== 'main') throw new Error('Only the Leader can complete Board goals')
-    if (goal.playbook !== this.playbook.name) throw PlaybookError.unknownGoal()
-    const index = this.openGoals.findIndex((g) => g.createdAt === goal.createdAt && g.text === goal.text)
-    if (index < 0) throw PlaybookError.unknownGoal()
+    const index = this.goalIndex(goalId)
     const completed = this.openGoals[index]!
-    this.record({ type: 'board.goal_completed', role: id, index }, undefined, completed)
+    this.record({ type: 'board.goal_completed', role: id, goalId }, this.nextGoalTime(), completed)
     this.openGoals.splice(index, 1)
     return completed
   }

@@ -1,4 +1,4 @@
-import type { BoardMember } from '../board/index.js'
+import type { BoardMember, Goal } from '../board/index.js'
 import {
   activity,
   busy,
@@ -117,7 +117,10 @@ export function summarize(events: PlaybookEvent[]) {
     }
     const hasMain = activation?.roles[0]?.id === 'main'
     if (hasMain) membership.set('main', initialStatus(activation.time, activation.time))
-    const goals: { playbook?: string; text?: string; createdAt: string }[] = []
+    const goals = new Map<
+      string,
+      Pick<Goal, 'id' | 'createdAt' | 'updatedAt'> & { playbook?: string; text?: string }
+    >()
     const byId = new Map<string, Delivery>()
     const phaseIntervals: PhaseInterval[] = []
     const active = new Map<string, PhaseInterval>()
@@ -131,10 +134,17 @@ export function summarize(events: PlaybookEvent[]) {
       const member = 'role' in e ? membership.get(e.role) : undefined
       switch (e.type) {
         case 'board.goal_completed':
-          goals.splice(e.index, 1)
+          goals.delete(e.goalId)
           break
         case 'board.goal_added':
-          goals.push({ playbook: activation?.playbook, text: e.input, createdAt: e.time })
+        case 'board.goal_updated':
+          goals.set(e.goalId, {
+            id: e.goalId,
+            playbook: activation?.playbook,
+            text: e.input,
+            createdAt: e.type === 'board.goal_added' ? e.time : e.createdAt,
+            updatedAt: e.time,
+          })
           break
         case 'user.input':
           coordination.inputs++
@@ -315,7 +325,7 @@ export function summarize(events: PlaybookEvent[]) {
       closed,
       maxMembers: activation?.maxMembers,
       roster,
-      goals,
+      goals: [...goals.values()],
       posts,
       coordination: Object.values(coordination).some(Boolean) ? coordination : undefined,
       queued: deliveries.filter((d) => !d.outcome).length,

@@ -20,10 +20,7 @@ export class PlaybookError extends Error {
   }
 
   static unknownGoal() {
-    return new PlaybookError(
-      'UNKNOWN_GOAL',
-      'Check read_goals for the exact playbook, text and createdAt of an open goal.',
-    )
+    return new PlaybookError('UNKNOWN_GOAL', 'Check read_goals for the playbook and id of an open goal.')
   }
 
   static memberQuota(

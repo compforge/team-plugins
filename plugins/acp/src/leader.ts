@@ -14,7 +14,7 @@ import {
   type BoardQuery,
   type MessageInput,
 } from '@compforge/teamwork'
-import { messageTools } from './messages.js'
+import { goalWrite, messageTools } from './messages.js'
 
 const boardTools = messageTools.map((tool) => ({
   ...tool,
@@ -167,17 +167,12 @@ export class LeaderBoards {
       return { messages: [] }
     }
     if (name === 'write_goal') {
-      if (input.action === 'complete') {
-        if (!playbook || !input.createdAt)
-          throw new Error('Copy playbook, text and createdAt from read_goals')
-        if (
-          !live &&
-          !boards
-            .snapshot(pb)
-            ?.goals.some((g) => g.createdAt === input.createdAt && g.text === input.text)
-        )
+      const { id } = goalWrite(input)
+      if (id !== undefined) {
+        if (!playbook) throw new Error('Copy playbook and id from read_goals')
+        if (!live && !boards.snapshot(pb)?.goals.some((g) => g.id === id))
           throw PlaybookError.unknownGoal()
-      } else if (input.createdAt) throw new Error('Only complete takes createdAt')
+      }
     }
     const args = envelope?.input ?? input
     if (live) return tool.call({ run: live, id: 'main' }, args)

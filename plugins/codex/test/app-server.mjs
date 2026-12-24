@@ -88,7 +88,7 @@ for await (const frame of createInterface({ input: process.stdin })) {
         id: 'approval',
         params: { threadId, turnId },
       })
-      tool('forbidden', 'write_goal', { action: 'add', text: 'wrong' })
+      tool('forbidden', 'write_goal', { action: 'upsert', text: 'wrong' })
       tool('foreign', 'read_goals', { playbook: 'other' })
       tool('otherMembers', 'read_members', { playbook: 'other' })
       tool('otherMessages', 'read_messages', { playbook: 'other' })

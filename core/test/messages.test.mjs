@@ -105,7 +105,7 @@ test('messages share context across roles and coalesce direct and exact watches'
     run.board.list('reviewer@one', { receiver: 'developer@api', task: 'csv' }).messages.map((m) => m.id),
     [sent.id],
   )
-  assert.throws(() => run.board.addGoal('developer@api', 'replace'), /Leader/)
+  assert.throws(() => run.board.upsertGoal('developer@api', 'replace'), /Leader/)
 })
 
 test('busy members keep every new message despite a concurrent read, then return to idle', async (t) => {

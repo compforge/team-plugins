@@ -47,7 +47,7 @@ test('a default controller observes time, goals, members and ordered posts witho
         views.push({
           now,
           posts,
-          goals: board.goals.length,
+          goals: board.goals.map((goal) => goal.text),
           count: board.messages.list({}).messages.length,
           members: board.members.map((m) => m.phase),
         })
@@ -56,19 +56,23 @@ test('a default controller observes time, goals, members and ordered posts witho
     }),
   })
   const run = team.open(await definition(), host)
-  const goal = run.board.addGoal('main', 'first')
+  const goal = run.board.upsertGoal('main', 'first')
   await tick()
   assert.equal(views.length, 1)
-  assert.equal(views[0].goals, 1)
-  run.board.completeGoal('main', goal)
+  assert.deepEqual(views[0].goals, ['first'])
+  run.board.upsertGoal('main', 'changed', goal.id)
   await tick()
-  assert.equal(views[1].goals, 0)
+  assert.deepEqual(views[1].goals, ['changed'])
+  assert.equal(notices.length, 0)
+  run.board.completeGoal('main', goal.id)
+  await tick()
+  assert.deepEqual(views[2].goals, [])
   run.sendMessage('main', { content: '1' })
   run.sendMessage('main', { content: '2' })
   await tick()
-  assert.equal(views.length, 3)
-  assert.deepEqual(views[2].posts, ['1', '2'])
-  assert.equal(views[2].count, 2)
+  assert.equal(views.length, 4)
+  assert.deepEqual(views[3].posts, ['1', '2'])
+  assert.equal(views[3].count, 2)
   assert.equal(notices.length, 1)
   const [, notice] = notices[0]
   assert.equal(notice.sender, 'system:watch')

@@ -23,6 +23,7 @@ const operationTypes = {
   resume: 'board.resumed',
   deliver: 'member.delivered',
   add: 'board.goal_added',
+  update: 'board.goal_updated',
   complete: 'board.goal_completed',
   publish: 'board.published',
   read: 'board.read',
