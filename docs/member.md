@@ -72,6 +72,8 @@ Controller 只看队首。直接消息有非空 `task` 且命中插件报告的�
 | 字段 | 赋值来源与含义 |
 | --- | --- |
 | `phase` | 优先级为 `faulted`、`running`、`queued`、`idle`。故障阻断投递，忙闲来自插件，待投递来自 Controller |
+| `harness`、`harnessType` | 成员绑定时记录实际选用的名称和产品类型 |
+| `backend`、`model` | 插件报告的执行后端和实际可得的模型 ID，解除绑定后清除 |
 | `busySince` | 本次持续忙碌的起点。接收更多工作保留起点，空闲或故障时清空 |
 | `pending` | 尚未完成投递的队列长度，含等待接收确认的队首。Backend 私有积压不计入 |
 | `conditions` | 每项含 `type`、`status`、`reason`、`lastTransitionTime`。只有状态值变化才更新时间 |

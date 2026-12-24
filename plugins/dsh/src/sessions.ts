@@ -1,8 +1,8 @@
 import {
   memberClient,
   type BackendInput,
-  resolveHarnesses,
   registerAcpClients,
+  installedAdapters,
   ModelPreferences,
 } from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
@@ -12,7 +12,7 @@ import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import {
-  delegationDisabled,
+  resolveHarnesses,
   journal,
   Teamwork,
   type ClientFactory,
@@ -79,13 +79,13 @@ export function nativeSessions(ctx: Context) {
   }
 
   async function open(parent: Agent, team: Teamwork, playbook: Playbook, signal: AbortSignal) {
-    const commands = await resolveHarnesses(playbook, 'dsh')
+    const harnesses = await resolveHarnesses(playbook, 'dsh', { adapters: installedAdapters })
     signal.throwIfAborted()
     if (leaders.get(parent) !== team) throw new Error('Inactive Playbook binding')
     const spawn = ctx.subagents.getProvider('spawn')
     const reusable = Boolean(ctx.get('sessionPersistence') && ctx.get('sessionQuery'))
     for (const role of playbook.roles.values()) {
-      if (delegationDisabled(playbook, role) || commands.has(role.id)) continue
+      if (harnesses.get(role.id)?.backend !== 'dsh') continue
       // DSH reserves child IDs only for local Agents. External start() receives no tool bindings.
       if (!spawn?.continuable)
         throw new Error(
@@ -247,10 +247,12 @@ export function nativeSessions(ctx: Context) {
         },
       })
     }
-    for (const role of playbook.roles.values()) team.clients.register(role.identity, createClient)
+    for (const role of playbook.roles.values())
+      if (harnesses.get(role.id)?.backend === 'dsh') team.clients.register(role.identity, createClient)
     const run = team.open(playbook, {
       cwd: ctx.workingDirectory.get(parent.session),
       nativeModel: parent.model.current()?.model,
+      harnesses,
       observe: histories.get(team)?.record,
       log(event, detail) {
         if (event.includes('failed')) ctx.logger.warn('teamwork %s %s %s', run.id, event, detail)
@@ -259,7 +261,7 @@ export function nativeSessions(ctx: Context) {
     })
     registerAcpClients(
       team.clients,
-      commands,
+      harnesses,
       run,
       (error) => ctx.logger.warn('teamwork ACP: %o', error),
       (turn, execute) => acp(parent, turn, execute),

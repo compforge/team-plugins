@@ -46,6 +46,13 @@ export function messagesMarkdown(
             m.id,
             m.role,
             m.phase,
+            ...(m.harness
+              ? [
+                  'Harness ' + m.harness + ' (' + m.harnessType + ')',
+                  'Backend ' + m.backend,
+                  ...(m.model ? ['Model ' + m.model] : []),
+                ]
+              : []),
             m.joinedAt ? 'Joined ' + m.joinedAt : 'Not joined yet',
             m.pending + ' pending',
             ...m.conditions.map((c) => c.type + ' ' + c.status + ' (' + c.reason + ')'),

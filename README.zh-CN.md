@@ -87,7 +87,7 @@ cp -R examples/patch-review "$project/.agents/playbooks/"
 
 将旧配置 `"model": "id"` 改为 `"models": ["id"]`。宿主配置整体覆盖角色的候选列表。每个成员首次按顺序选择第一个可用模型，重连时优先沿用上次成功使用的模型。所有候选都不可用时，向 Leader 报告阻塞。省略 `models` 时沿用角色配置或所选 Harness 的默认值。
 
-用 `harness` 切换执行环境。要让 DSH 中的特定角色通过 ACP 使用 Codex，见 [Harness 接入](docs/harness.md#角色配置)。
+角色的 `harness` 可直接引用 `codex`、`dsh`、`claude`、`gemini` 或 `opencode`，无需配置 `harnesses`。跨宿主需安装对应的 ACP 适配器。配置第二套 Codex 环境或将旧命令映射迁移到数组格式，见 [Harness 接入](docs/harness.md#角色配置)。
 
 在 Playbook 根目录的 `config.json` 设置 `{"maxMembers": 4}` 限制团队总人数，在 `roles/developer/config.json` 设置 `{"maxMembers": 2}` 限制开发者人数。Leader 不占名额，空闲成员仍占名额。省略表示该层不限，设为 0 停止该范围内的委派。
 

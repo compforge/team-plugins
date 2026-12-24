@@ -1,5 +1,5 @@
 import { glob, open } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { codexHome, readHarnessConfig } from '@compforge/teamwork'
 import { join } from 'node:path'
 import type { PlaybookEvent } from '@compforge/teamwork'
 
@@ -66,18 +66,29 @@ async function readUsage(file: string, prior?: Snapshot): Promise<Snapshot> {
   }
 }
 
-export function codexContext(home = process.env.CODEX_HOME || join(homedir(), '.codex')) {
+// The journal supplies opaque IDs only. Resolve directories from the local host config.
+export async function codexHomes(file?: string) {
+  const current = codexHome()
+  const homes = new Map([[current.id, current.path]])
+  try {
+    const { harnesses } = await readHarnessConfig(file)
+    for (const harness of harnesses.values()) {
+      if (harness.type !== 'codex') continue
+      const { id, path } = codexHome(harness.env)
+      homes.set(id, path)
+    }
+  } catch {
+    console.warn('Cannot load Teamwork harnesses. Only current Codex home will be inspected.')
+  }
+  return homes
+}
+
+function usageReader(home: string) {
   const dir = join(home, 'sessions')
   const files = new Map<string, string>()
   const cache = new Map<string, Snapshot>()
   let retry = 0
-  return async (main: string, events: PlaybookEvent[]) => {
-    if (!events.length) return {}
-    const starts = new Map([[main, Date.parse(events[0]!.time)]])
-    for (const e of events) {
-      if (e.type === 'member.bound' && e.backend === 'codex' && e.session && !starts.has(e.session))
-        starts.set(e.session, Date.parse(e.time))
-    }
+  return async (starts: Map<string, number>) => {
     // Resolve only IDs attested by this journal, never a client-supplied rollout path.
     if ([...starts.keys()].some((id) => !files.has(id) || (!files.get(id) && Date.now() >= retry))) {
       retry = Date.now() + 15000
@@ -105,5 +116,33 @@ export function codexContext(home = process.env.CODEX_HOME || join(homedir(), '.
       }
     }
     return Object.fromEntries(result)
+  }
+}
+
+export function codexContext(homes: Map<string, string>) {
+  const readers = new Map(Array.from(homes, ([id, path]) => [id, usageReader(path)]))
+  const fallback = homes.keys().next().value
+  return async (main: string, events: PlaybookEvent[]) => {
+    if (!events.length) return {}
+    const groups = new Map<string, Map<string, number>>()
+    function include(home: string | undefined, id: string, time: string) {
+      if (!home || !readers.has(home)) return
+      const starts = groups.get(home) ?? new Map<string, number>()
+      if (!starts.has(id)) starts.set(id, Date.parse(time))
+      groups.set(home, starts)
+    }
+    const first = events.find((e) => e.type === 'playbook.activated')
+    include(first?.codexHomeId ?? fallback, main, events[0]!.time)
+    for (const e of events) {
+      if (
+        e.type === 'member.bound' &&
+        e.session &&
+        (e.backend === 'codex-app-server' || e.backend === 'codex')
+      )
+        include(e.codexHomeId ?? fallback, e.session, e.time)
+    }
+    const result: Record<string, Sample[]> = {}
+    for (const [home, starts] of groups) Object.assign(result, await readers.get(home)!(starts))
+    return result
   }
 }

@@ -87,7 +87,7 @@ Several members can share a role's settings while keeping separate sessions. To 
 
 Replace the old `"model": "id"` with `"models": ["id"]`. The override replaces the role's entire list. Each member starts with the first available model in order and prefers its last successful choice on reconnect. If none is available, the member reports the blocker to the Leader. Omit `models` to inherit the role's list or the harness default.
 
-Set `harness` to choose where a role runs. See [role configuration](docs/harness.md#角色配置) for using Codex via ACP under a DSH Leader.
+A role can reference `codex`, `dsh`, `claude`, `gemini` or `opencode` by name without a `harnesses` list. Cross-harness work needs a locally installed ACP adapter. See [role configuration](docs/harness.md#角色配置) to add a second Codex home or migrate an existing command map to the new array format.
 
 Set `{"maxMembers": 4}` in the Playbook's `config.json` to limit the team and `{"maxMembers": 2}` in `roles/developer/config.json` to limit developers. Idle members count toward capacity. The Leader is exempt. Omit a limit to leave that scope uncapped or set zero to disable delegation in that scope.
 

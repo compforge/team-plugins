@@ -123,12 +123,16 @@ async function connect(t, id = 'first', acp = false, mode = 'full', existingHome
     writeFileSync(
       join(cwd, '.teamwork/config.json'),
       JSON.stringify({
-        harnesses: {
-          script: [
-            process.execPath,
-            fileURLToPath(new URL('../../acp/test/member.mjs', import.meta.url)),
-          ],
-        },
+        harnesses: [
+          {
+            name: 'script',
+            type: 'script',
+            command: [
+              process.execPath,
+              fileURLToPath(new URL('../../acp/test/member.mjs', import.meta.url)),
+            ],
+          },
+        ],
         roles: {
           'patch-review/developer': { harness: 'script' },
           'patch-review/reviewer': { harness: 'script' },
@@ -521,7 +525,7 @@ test(
     const playbook = join(initialGoal.cwd, '.agents/playbooks/patch-review')
     const config = join(playbook, 'roles/developer/config.json')
     writeFileSync(config, JSON.stringify({ harness: 'external', models: ['standard'] }))
-    await assert.rejects(call('write_goal', initialGoal), /requires an ACP command for harness external/)
+    await assert.rejects(call('write_goal', initialGoal), /references unknown harness external/)
     mkdirSync(join(initialGoal.cwd, '.teamwork'), { recursive: true })
     const hostConfig = join(initialGoal.cwd, '.teamwork/config.json')
     writeFileSync(hostConfig, '{"profiles":{}}')
@@ -529,14 +533,20 @@ test(
     writeFileSync(
       hostConfig,
       JSON.stringify({
-        harnesses: {
-          codex: ['unused-on-codex'],
-          external: [
-            process.execPath,
-            fileURLToPath(new URL('../../acp/test/member.mjs', import.meta.url)),
-            '--expect-quick',
-          ],
-        },
+        harnesses: [
+          { name: 'codex', type: 'codex', command: ['unused-on-codex'] },
+          {
+            name: 'external',
+            type: 'external',
+            env: { TEAMWORK_TEST_HARNESS: 'external' },
+            command: [
+              process.execPath,
+              fileURLToPath(new URL('../../acp/test/member.mjs', import.meta.url)),
+              '--expect-quick',
+            ],
+          },
+        ],
+
         roles: {
           'patch-review/developer': { models: ['missing', 'quick', 'standard'] },
           'patch-review/reviewer': { harness: 'native' },
@@ -710,12 +720,7 @@ for (const unavailable of [false, true])
       )
       await first.close()
       const { call } = await connect(t, 'root', false, 'off', initialGoal.cwd)
-      if (unavailable) {
-        const file = join(initialGoal.cwd, '.teamwork/config.json')
-        const config = JSON.parse(readFileSync(file, 'utf8'))
-        config.harnesses.script.push('--missing')
-        writeFileSync(file, JSON.stringify(config))
-      }
+      if (unavailable) writeFileSync(join(initialGoal.cwd, '.missing-acp-session'), '')
       await call('write_goal', initialGoal)
       await call('post_message', { ...job, content: 'Verify resume' })
       const settled = await drain(call)
@@ -732,7 +737,9 @@ test('Codex 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t)
   const { call, initialGoal } = await connect(t, 'leader', true)
   const config = join(initialGoal.cwd, '.teamwork/config.json')
   const host = JSON.parse(readFileSync(config, 'utf8'))
-  host.harnesses.script[1] = fileURLToPath(new URL('../../acp/test/acp-fixture.mjs', import.meta.url))
+  host.harnesses[0].command[1] = fileURLToPath(
+    new URL('../../acp/test/acp-fixture.mjs', import.meta.url),
+  )
   writeFileSync(config, JSON.stringify(host))
   await call('write_goal', initialGoal)
   await call('post_message', { receivers: ['developer'], kind: 'question', content: 'inspect' })
@@ -1068,3 +1075,110 @@ test('named members in one role run concurrently and retain separate threads', a
     receivers,
   )
 })
+
+test(
+  'two named Codex homes run side by side and a changed home cannot resume its old thread',
+  { timeout: 20000 },
+  async (t) => {
+    const { call, initialGoal } = await connect(t)
+    const { cwd } = initialGoal
+    const directory = join(cwd, '.teamwork')
+    mkdirSync(directory, { recursive: true })
+    const configure = (second) => {
+      const harnesses = ['codex', 'second'].map((name, i) => ({
+        name,
+        type: 'codex',
+        command: ['unused-on-codex'],
+        env: { CODEX_HOME: join(cwd, i ? second : 'one'), TEAMWORK_TEST_MARKER: 'private-marker' },
+      }))
+      for (const h of harnesses) mkdirSync(h.env.CODEX_HOME, { recursive: true })
+      writeFileSync(
+        join(directory, 'config.json'),
+        JSON.stringify({
+          harnesses,
+          roles: {
+            'patch-review/developer': { harness: 'codex', models: ['fast'] },
+            'patch-review/reviewer': { harness: 'second', models: ['fast'] },
+          },
+        }),
+      )
+    }
+    async function exercise() {
+      await call('write_goal', initialGoal)
+      await call('post_message', { receivers: ['developer', 'reviewer'], content: 'test homes' })
+      const result = await drain(call)
+      const members = result.members.slice(1)
+      assert.deepEqual(
+        members.map((m) => [m.harness, m.harnessType, m.backend, m.model, m.lastResult]),
+        [
+          ['codex', 'codex', 'codex-app-server', 'fast', 'Verified'],
+          ['second', 'codex', 'codex-app-server', 'fast', 'Verified'],
+        ],
+      )
+      assert.doesNotMatch(JSON.stringify(result), /CODEX_HOME|private-marker|fingerprint/)
+    }
+    configure('two')
+    await exercise()
+    await call.restart()
+    configure('three')
+    await exercise()
+    await call.close()
+    const threads = (home) =>
+      readFileSync(join(cwd, home, 'threads.log'), 'utf8')
+        .trim()
+        .split('\n')
+    assert.deepEqual(threads('one'), ['thread/start', 'thread/resume'])
+    assert.deepEqual(threads('two'), ['thread/start'])
+    assert.deepEqual(threads('three'), ['thread/start'])
+    const history = readFileSync(join(directory, 'sessions/codex/first/events.jsonl'), 'utf8')
+    assert.doesNotMatch(history, /private-marker|CODEX_HOME|fingerprint/)
+    assert.deepEqual(
+      new Set(
+        history
+          .trim()
+          .split('\n')
+          .map(JSON.parse)
+          .filter((e) => e.type === 'member.bound')
+          .map((e) => e.harness),
+      ),
+      new Set(['codex', 'second']),
+    )
+  },
+)
+
+test(
+  'Codex uses the installed DSH ACP profile with only a role harness name',
+  { timeout: 15000 },
+  async (t) => {
+    const { call, initialGoal } = await connect(t)
+    const { cwd } = initialGoal
+    const dsh = join(cwd, 'bin', 'dsh')
+    const fixture = new URL('../../acp/test/acp-fixture.mjs', import.meta.url)
+    writeFileSync(
+      dsh,
+      [
+        '#!/usr/bin/env node',
+        "if(process.argv.slice(2).join(' ')!=='--profile acp')process.exit(1)",
+        'process.argv.length=2',
+        'import(' + JSON.stringify(fixture.href) + ')',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    writeFileSync(
+      join(cwd, '.agents/playbooks/patch-review/roles/developer/config.json'),
+      JSON.stringify({ harness: 'dsh' }),
+    )
+    await call('write_goal', initialGoal)
+    await call('post_message', { receivers: ['developer'], kind: 'question', content: 'inspect' })
+    const state = await drain(call)
+    const member = state.members.find((m) => m.id === 'developer')
+    assert.equal(member.harness, 'dsh', JSON.stringify(state))
+    assert.equal(member.harnessType, 'dsh')
+    assert.equal(member.backend, 'acp')
+    assert.equal(
+      (await call('read_messages', { receiver: 'main', kind: 'answer' })).messages[0]?.preview,
+      'checked',
+    )
+    assert.ok(!existsSync(join(cwd, '.teamwork/config.json')))
+  },
+)

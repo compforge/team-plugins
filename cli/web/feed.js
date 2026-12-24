@@ -79,6 +79,7 @@ export function current({ board, path, read, controls, openTime, conversation })
       ? table(
           [
             'Member',
+            'Harness / Backend / Model',
             'State',
             'Conditions',
             'Joined / Last delivery',
@@ -100,6 +101,13 @@ export function current({ board, path, read, controls, openTime, conversation })
                   el('br', ''),
                   small(m.identity),
                 ),
+            el(
+              'div',
+              '',
+              m.harness ?? '—',
+              el('br', ''),
+              small([m.harnessType, m.backend, m.model].filter(Boolean).join(' · ')),
+            ),
             el(
               'div',
               '',

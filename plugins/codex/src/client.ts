@@ -107,6 +107,7 @@ export class CodexClient implements Backend {
   constructor(
     private readonly seat: Seat,
     private readonly cwd: string,
+    private readonly env?: Record<string, string>,
   ) {
     this.preferences = new ModelPreferences(seat.run.role(seat.id).config.models)
   }
@@ -202,6 +203,7 @@ export class CodexClient implements Backend {
           void server.close()
         }
       },
+      this.env,
     )
     this.server = server
     await server.initialize()

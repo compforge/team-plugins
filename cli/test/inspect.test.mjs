@@ -375,7 +375,15 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   parallel.record(launch)
   for (const role of ['editor@api', 'editor@ui']) {
     parallel.record({ ...second, id: role, type: 'member.created', role, definition: 'editor' })
-    parallel.record({ ...second, id: 'bind-' + role, type: 'member.bound', role, backend: 'codex' })
+    parallel.record({
+      ...second,
+      id: 'bind-' + role,
+      type: 'member.bound',
+      role,
+      backend: 'codex-app-server',
+      harness: 'second',
+      harnessType: 'codex',
+    })
   }
   await parallel.flush()
   const [row] = (await catalog()).find((entry) => entry.session === 'parallel').runs
@@ -391,6 +399,9 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       phase: 'idle',
       pending: 0,
       joinedAt: second.time,
+      backend: 'codex-app-server',
+      harness: 'second',
+      harnessType: 'codex',
       conditions: [
         { type: 'Ready', status: 'True', reason: 'Available', lastTransitionTime: second.time },
         { type: 'Responsive', status: 'Unknown', reason: 'Idle', lastTransitionTime: second.time },
