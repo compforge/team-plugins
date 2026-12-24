@@ -5,6 +5,9 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0"
+  },
   "dependencies": {
     "@compforge/teamwork": "workspace:*",
     "@modelcontextprotocol/server": "2.6.0",

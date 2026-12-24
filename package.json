@@ -9,7 +9,7 @@
     "teamwork": "node cli/dist/index.js",
     "check": "tsc -b",
     "smoke": "pnpm build && node plugins/dsh/test/smoke.mjs",
-    "smoke:git": "pnpm build && node scripts/distribution.mjs"
+    "smoke:git": "pnpm build && node scripts/distribution.mjs codex && node scripts/distribution.mjs dsh"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-plugin-market-index": "0.3.0-rc.4",

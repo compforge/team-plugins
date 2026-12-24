@@ -22,10 +22,21 @@ Choose one host. This guide describes `main`. The marketplace and distribution b
 
 Sign in to a Codex CLI with plugin and App Server dynamic tool support (tested with 0.180.0). Make Node.js 24 and `codex` available on the plugin's PATH.
 
+**First install** from the GitHub repository `compforge/teamwork`.
+
 ```sh
 codex plugin marketplace add compforge/teamwork
 codex plugin add teamwork@teamwork
 ```
+
+**Upgrade** using the registered marketplace name `teamwork`. The first command refreshes the Git marketplace and installed plugin. Check the installed version in the `VERSION` column.
+
+```sh
+codex plugin marketplace upgrade teamwork
+codex plugin list -m teamwork
+```
+
+Restart Codex after installing or upgrading. If you see `not configured as a Git marketplace`, run `codex plugin marketplace list` to check the name and source. [Local builds](#build-from-source) use a separate update procedure.
 
 Members use Codex App Server by default with the local CLI login and sandbox settings. Check workspace permissions first. Members support read-only and workspace-write sandboxes and decline interactive approval requests.
 
@@ -104,8 +115,20 @@ pnpm build
 pnpm teamwork validate ./examples/patch-review
 ```
 
-- For a local Codex marketplace, run `codex plugin marketplace add "$PWD/dist/codex"` followed by `codex plugin add teamwork@teamwork`.
-- For DSH, use `dsh plugin --profile <profile> add ./plugins/dsh` with an existing development profile. Rebuild and restart the host after changes.
+### Codex local marketplace
+
+The local and Git sources both register as `teamwork`. When switching sources, remove the existing registration once with `codex plugin marketplace remove teamwork`. To use this checkout, run the following from its root.
+
+```sh
+codex plugin marketplace add "$PWD/dist/codex"
+codex plugin add teamwork@teamwork
+```
+
+Local sources do not support `marketplace upgrade`. After changing the source code, run `pnpm build`, repeat `codex plugin add teamwork@teamwork` and restart Codex. To return to published releases, remove the local registration and repeat the [Git installation](#codex).
+
+### DSH local plugin
+
+Use `dsh plugin --profile <profile> add ./plugins/dsh` with an existing development profile. Rebuild and restart the host after changes.
 
 ## Further reading
 

@@ -60,6 +60,10 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+    devDependencies:
+      '@modelcontextprotocol/client':
+        specifier: 2.6.0
+        version: 2.6.0
 
   plugins/codex:
     dependencies:
@@ -146,9 +150,6 @@ importers:
       '@deepseek-ai/dsh-working-directory':
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(709db9b126ff2e917b3cbfa9fab0b0d8)
-      '@modelcontextprotocol/client':
-        specifier: 2.6.0
-        version: 2.6.0
       esbuild:
         specifier: ^0.27.0
         version: 0.27.7

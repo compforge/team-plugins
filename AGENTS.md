@@ -95,7 +95,11 @@ teamwork/
 
 按 [README](README.zh-CN.md#从源码构建) 准备环境。在根目录运行 `make lint`、`make test`。共享规则在 Core 测试中覆盖，接入行为在对应宿主测试中覆盖。改动 ACP 时验证两个宿主。`pnpm smoke` 验证无界面 DSH，`pnpm smoke:git` 验证 Git 分发包。测试使用脚本化响应，协议改动还需实测真实适配器。
 
-[分发工作流](.github/workflows/dsh.yml) 按版本发布。Codex 递增 `plugins/codex/plugin/.codex-plugin/plugin.json` 的版本，市场指向 `dist-codex`。DSH 递增 `plugins/dsh/package.json` 的版本，插件和索引分别发布到 `dist-dsh` 和 `gh-pages`。同版本重跑保留原提交，验证安装结果时核对分发分支。
+两个宿主独立验证和发布。PR 验证当前候选包，合入 `main` 后各自检查分发历史。同版本保留原提交并跳过发布。验证安装结果时核对相应分支。
+
+- [Codex](.github/workflows/codex.yml) 使用 `make verify-codex`。同步更新 `plugins/codex/plugin/.codex-plugin/plugin.json`、`plugins/codex/package.json` 和 MCP 服务版本，发布到 `dist-codex`。
+- [DSH](.github/workflows/dsh.yml) 使用 `make verify-dsh`。递增 `plugins/dsh/package.json` 的版本，通过 Git 安装测试后原子推送 `dist-dsh` 和 `gh-pages`，再部署市场索引。
+- 跨宿主的 ACP 测试程序放在 `plugins/acp/test/`，避免依赖另一宿主的安装目录。
 
 ## 专题文档
 
