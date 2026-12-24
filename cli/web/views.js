@@ -78,7 +78,8 @@ export function overview({
       const active = g.active?.roles.find((m) => m.id === p.id)
       return [
         name,
-        leader ? harness : (p.backend ?? '—'),
+        leader ? harness : (p.harness ?? 'native'),
+        leader ? '—' : (p.backend ?? '—'),
         p.models?.join(' → ') ?? 'Default',
         p.model ?? '—',
         g.runs.length ? p.delivered : '—',
@@ -100,6 +101,7 @@ export function overview({
           [
             'Member',
             'Harness',
+            'Backend',
             'Model preferences',
             'Selected model',
             'Delivered',
@@ -500,7 +502,12 @@ export function contextSeries(groups, label, main, context, person) {
   for (const g of groups) {
     const seen = new Set()
     for (const e of g.events) {
-      if (e.type !== 'member.bound' || e.backend !== 'codex' || !e.session || seen.has(e.session))
+      if (
+        e.type !== 'member.bound' ||
+        (e.backend !== 'codex-app-server' && e.backend !== 'codex') ||
+        !e.session ||
+        seen.has(e.session)
+      )
         continue
       seen.add(e.session)
       const name = label(g, e.role)

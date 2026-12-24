@@ -24,7 +24,14 @@ export interface MemberCondition {
   lastTransitionTime: string
 }
 
-export interface MemberStatus {
+export interface MemberBinding {
+  harness: string
+  harnessType: string
+  backend: string
+  model?: string
+}
+
+export interface MemberStatus extends Partial<MemberBinding> {
   phase: 'idle' | 'queued' | 'running' | 'faulted'
   pending: number
   busySince?: string

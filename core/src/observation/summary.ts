@@ -8,6 +8,7 @@ import {
   initialStatus,
   identity,
   type MemberStatus,
+  type MemberBinding,
 } from '../runtime/member.js'
 import type { FaultReason, PlaybookEvent, Trigger } from './events.js'
 
@@ -63,7 +64,7 @@ export function summarize(events: PlaybookEvent[]) {
     const active = new Map<string, BusyInterval>()
     const failures = new Map<string, number>()
     const faults = new Map<string, FaultReason>()
-    const bindings = new Map<string, { backend: string; session?: string; model?: string }>()
+    const bindings = new Map<string, MemberBinding & { session?: string }>()
     const coordination = { inputs: 0, messages: 0, followups: 0, interrupts: 0 }
     let posts = 0,
       closed: string | undefined
@@ -99,7 +100,13 @@ export function summarize(events: PlaybookEvent[]) {
         }
         case 'member.bound':
           if (member) member.joinedAt ??= e.time
-          bindings.set(e.role, { backend: e.backend, session: e.session, model: e.model })
+          bindings.set(e.role, {
+            harness: e.harness,
+            harnessType: e.harnessType,
+            backend: e.backend,
+            session: e.session,
+            model: e.model,
+          })
           break
         case 'member.released':
           if (bindings.get(e.role)?.session === e.session) bindings.delete(e.role)
@@ -196,6 +203,7 @@ export function summarize(events: PlaybookEvent[]) {
       const queue = jobs.filter((d) => !d.outcome)
       const fault = faults.get(role.id)
       const member = membership.get(role.id)
+      const binding = bindings.get(role.id)
       if (member) {
         roster.push({
           id: role.id,
@@ -207,11 +215,17 @@ export function summarize(events: PlaybookEvent[]) {
           name: role.name ?? role.id,
           role: hasMain && role.id === 'main' ? 'leader' : (role.role ?? role.id),
           ...member,
+          ...(binding && {
+            harness: binding.harness,
+            harnessType: binding.harnessType,
+            backend: binding.backend,
+            model: binding.model,
+          }),
         })
       }
       return {
         ...role,
-        ...bindings.get(role.id),
+        ...binding,
         fault,
         queued: queue.length,
         delivered: jobs.filter((d) => d.outcome === 'delivered').length,

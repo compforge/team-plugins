@@ -12,14 +12,15 @@ import {
   listBoards,
   discover,
   guidance,
-  delegationDisabled,
+  resolveHarnesses,
+  codexHome,
   Teamwork,
   type Role,
   type Playbook,
 } from '@compforge/teamwork'
 import {
-  resolveHarnesses,
   registerAcpClients,
+  installedAdapters,
   memberClient,
   leaderTools,
   LeaderBoards,
@@ -80,25 +81,28 @@ class LeaderSession {
     )
   }
   private async open(playbook: Playbook, signal: AbortSignal) {
-    const commands = await resolveHarnesses(playbook, 'codex')
+    const harnesses = await resolveHarnesses(playbook, 'codex', { adapters: installedAdapters })
     const name = playbook.name
     signal.throwIfAborted()
     const run = this.team.open(playbook, {
       cwd: this.cwd,
+      harnesses,
+      codexHomeId: codexHome().id,
       observe: this.history.record,
       log(event, detail) {
         console.error('Teamwork', name, event, detail)
       },
     })
     for (const role of playbook.roles.values()) {
-      if (!delegationDisabled(playbook, role) && !commands.has(role.id))
+      const harness = harnesses.get(role.id)
+      if (harness?.backend === 'codex-app-server')
         this.team.clients.register(role.identity, ({ metadata: { id } }, observer) =>
-          memberClient(observer, new CodexClient({ run, id }, this.cwd)),
+          memberClient(observer, new CodexClient({ run, id }, this.cwd, harness.env)),
         )
     }
     registerAcpClients(
       this.team.clients,
-      commands,
+      harnesses,
       run,
       (error) => console.error('Teamwork ACP', error),
       async (turn, execute) => {
@@ -116,7 +120,7 @@ class LeaderSession {
       return undefined
     })
     await this.hooks
-    console.error('Teamwork opened', name, run.id, 'ACP roles', commands.size)
+    console.error('Teamwork opened', name, run.id, 'roles', harnesses.size)
     return run
   }
 

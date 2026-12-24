@@ -1,12 +1,10 @@
 import { readFile, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 // @spec Resolve only catalog IDs. Codex appends renames, so the last nonblank name wins.
 // @case id=rename,desc=index changes without Teamwork activity,expect=next refresh shows the new name
 // @link docs/observation.md#查看主会话
-export function codexSessionNames() {
-  const home = process.env.CODEX_HOME || join(homedir(), '.codex')
+export function codexSessionNames(home: string) {
   const file = join(home, 'session_index.jsonl')
   let cache: { stamp: string; names: Map<string, string> } | undefined
   let warned: string | undefined

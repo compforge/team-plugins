@@ -35,7 +35,7 @@ Codex、DSH 和 ACP 共用[插件收件箱](../plugins/acp/src/inbox.ts)。它�
 
 用户恢复原来的主会话时，宿主根据 Harness、主会话 ID 和 Playbook 名找到[原 Board](board.md#持久化与恢复)。已加入成员的身份可以跨绑定延续。只有收到新工作，才需要尝试连接对应的成员 Session。
 
-1. 调用 [BoardBinding.previousSession](../core/src/runtime/index.ts) 查候选引用。Backend、Harness、模型选择和工作目录都要匹配。私有引用留在宿主侧，成员不能据此获得新绑定权限。
+1. 调用 [BoardBinding.previousSession](../core/src/runtime/index.ts) 查候选引用。Backend、Harness 名称和类型、启动配置指纹、模型选择和工作目录都要匹配。指纹覆盖实际使用的 ACP 命令、配置的环境变量和 Codex Home。更换名称或目录会新建会话。直接在同一目录内切换登录账号无法通过指纹识别。私有引用留在宿主侧，成员不能据此获得新绑定权限。
 2. 由 Backend 判断能否恢复。没有兼容引用、明确找不到会话，或适配器在提交前明确无法恢复时，可新建会话。其他错误按后端契约报告，不能假定输入从未送达。
 3. 绑定成功调用 `bound` 记录新引用。新会话在提交首条提示词前用 `newSessionPrompt` 补充上下文。曾经处理过工作的成员会得到目标和最近进展、协作消息的线索，按需回查原文。复用已有会话时保留原上下文。
 4. 插件自行校验原生会话和轮次，丢弃迟到的活动。`released` 解除当前连接，储存的 ID 可以继续作为候选，直到下一次绑定替换它。
@@ -93,7 +93,7 @@ Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main S
 
 ## 角色配置
 
-[解析器](../plugins/acp/src/harnesses.ts) 按字段依次采用 `~/.teamwork/config.json` 的角色覆盖、`roles/<id>/config.json` 和宿主默认值。角色覆盖只允许 `harness`、`models`，后者整体替换角色候选列表。配置在下次打开绑定时生效。省略模型时沿用角色设置或所选 Harness 的默认模型，Codex 使用本机 CLI 默认值。
+[解析器](../core/src/harnesses.ts) 按字段依次采用 `~/.teamwork/config.json` 的角色覆盖、`roles/<id>/config.json` 和宿主默认值。角色覆盖只允许 `harness`、`models`，后者整体替换角色候选列表。配置在下次打开绑定时生效。省略模型时沿用角色设置或所选 Harness 的默认模型，Codex 使用本机 CLI 默认值。
 
 若指定 `models`，提供一个按偏好排序、非空且不重复的模型 ID 数组。每个 Client 在首次提交任务前选择第一个可用候选。
 
@@ -105,21 +105,55 @@ Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main S
 
 候选用尽时向 Leader 报告，禁止切到列表外的默认模型。连接、鉴权或其他执行错误不会触发换模型重试。任何已经提交的工作都不得为了切换模型而重放。
 
-例如在 DSH 中让 Shipyard 的架构师和开发者使用 Codex，先安装并登录兼容的 ACP 适配器，将路径替换为本机路径。
+### 常规使用
+
+Role 的 `harness` 引用名称，`models` 选择模型。可以只写 `roles`，也可以直接使用角色定义中的名称。以下配置让开发者使用 Codex，评审者使用 DSH。
 
 ```json
 {
-  "harnesses": { "codex": ["/opt/agents/bin/codex-acp"] },
   "roles": {
-    "shipyard/architect": { "harness": "codex" },
-    "shipyard/developer": { "harness": "codex" }
+    "patch-review/developer": { "harness": "codex" },
+    "patch-review/reviewer": { "harness": "dsh" }
   }
 }
 ```
 
-省略 Harness、指定 `native` 或指定当前宿主名都会选择宿主默认 Backend。因此同一配置在 Codex 下仍使用 App Server。要在两个宿主都强制使用 ACP，选用不同名称如 `codex-preview`，并在 `harnesses` 中提供对应命令和参数。
+省略 `harness` 或使用保留名 `native` 时继承当前宿主环境。显式名称先查本地定义，再查[内置项](../plugins/acp/src/harnesses.ts)。内置项的名称与类型相同。
 
-只有宿主可声明命令，任何受信任的 Playbook 都可能请求已配置的命令。缺少所需命令映射会阻止打开团队。禁用委派的角色仍校验语法，跳过可用性检查。进程启动和模型选择错误在首次执行时报告。
+| 名称 | 在 Codex 中 | 在 DSH 中 |
+| --- | --- | --- |
+| `codex` | 原生 App Server | Codex ACP |
+| `dsh` | DSH 的 ACP profile | 原生子 Agent |
+| `claude`、`gemini`、`opencode` | 对应的 ACP 适配器 | 对应的 ACP 适配器 |
+
+跨宿主需要预先安装对应的适配器。Teamwork 通过 acpx 探测本地入口，不自动下载。找不到入口时可在本地 `harnesses` 中显式提供 `command`。未定义名称、缺少适配器且没有命令都会阻止激活。禁用委派的角色跳过可用性检查。显式命令在首次使用时启动。
+
+### 高级用法
+
+在 `~/.teamwork/config.json` 中声明额外的具名 Harness。例如，开发者和评审者使用同一款 Codex，并分别加载两个目录的配置。将路径替换为已初始化的本机绝对路径。
+
+```json
+{
+  "harnesses": [
+    { "name": "codex", "type": "codex", "env": { "CODEX_HOME": "/home/alex/.codex" } },
+    { "name": "codex2", "type": "codex", "env": { "CODEX_HOME": "/home/alex/.codex2" } }
+  ],
+  "roles": {
+    "patch-review/developer": { "harness": "codex" },
+    "patch-review/reviewer": { "harness": "codex2" }
+  }
+}
+```
+
+- `name` 唯一，允许覆盖同名内置项。`native` 始终保留给宿主。
+- `type` 决定 Backend。类型匹配宿主时使用原生实现。其他情况优先使用显式 `command`，省略时查找该类型的内置 ACP 入口。
+- `env` 是子进程的字符串环境变量覆盖。原生 DSH 共享宿主进程，无法隔离额外环境变量，配置非空 `env` 会阻止激活。
+- `command` 是 ACP 程序及参数组成的数组。启动不经过交互式 shell，不能依赖 alias。新类型需要配置完整命令。
+- 仅本机配置可以定义命令和环境变量。受信任的 Playbook 能按名称选择这些环境。登录凭证由各 Harness 管理。
+
+### 迁移旧配置
+
+将旧的 `"harnesses": {"codex": ["/opt/bin/codex-acp"]}` 改为 `"harnesses": [{"name": "codex", "type": "codex", "command": ["/opt/bin/codex-acp"]}]`。若内置项已能找到适配器，可直接删除该映射。旧对象格式会被拒绝。旧会话引用缺少启动配置指纹，升级后首次委派会建立新成员会话，共享 Board 保留。
 
 ## 接入新的 Backend
 

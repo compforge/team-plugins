@@ -10,7 +10,11 @@ import { randomUUID } from 'node:crypto'
 import { Board } from '../board/index.js'
 import { required, type Playbook } from '../loader/index.js'
 
+import type { ResolvedHarness } from '../harnesses.js'
+
 export interface Host {
+  harnesses?: ReadonlyMap<string, ResolvedHarness>
+  codexHomeId?: string
   clients: ClientRegistry
   cwd?: string
   nativeModel?: string
@@ -112,7 +116,7 @@ export class BoardBinding {
     )
     try {
       const saved = this.store.restore()
-      if (host.observe) this.record(activationEvent(playbook), joinedAt)
+      if (host.observe) this.record(activationEvent(playbook, host.codexHomeId), joinedAt)
       if (saved) this.resume(saved, joinedAt)
       if (goal !== undefined && !saved?.goals.some((g) => g.text === goal)) {
         if (saved && saved.goals.length >= this.board.maxGoals) {
@@ -182,9 +186,12 @@ export class BoardBinding {
   }
   private sessionTarget(m: Controller, backend: string) {
     const { harness, models } = m.member.spec.role.config
+    const resolved = this.host.harnesses?.get(m.role.id)
     return {
       backend,
-      harness: harness && harness !== 'native' ? harness : backend,
+      harness: resolved?.name ?? (harness && harness !== 'native' ? harness : backend),
+      harnessType: resolved?.type ?? backend,
+      fingerprint: resolved?.fingerprint,
       models:
         models ?? (backend !== 'acp' && this.host.nativeModel ? [this.host.nativeModel] : undefined),
       cwd: this.host.cwd,
@@ -214,6 +221,8 @@ export class BoardBinding {
     const target = this.sessionTarget(m, backend)
     if (
       ref.harness === target.harness &&
+      ref.harnessType === target.harnessType &&
+      ref.fingerprint === target.fingerprint &&
       isDeepStrictEqual(ref.models, target.models) &&
       ref.cwd === target.cwd
     )
@@ -230,16 +239,34 @@ export class BoardBinding {
       this.roster.notice(
         role + ' started a fresh session. Check prior effects and supply missing context.',
       )
-    if (session) this.store.sessions.set(key, { id: session, ...this.sessionTarget(m, backend) })
+    const target = this.sessionTarget(m, backend)
+    const binding = { harness: target.harness, harnessType: target.harnessType, backend, model }
+    m.bind(binding)
+    if (session) this.store.sessions.set(key, { id: session, ...target })
     else this.store.sessions.delete(key)
     if (!m.join(time)) this.store.save(this.roster.list())
-    this.record({ type: 'member.bound', role, backend, session, model }, time)
+    this.record(
+      {
+        type: 'member.bound',
+        role,
+        ...binding,
+        session,
+        codexHomeId: this.host.harnesses?.get(m.role.id)?.codexHomeId,
+      },
+      time,
+    )
+    this.host.log(
+      'member bound',
+      role + ' harness=' + binding.harness + ' type=' + binding.harnessType + ' backend=' + backend,
+    )
   }
   released(role: string, session: string) {
     if (this.closed || !this.roster.find(role)) return
     const key = this.roster.get(role).member.metadata.identity
     if (this.store.sessions.get(key)?.id !== session) return
     // Releasing a live binding frees a slot. Keep the session ID until a successor binds.
+    this.roster.get(role).bind()
+    this.store.save(this.roster.list())
     this.record({ type: 'member.released', role, session })
     this.host.log('member released', role + ' session=' + session)
   }

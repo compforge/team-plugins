@@ -1,4 +1,4 @@
-import type { MemberActivity } from '../runtime/member.js'
+import type { MemberActivity, MemberBinding } from '../runtime/member.js'
 import type { Message } from '../board/message.js'
 import { createHash } from 'node:crypto'
 import type { RoleConfig, Playbook } from '../loader/index.js'
@@ -25,6 +25,7 @@ export type Observation =
       type: 'playbook.activated'
       playbook: string
       specHash: string
+      codexHomeId?: string
       files?: Playbook['files']
       roles: Participant[]
       maxMembers?: number
@@ -54,7 +55,7 @@ export type Observation =
       postIds: string[]
     }
   | { type: 'member.created'; role: string; name?: string; definition: string; first?: boolean }
-  | { type: 'member.bound'; role: string; backend: string; session?: string; model?: string }
+  | ({ type: 'member.bound'; role: string; session?: string; codexHomeId?: string } & MemberBinding)
   | { type: 'member.released'; role: string; session: string }
   | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason }
   | { type: 'member.reminder' | 'member.busy' | 'member.idle' | 'member.silent'; role: string }
@@ -96,7 +97,7 @@ export type PlaybookEvent = Observation & {
  * @why Physical roots and file contents can expose private workspace data in the journal.
  * @link docs/observation.md#事件契约
  */
-export function activationEvent(playbook: Playbook): Observation {
+export function activationEvent(playbook: Playbook, codexHomeId?: string): Observation {
   const roles = [playbook.leader, ...playbook.roles.values()]
   const definition = roles.map(({ id, description, instructions, skills, watch, config }) => ({
     id,
@@ -112,6 +113,7 @@ export function activationEvent(playbook: Playbook): Observation {
     .digest('hex')
   return {
     type: 'playbook.activated',
+    codexHomeId,
     playbook: playbook.name,
     specHash,
     files: playbook.files.map(({ path, source, layer }) => ({ path, source, layer })),

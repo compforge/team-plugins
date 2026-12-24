@@ -111,7 +111,7 @@ function group(playbook, board, runs, recorded) {
     }
   for (const m of board?.members ?? []) {
     const role = roles.get(m.id) ?? { id: m.id, watch: [], delivered: 0, failed: 0 }
-    roles.set(m.id, { ...role, phase: m.phase })
+    roles.set(m.id, { ...role, ...m })
   }
   const main = roles.has('leader') && !roles.has('main') ? 'leader' : 'main'
   const latest = runs.at(-1)

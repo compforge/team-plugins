@@ -15,13 +15,14 @@ import {
   type BoardBinding,
   type Seat,
   type ClientRegistry,
+  type ResolvedHarness,
 } from '@compforge/teamwork'
 import { ModelPreferences } from './models.js'
 import { serveMember } from './mcp.js'
 
 export { ModelPreferences, memberClient, type Backend, type BackendInput }
 
-export { resolveHarnesses } from './harnesses.js'
+export { installedAdapters } from './harnesses.js'
 export { leaderTools, LeaderBoards } from './leader.js'
 export { messageTools } from './messages.js'
 export { output, memberOutput } from './mcp.js'
@@ -36,12 +37,13 @@ type Dispatch = (
 /** Resolve external roles when the Board opens. The host retains its own execution and cancellation boundary. */
 export function registerAcpClients(
   clients: ClientRegistry,
-  commands: ReadonlyMap<string, string[]>,
+  harnesses: ReadonlyMap<string, ResolvedHarness>,
   run: BoardBinding,
   onError: (error: unknown) => void,
   dispatch: Dispatch,
 ) {
-  for (const [roleId, command] of commands) {
+  for (const [roleId, harness] of harnesses) {
+    if (harness.backend !== 'acp') continue
     clients.register(
       run.playbook.roles.get(roleId)!.identity,
       ({ metadata: { id }, spec: { role } }, observer) => {
@@ -50,7 +52,7 @@ export function registerAcpClients(
             role.skills.join(', ') +
             '. Report unavailable skills to the Leader.'
           : ''
-        return memberClient(observer, acpClient({ run, id }, command, skills, onError, dispatch))
+        return memberClient(observer, acpClient({ run, id }, harness, skills, onError, dispatch))
       },
     )
   }
@@ -94,7 +96,7 @@ async function selectModel(
 async function connect(
   seat: Seat,
   cwd: string,
-  command: string[],
+  harness: Extract<ResolvedHarness, { backend: 'acp' }>,
   onError: (error: unknown) => void,
   signal: AbortSignal,
   preferences: ModelPreferences,
@@ -113,7 +115,7 @@ async function connect(
         },
       },
       cwd,
-      agentRegistry: createAgentRegistry({ overrides: { teamwork: command } }),
+      agentRegistry: createAgentRegistry({ overrides: { teamwork: harness.command } }),
       sessionStore: {
         async load(id) {
           return records.get(id)
@@ -125,6 +127,7 @@ async function connect(
       mcpServers: [relay.config],
       permissionMode: 'deny-all',
       nonInteractivePermissions: 'deny',
+      agentProcessEnv: harness.env,
       agentProcessEnvAllow: ['CODEX_HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'],
       timeoutMs: 60000,
     })
@@ -245,7 +248,7 @@ export function diagnostic(error: unknown) {
 // The host owns each turn's cancellation signal. Only the connection survives between turns.
 function acpClient(
   seat: Seat,
-  command: string[],
+  harness: Extract<ResolvedHarness, { backend: 'acp' }>,
   skills: string,
   onError: (error: unknown) => void,
   dispatch: Dispatch,
@@ -259,7 +262,7 @@ function acpClient(
   async function execute(turn: BackendInput, cwd: string, signal: AbortSignal) {
     signal.throwIfAborted()
     const first = !session
-    session ??= { cwd, connection: connect(seat, cwd, command, onError, signal, preferences) }
+    session ??= { cwd, connection: connect(seat, cwd, harness, onError, signal, preferences) }
     if (session.cwd !== cwd) throw new Error('Workspace changed during ACP assignment')
     const client = await session.connection.catch((error) => {
       session = undefined

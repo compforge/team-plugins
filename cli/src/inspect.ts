@@ -2,7 +2,7 @@ import { inspectorAssets } from './assets.js'
 import { codexSessionNames } from './codex-names.js'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
-import { codexContext } from './codex-context.js'
+import { codexContext, codexHomes } from './codex-context.js'
 import {
   isMessageKind,
   listBoards,
@@ -56,8 +56,8 @@ type SessionRow = Awaited<ReturnType<typeof describe>> & {
 // @spec A Main Session is discoverable from either source. Cache counts, never message bodies.
 // @case id=board-only,desc=recording disabled,expect=one session even with several Boards
 // @link docs/observation.md#查看主会话
-function catalog(harness: string) {
-  const resolveNames = harness === 'codex' ? codexSessionNames() : undefined
+function catalog(harness: string, homes: Map<string, string>) {
+  const indexes = Array.from(homes.values(), (home) => codexSessionNames(home))
   const cache = new Map<string, { stamp: string; summary: Awaited<ReturnType<typeof describe>> }>()
   const boards = new Map<string, BoardRow>()
   return async () => {
@@ -103,17 +103,19 @@ function catalog(harness: string) {
       index.set(session, record)
     }
     for (const key of stale) boards.delete(key)
-    if (resolveNames && index.size) {
+    for (const resolveNames of indexes) {
+      if (!index.size) break
       const names = await resolveNames(new Set(index.keys()))
-      if (names) for (const row of index.values()) row.name = names.get(row.session)
+      if (names) for (const row of index.values()) row.name ??= names.get(row.session)
     }
     return [...index.values()].sort((a, b) => b.updated.localeCompare(a.updated))
   }
 }
 
 export async function inspect(harness: string, session?: string) {
-  const list = catalog(harness)
-  const context = harness === 'codex' ? codexContext() : undefined
+  const homes = harness === 'codex' ? await codexHomes() : new Map<string, string>()
+  const list = catalog(harness, homes)
+  const context = harness === 'codex' ? codexContext(homes) : undefined
   const prefix = '/' + randomUUID() + '/'
   const assets = await inspectorAssets()
   const server = createServer(async (req, res) => {

@@ -15,6 +15,8 @@ interface MemberSession {
   id: string
   backend: string
   harness: string
+  harnessType?: string
+  fingerprint?: string
   models?: string[]
   cwd?: string
 }

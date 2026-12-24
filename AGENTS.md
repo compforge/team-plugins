@@ -49,6 +49,7 @@ flowchart TB
 teamwork/
 ├── core/
 │   └── src/
+│       ├── harnesses.ts        # 本地具名 Harness、角色覆盖与 Backend 选择
 │       ├── loader/             # Playbook 分层发现、角色与授权规则校验
 │       ├── board/              # 目标、消息、操作记录和 SQLite 存储
 │       ├── runtime/
@@ -73,7 +74,7 @@ teamwork/
 │   │       ├── main.ts         # 主会话主动通知
 │   │       └── sessions.ts     # 子 Agent 和外部角色的生命周期
 │   └── acp/
-│       └── src/                # 两宿主共用的 Leader 工具、Harness 选择和 ACP 适配
+│       └── src/                # 两宿主共用的 Leader 工具、内置 ACP 入口探测和适配
 ├── cli/
 │   ├── src/                    # 发现、校验、会话查询和 Inspector 服务
 │   └── web/                    # 只读 Inspector

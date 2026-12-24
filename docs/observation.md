@@ -18,7 +18,7 @@ teamwork inspect
 
 在 **Overview** 选择 Playbook 缩小范围。展开 **Observation coverage** 查看运行期间实际加载的文件来自项目还是用户目录。**Participants** 的 **Model preferences** 来自角色配置，**Selected model** 来自 Client 绑定会话时上报的模型。无法确认时显示 `—`。模型记录不依赖用户输入 Hook。缺少关闭事件时，无法仅凭日志判断进程是否仍存活。
 
-Codex 名称取自本机 `$CODEX_HOME/session_index.jsonl`，默认位于 `~/.codex`。名称仅用于展示，改名不会改变排序。没有可读名称时显示 ID。
+Inspector 依次从当前 Codex Home 和本地配置中声明的 Codex Home 读取 `session_index.jsonl`，同一 ID 优先使用当前目录的名称。名称仅用于展示，改名不会改变排序。没有可读名称时显示 ID。
 
 ## 查看 Board
 
@@ -76,7 +76,7 @@ teamwork tail <thread-id>
 
 ### 上下文使用
 
-在有 Codex 记录的 Timeline 中，Inspector 从本地 `$CODEX_HOME/sessions` 读取主线程和已记录成员绑定的 rollout。以 `token_count` 中的 `last_token_usage.total_tokens` 为样本，显示最新用量和可用时的窗口占比。只在内存保留时间、计数和窗口大小，原始对话不会写入 Teamwork 或传给浏览器。
+在有 Codex 记录的 Timeline 中，Inspector 在启动时加载当前目录及[具名 Harness](harness.md#角色配置) 的 Codex Home，按主线程与成员绑定记录的目录标识读取对应 `sessions` 下的 rollout。无匹配目录时留空。以 `token_count` 中的 `last_token_usage.total_tokens` 为样本，显示最新用量和可用时的窗口占比。只在内存保留时间、计数和窗口大小，原始对话不会写入 Teamwork 或传给浏览器。
 
 Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下降本身不能证明发生过压缩。没有相应用量样本的会话仍可查看活动。
 
@@ -93,7 +93,7 @@ Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下
 [事件](../core/src/observation/events.ts) 以唯一 ID、UTC 时间、`activationId` 和类型关联。`playbook.activated` 记录 Playbook、实际文件的相对路径、来源和从零开始的层级。指纹覆盖已加载的指引、授权、工具、订阅和配置。`playbook.closed` 标记绑定结束。
 
 - `board.published` 的 `role` 是发布成员 ID，完整模式下 `input.sender` 是发送者的本地地址。Board 操作记录保留发布时的岗位，供角色筛选使用。`postId` 可关联消息和队列。
-- `member.bound` 绑定成员会话，可包含 `model`。`member.released` 结束当前连接的关联，摘要清除匹配绑定。持久化引用仍可供下次[恢复会话](harness.md#会话恢复)使用。
+- `member.bound` 绑定成员会话，记录 `harness`、`harnessType`、`backend` 和可用的 `model`。`member.released` 结束当前连接的关联，摘要清除匹配绑定。持久化引用仍可供下次[恢复会话](harness.md#会话恢复)使用。
 - `member.steered` 的 `accepted` 表示原生补充成功，`declined` 表示插件将另行处理，`unknown` 表示需要核实是否送达。`member.completed` 仅记录一次结果，成员是否空闲由插件独立报告。
 
 日志在调度路径外串行追加，正常关闭时等待写完。写入失败会停止该记录器并输出诊断。异常退出可能丢失待写事件，读取时忽略末尾未完成行。事件日志只用于观察，恢复依赖 Board 和宿主会话。

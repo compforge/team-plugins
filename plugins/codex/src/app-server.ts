@@ -33,9 +33,11 @@ export class AppServer {
     private readonly onEvent: (method: string, params: unknown) => void,
     private readonly onRequest: (method: string, params: unknown) => unknown,
     private readonly disconnected: (error: Error) => void,
+    env?: Record<string, string>,
   ) {
     this.child = spawn('codex', ['app-server', '-c', 'plugins.teamwork@teamwork.enabled=false'], {
       cwd,
+      env: env ? { ...process.env, ...env } : undefined,
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     this.exited = new Promise((resolve) => this.child.once('close', () => resolve()))

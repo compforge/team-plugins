@@ -1,3 +1,10 @@
+export {
+  resolveHarnesses,
+  readHarnessConfig,
+  codexHome,
+  type Harness,
+  type ResolvedHarness,
+} from './harnesses.js'
 export type { Layer, PlaybookFile } from './loader/files.js'
 export {
   discover,

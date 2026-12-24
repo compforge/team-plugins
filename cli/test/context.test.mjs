@@ -4,7 +4,7 @@ import { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { codexContext } from '../dist/codex-context.js'
+import { codexContext, codexHomes } from '../dist/codex-context.js'
 import { contextRows, contextSeries } from '../web/views.js'
 
 const stamp = (n) => new Date(Date.UTC(2026, 11, 1, 0, 0, n)).toISOString()
@@ -38,7 +38,7 @@ test('Timeline reads only usage from recorded Codex bindings and resumes at a co
     }) + '\n'
   const [main, child, other] = [randomUUID(), randomUUID(), randomUUID()]
   const events = [{ time: stamp(1) }, binding(child), binding(other, 'editor', 'acp')]
-  const context = codexContext(home)
+  const context = codexContext(new Map([['main', home]]))
   const partial = usage(5, 20, 400)
   await writeFile(file(main), usage(0, 50) + 'bad\n' + usage(2, 75, 400) + partial.slice(0, 50))
   await writeFile(file(child), 'x'.repeat(130000) + '\n' + usage(2, 22) + usage(4, -5) + usage(4, 35))
@@ -117,4 +117,53 @@ test('Context rows use only samples in range and retain separate traces when the
     restored.rows.get('editor').map((s) => s.points.length),
     [2, 2],
   )
+})
+
+test('Inspector resolves journal home IDs against configured Codex homes only', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'context-homes-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const config = join(root, 'config.json')
+  const first = join(root, 'first'),
+    second = join(root, 'second')
+  await writeFile(
+    config,
+    JSON.stringify({
+      harnesses: [first, second].map((home, i) => ({
+        name: 'host' + i,
+        type: 'codex',
+        env: { CODEX_HOME: home },
+      })),
+    }),
+  )
+  const homes = await codexHomes(config)
+  const homeId = (path) => [...homes].find(([, p]) => p === path)[0]
+  const main = randomUUID(),
+    child = randomUUID(),
+    unknown = randomUUID()
+  for (const [home, used] of [
+    [first, 111],
+    [second, 222],
+  ]) {
+    const dir = join(home, 'sessions', '2026', '12', '01')
+    await mkdir(dir, { recursive: true })
+    for (const id of [main, child, unknown])
+      await writeFile(
+        join(dir, 'rollout-ts-' + id + '.jsonl'),
+        JSON.stringify({
+          timestamp: stamp(5),
+          type: 'event_msg',
+          payload: { type: 'token_count', info: { last_token_usage: { total_tokens: used } } },
+        }) + '\n',
+      )
+  }
+  const events = [
+    { type: 'playbook.activated', time: stamp(1), codexHomeId: homeId(first) },
+    { ...binding(child, 'editor', 'codex-app-server'), codexHomeId: homeId(second) },
+    { ...binding(unknown, 'other', 'codex-app-server'), codexHomeId: second },
+  ]
+  const context = await codexContext(homes)(main, events)
+  assert.equal(context[main][0].used, 111)
+  assert.equal(context[child][0].used, 222)
+  assert.equal(context[unknown], undefined)
+  assert.ok(!JSON.stringify(context).includes(root))
 })

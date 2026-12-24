@@ -42,6 +42,8 @@ for await (const frame of createInterface({ input: process.stdin })) {
       break
     case 'thread/start':
     case 'thread/resume':
+      if (process.env.TEAMWORK_TEST_MARKER === 'private-marker')
+        appendFileSync(join(process.env.CODEX_HOME, 'threads.log'), method + '\n')
       if (params.threadId && existsSync(file('missing'))) {
         send({
           id,

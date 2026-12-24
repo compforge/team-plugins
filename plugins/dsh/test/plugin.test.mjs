@@ -64,7 +64,7 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
     await writeFile(
       join(home, '.teamwork/config.json'),
       JSON.stringify({
-        harnesses: { codex: command },
+        harnesses: [{ name: 'codex', type: 'codex', command }],
         roles: { 'patch-review/developer': { harness: 'codex' } },
       }),
     )

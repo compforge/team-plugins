@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
@@ -27,7 +28,7 @@ async function handle(method, params) {
     }
   if (method === 'session/load') {
     assert.equal(params.sessionId, 'test-session')
-    if (process.argv.includes('--missing')) throw new Error('Unknown session')
+    if (existsSync('.missing-acp-session')) throw new Error('Unknown session')
     restored = true
   }
   if (method === 'session/new' || method === 'session/load') {
@@ -35,7 +36,7 @@ async function handle(method, params) {
     await client.connect(new StdioClientTransport({ command: config.command, args: config.args }))
     if (restored) return {}
     return {
-      sessionId: process.argv.includes('--missing') ? 'other-session' : 'test-session',
+      sessionId: existsSync('.missing-acp-session') ? 'other-session' : 'test-session',
       models: {
         currentModelId: 'standard',
         availableModels: [
@@ -88,6 +89,7 @@ async function handle(method, params) {
       'read_messages',
     ])
     if (process.argv.includes('--expect-quick')) {
+      assert.equal(process.env.TEAMWORK_TEST_HARNESS, 'external')
       assert.match(input, /You are developer@api\./)
       assert.deepEqual(
         (await call('read_goals', {})).goals.map((g) => g.text),

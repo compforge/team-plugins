@@ -14,6 +14,7 @@ import {
   initialStatus,
   type Member,
   type MemberMetadata,
+  type MemberBinding,
   type MemberStatus,
 } from './member.js'
 import { ExecutionUnconfirmed, type Client, type MemberObserver, type ClientFactory } from './client.js'
@@ -171,6 +172,15 @@ export class Controller {
         .map((message) => 'read_messages(' + JSON.stringify({ ids: [message] }) + ')'),
       input,
     ].join('\n')
+  }
+  bind(binding?: MemberBinding) {
+    if (binding) Object.assign(this.state, binding)
+    else {
+      delete this.state.harness
+      delete this.state.harnessType
+      delete this.state.backend
+      delete this.state.model
+    }
   }
   join(time: string) {
     if (this.joined) return false
