@@ -30,7 +30,7 @@ import { CodexMainClient } from './main.js'
 import { CodexClient } from './client.js'
 import { observeLeader } from './observe.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.20.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.21.0' })
 const leaders = new Map<string, LeaderSession>()
 let stopping = false
 
