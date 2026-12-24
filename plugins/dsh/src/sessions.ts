@@ -209,7 +209,12 @@ export function nativeSessions(ctx: Context) {
           .map((b) => b.text)
           .join('\n')
       } finally {
-        if (!reusable || run.closed || run.previousSession(memberId, 'dsh') !== childId)
+        if (
+          !reusable ||
+          signal.aborted ||
+          run.closed ||
+          run.previousSession(memberId, 'dsh') !== childId
+        )
           children.delete(childId)
       }
     }

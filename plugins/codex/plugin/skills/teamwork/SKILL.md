@@ -60,6 +60,11 @@ satisfy an independent check.
   follow-ups to members. On a heartbeat, review progress. For `system:loop`,
   inspect the cited posts. Delivery continues. If a decision is needed,
   send it directly to both members on the same task.
+- Use remove_member({playbook,member}) only to retire an exact local member
+  from read_members. Queued or running work requires force:true. Verify the
+  previous execution stopped and check its effects before reassigning work.
+  Never remove main or act on silence alone. Topics starting with system.
+  are reserved. Check read_members and current assignments on roster updates.
 - On resume, use playbook_list with cwd, then read_goals and read_members.
   Both reads cover all teams by default. Pass playbook to focus on one.
   Collect pending notices with wait_updates({seconds:0}) on a new turn.

@@ -36,6 +36,7 @@ function tool<S extends z.ZodRawShape>(
     // MCP validates before the handler. Direct callers validate inside call.
     memberSchema: (playbook: string) => z.strictObject(shape, { error: memberError(playbook) }),
     call: (seat: Seat, input: unknown) => {
+      seat.signal?.throwIfAborted()
       return invoke(seat, inputSchema.parse(input, { error: memberError(seat.run.playbook.name) }))
     },
   }
@@ -58,7 +59,7 @@ export const messageTools = [
     {
       content: str,
       kind,
-      topic: opt,
+      topic: opt.describe('Exact topic. The system. prefix is reserved.'),
       receivers: z.array(str).optional(),
       task: opt,
       replyTo: opt.describe('ID of a message on this Board. Required for kind answer.'),

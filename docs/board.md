@@ -95,6 +95,14 @@ Playbook 和角色的 `maxMembers` 同时约束直接投递和订阅。未设置
 
 直接投递的地址无效或超额时，整条消息在预留新名额前被拒绝。订阅超额时，已存在的收件人仍能收到消息。无法容纳的新订阅者会交给 Leader 决定如何处理。
 
+### 移除成员
+
+Leader 用 `remove_member({playbook, member})` 移除指定 Board 上的成员。`member` 取自 `read_members` 的完整本地 ID，例如 `developer@api`。不能移除 `main`。成员不会因空闲或故障自动移除。
+
+排队和运行中的成员需要显式传入 `force: true`。移除会撤销该成员的工具访问、取消待投递工作和探测、请求关闭 Client，并释放名额。原先的第二位成员接替默认订阅。移除不会清理工作目录或撤销已产生的副作用。强制中断、故障或关闭失败时，先核实旧执行已经停止并检查产物，再安排替代工作。
+
+历史帖子和观测记录保留。旧消息的隐式回复不能复活成员或交给同名新成员。Leader 后续可以重新指定该名字，新成员从独立会话开始。直接发给岗位或按主题订阅仍遵循现有分配规则。
+
 ### 常见错误
 
 | [错误码](../core/src/errors.ts) | 下一步 |
@@ -116,6 +124,7 @@ Board Controller 从 Leader 的视角观察协作。每当相关数据变化或�
 
 | 内置规则 | Board 上的现象 | 处理方式 |
 | --- | --- | --- |
+| RosterController | 某岗位的成员集合变化 | 发布该岗位被订阅的成员变更主题 |
 | HeartbeatController | 成员持续工作却很久没有发进展 | 提醒本人汇报或求助 |
 | LeaderHeartbeatController | 团队仍在工作，Leader 很久没有复查 | 请 Leader 检查进展和阻塞 |
 | SilenceController | 忙碌成员长时间没有活动记录 | 标记 `Silent`，结合探测结果决定是否提醒 Leader |
@@ -126,13 +135,21 @@ Board Controller 从 Leader 的视角观察协作。每当相关数据变化或�
 
 一个 Main Session 使用一个 [BoardManager](../core/src/runtime/board-manager.ts)。在打开 Board 前通过 `teamwork.boards.register({ name, create, triggers })` 注册工厂。[内置注册表](../core/src/runtime/controllers/board/index.ts) 也是扩展入口。每个 BoardBinding 各自创建实例，关闭时丢弃窗口和待处理事件。恢复 Board 会保留消息历史，新实例只接收本次运行中新发布的帖子。
 
-[reconcile(board, now)](../core/src/runtime/controllers/board/types.ts) 同步读取当前 Board，返回待更新的成员状态或待发送的消息。当前只有 SilenceController 可以标记 `Silent`。省略 `triggers` 时，成员状态变化、目标变更、消息发布、时钟推进都可触发。也可只选择 `member.changed`、`goal.changed`、`message.published`、`tick` 中的几项。Main 的通知收件箱不触发成员调谐。
+[reconcile(board, now)](../core/src/runtime/controllers/board/types.ts) 同步读取当前 Board，返回待更新的成员状态或待发送的消息。当前只有 SilenceController 可以标记 `Silent`。省略 `triggers` 时，成员状态变化、目标变更、消息发布、时钟推进都可触发。也可只选择 `roster.changed`、`member.changed`、`goal.changed`、`message.published`、`tick` 中的几项。Main 的通知收件箱不触发成员调谐。
 
 两种 Controller 共用 [FIFO](../core/src/runtime/controllers/fifo.ts)。成员逐条等待接收确认。Board 每轮取出当前所有待处理变化，合并同一规则的重复触发，保留每条新帖的顺序和路由收件人。`board.messages.published` 提供本轮增量，`list({after})` 和 `read(id)` 可查历史。规则读取不会生成 Agent 阅读记录，也不会推迟 Leader 复查。所有规则读完本轮数据后，先应用状态更新，再投递系统消息，单条规则失败会单独记录。
 
 Board Controller 的提醒沿用 `kind: "message"`。运行时根据控制器注册名填写 `sender`，例如 `system:loop` 和 `system:heartbeat`。`system:` 是保留前缀，成员不能冒用这些身份，也不能向它们投递消息。需要回应时，直接联系相关成员。可用 `references` 中的帖子 ID 回查证据，`systemId` 只用于关联[观测事件](observation.md#系统消息)，不能用作 `replyTo`。
 
-提醒只发给当前 Board 上的指定成员，不写入共享历史，不触发订阅或下一轮发帖观察。主动通知进入收件人队列，忙碌成员的进展提醒随执行交付。
+定向提醒只发给当前 Board 上的指定成员，不写入共享历史，不触发订阅或下一轮发帖观察。主动通知进入收件人队列，忙碌成员的进展提醒随执行交付。
+
+### RosterController
+
+`system.` 是运行时保留的主题前缀，Leader 和其他成员都不能发布。角色可以像订阅普通主题一样在 `watch` 中精确填写 `system.roles.<role>.members.changed`，例如 `system.roles.developer.members.changed`。没有订阅者时不发帖。
+
+首次分配、增员和移除都会生成变更。同一次发帖为同一岗位分配多人时只通知一次。原任务先入 Board，随后 `system:roster` 发布 `kind: message` 的共享帖子，正文包含岗位、人数变化、新增和移除的 ID 及变更后的名单。帖子通过普通订阅路由投递，可以用 `read_messages` 查询。订阅者应查阅当前名单和任务，再决定是否介入。岗位订阅自身变更时，最后一位成员离开后的通知不会为该岗位重新分配成员。
+
+成员的忙闲、故障、探测和 Backend 重连不改变名单。恢复 Board 和关闭整个绑定也不产生变更通知。
 
 ### SilenceController
 

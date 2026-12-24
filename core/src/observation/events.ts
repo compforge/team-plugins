@@ -1,4 +1,4 @@
-import type { MemberActivity, MemberBinding, MemberCondition } from '../runtime/member.js'
+import type { MemberActivity, MemberStatus, MemberBinding, MemberCondition } from '../runtime/member.js'
 import type { Message } from '../board/message.js'
 import { createHash } from 'node:crypto'
 import type { RoleConfig, Playbook } from '../loader/index.js'
@@ -57,6 +57,14 @@ export type Observation =
       role: string
       via: 'members' | 'goals' | 'read' | 'list' | 'search'
       postIds: string[]
+    }
+  | {
+      type: 'member.removed'
+      role: string
+      phase: MemberStatus['phase']
+      pending: number
+      force: boolean
+      fault?: MemberStatus['fault']
     }
   | { type: 'member.created'; role: string; name?: string; definition: string; first?: boolean }
   | ({ type: 'member.bound'; role: string; session?: string; codexHomeId?: string } & MemberBinding)

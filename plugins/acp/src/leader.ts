@@ -40,7 +40,18 @@ const waitTool = {
   inputSchema: z.strictObject({ seconds: z.number().int().min(0).max(45).optional() }),
 }
 
-export const leaderTools = [...boardTools, waitTool]
+const removeTool = {
+  name: 'remove_member',
+  description:
+    'Remove a member by exact local ID from read_members. Main cannot be removed. Queued or running members require force. Verify prior effects and shutdown before replacing interrupted or faulted work.',
+  inputSchema: z.strictObject({
+    playbook: z.string().trim().min(1),
+    member: z.string().trim().min(1),
+    force: z.boolean().optional(),
+  }),
+}
+
+export const leaderTools = [...boardTools, waitTool, removeTool]
 
 /** @spec A Leader can inspect all teams without acquiring a writer. Only writes bind a Board.
  * @case id=mixed-post,desc=receivers on different Boards,expect=no publication or member launch
@@ -54,6 +65,18 @@ export class LeaderBoards {
     private readonly open: (pb: Playbook, signal: AbortSignal) => Promise<BoardBinding>,
     private readonly instructions: (run: BoardBinding) => string,
   ) {}
+  private async activate(definition: Playbook, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const pb = definition.name
+    const live = this.team.boards.get(pb)
+    if (live) return live
+    let pending = this.opening.get(pb)
+    if (!pending) {
+      pending = this.open(definition, signal).finally(() => this.opening.delete(pb))
+      this.opening.set(pb, pending)
+    }
+    return pending
+  }
   private async definition(name: string) {
     const entry = (await discover(this.cwd)).entries.find((e) => e.name === name)
     if (!entry) throw new Error('Playbook unavailable. See playbook_list.')
@@ -126,6 +149,19 @@ export class LeaderBoards {
       const { seconds = 45 } = waitTool.inputSchema.parse(raw)
       return this.team.wait(signal, seconds)
     }
+    if (name === removeTool.name) {
+      const { playbook, member, force } = removeTool.inputSchema.parse(raw)
+      const { boards } = this.team
+      let run = boards.get(playbook)
+      if (!run) {
+        if (member === 'main') throw new Error('Cannot remove main')
+        if (!boards.snapshot(playbook)?.members.some((m) => m.id === member))
+          throw PlaybookError.unknownMember(member)
+        run = await this.activate(await this.definition(playbook), signal)
+      }
+      signal.throwIfAborted()
+      return run.removeMember('main', member, force)
+    }
     const tool = boardTools.find((t) => t.name === name)!
     const { playbook, includeInstructions, ...input } = tool.inputSchema.parse(raw) as {
       playbook?: string
@@ -188,13 +224,7 @@ export class LeaderBoards {
           throw PlaybookError.unknownMember(address)
       }
     }
-    signal.throwIfAborted()
-    let pending = this.opening.get(pb)
-    if (!pending) {
-      pending = this.open(definition, signal).finally(() => this.opening.delete(pb))
-      this.opening.set(pb, pending)
-    }
-    const run = await pending
+    const run = await this.activate(definition, signal)
     signal.throwIfAborted()
     const result = tool.call({ run, id: 'main' }, args)
     return {

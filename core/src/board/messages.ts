@@ -37,6 +37,8 @@ export function indexPosts(db: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS by_role ON posts(role,seq);
     CREATE INDEX IF NOT EXISTS by_topic ON posts(topic,seq);
     CREATE INDEX IF NOT EXISTS by_kind ON posts(kind,seq);
+    CREATE INDEX IF NOT EXISTS removals ON operations(json_extract(payload,'$.member'),seq)
+      WHERE json_extract(payload,'$.action')='remove';
     CREATE INDEX IF NOT EXISTS goals ON operations(seq) WHERE json_extract(payload,'$.action') IN ('add','complete');
     CREATE TRIGGER IF NOT EXISTS index_post AFTER INSERT ON operations
       WHEN json_extract(new.payload,'$.action')='publish' BEGIN

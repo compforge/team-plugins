@@ -43,6 +43,7 @@ export function validateMessageInput(input: InputFields): asserts input is Messa
   if (input.kind !== undefined && !isMessageKind(input.kind)) throw new Error('Invalid message kind')
   if (input.kind === 'answer' && !input.replyTo) throw new Error('An answer requires replyTo')
   if (input.replyTo !== undefined) required(input.replyTo, 'replyTo')
+  if (input.topic?.startsWith('system.')) throw new Error('System topics are reserved')
   if (input.topic !== undefined) required(input.topic, 'topic')
   if (input.task !== undefined) required(input.task, 'task')
 }

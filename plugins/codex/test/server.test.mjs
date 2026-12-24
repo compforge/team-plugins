@@ -1073,6 +1073,7 @@ test('the Leader posts once and watched handoffs finish without native actions',
     'read_goals',
     'read_members',
     'read_messages',
+    'remove_member',
     'wait_updates',
     'write_goal',
   ])
@@ -1234,3 +1235,19 @@ test(
     assert.ok(!existsSync(join(cwd, '.teamwork/config.json')))
   },
 )
+
+test('Leader removes an exact local member from the selected Board', async (t) => {
+  const { call, initialGoal } = await connect(t)
+  const { playbook } = initialGoal
+  await call('write_goal', initialGoal)
+  await assert.rejects(call('remove_member', { member: 'developer' }))
+  await assert.rejects(call('remove_member', { playbook, member: 'main' }), /main/)
+  await call('post_message', { playbook, receivers: ['developer'], content: 'review' })
+  await drain(call)
+  const result = await call('remove_member', { playbook, member: 'developer' })
+  assert.equal(result.removed, true)
+  assert.deepEqual(
+    (await call('read_members', { playbook })).members.map((m) => m.id),
+    ['main'],
+  )
+})

@@ -48,6 +48,7 @@ export interface MemberStatus extends Partial<MemberBinding> {
 }
 
 export interface Member {
+  readonly signal: AbortSignal
   readonly metadata: MemberMetadata
   readonly spec: MemberSpec
   readonly status: MemberStatus

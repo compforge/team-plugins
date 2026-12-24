@@ -32,7 +32,7 @@ import { CodexMainClient } from './main.js'
 import { CodexClient } from './client.js'
 import { observeLeader } from './observe.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.26.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.27.0' })
 const leaders = new Map<string, LeaderSession>()
 let stopping = false
 
@@ -96,8 +96,8 @@ class LeaderSession {
     for (const role of playbook.roles.values()) {
       const harness = harnesses.get(role.id)
       if (harness?.backend === 'codex-app-server')
-        this.team.clients.register(role.identity, ({ metadata: { id } }, observer) =>
-          memberClient(observer, new CodexClient({ run, id }, this.cwd, harness.env)),
+        this.team.clients.register(role.identity, ({ metadata: { id }, signal }, observer) =>
+          memberClient(observer, new CodexClient({ run, id, signal }, this.cwd, harness.env)),
         )
     }
     registerAcpClients(

@@ -421,6 +421,10 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
 function eventSummary(e) {
   if (e.type?.startsWith('controller.') || e.type?.startsWith('system_message.'))
     return [e.source, e.receivers?.join(', '), e.reason, short(e.systemId)].filter(Boolean).join(' · ')
+  if (e.type === 'member.removed')
+    return [e.phase, e.force && 'forced', 'pending ' + e.pending, e.fault?.reason]
+      .filter(Boolean)
+      .join(' · ')
   if (e.type === 'member.probed')
     return [e.kind, e.condition.type + '=' + e.condition.status, e.condition.reason].join(' · ')
   if (e.type === 'member.activity') return [e.activity.kind, e.activity.name].filter(Boolean).join(' · ')

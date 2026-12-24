@@ -89,7 +89,7 @@ Member Controller 根据成员状态决定何时检查、调用哪个 [Probe](ha
 
 ## MemberManager
 
-[MemberManager](../core/src/runtime/manager.ts) 在一个 Main Session 内按完整身份索引角色和 Controller。同文件中的 Roster 管理一个团队的本地地址、订阅和名额。各团队可以使用相同的岗位名称。关闭绑定时，Roster 取消执行并从目录移除相应 Controller。
+[MemberManager](../core/src/runtime/manager.ts) 在一个 Main Session 内按完整身份索引角色和 Controller。同文件中的 Roster 管理一个团队的本地地址、订阅和名额。各团队可以使用相同的岗位名称。Leader [移除成员](board.md#移除成员) 时，Roster 只撤销该成员的绑定，迟到的执行结果不能影响同名新成员。关闭绑定时，Roster 取消执行并从目录移除相应 Controller。
 
 ## Leader 也是 Member
 

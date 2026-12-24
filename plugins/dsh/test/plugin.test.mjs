@@ -82,6 +82,7 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
   const ids = []
   ctx.on('subagent/start', ({ id }) => ids.push(id))
   const tools = () => ctx.tools.getAll(leader).map((x) => x.name)
+  assert.ok(tools().includes('remove_member'))
   assert.ok(tools().includes('write_goal'), tools().join(','))
 
   async function settle() {
@@ -321,7 +322,12 @@ test(
     assert.match(JSON.stringify(response.messages.at(-1)), /patch-review\/leader\/main/)
     for (const name of ['read_members', 'read_goals', 'read_messages'])
       assert.ok(member.tools.some((tool) => tool.name === name))
-    assert.ok(!member.tools.some((tool) => tool.name === 'write_goal' || tool.name === 'wait_updates'))
+    assert.ok(
+      !member.tools.some(
+        (tool) =>
+          tool.name === 'write_goal' || tool.name === 'remove_member' || tool.name === 'wait_updates',
+      ),
+    )
     assert.equal(member.model, 'small')
     await restart()
     const events = (await readFile(join(cwd, 'home/.teamwork/sessions/dsh/leader/events.jsonl'), 'utf8'))

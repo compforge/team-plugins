@@ -5,6 +5,7 @@ import { PlaybookError } from '../errors.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
 import type { Observation, MessageTrigger } from '../observation/events.js'
 import { MemberController, type ControllerContext } from './controllers/member/index.js'
+import { membersTopic } from './controllers/board/roster.js'
 import type { BoardControllers } from './controllers/board/index.js'
 import { metadata } from './member.js'
 import type { Host } from './index.js'
@@ -125,8 +126,20 @@ export class Roster implements MessageRouter {
       if (roles.some((target) => this.subscriber(target) === id)) topics.push(topic)
     return topics
   }
+  watched(topic: string) {
+    return this.watches.has(topic)
+  }
+  private rosterChanged(role: Role, added: string[], removed: string[]) {
+    this.controllers.rosterChanged({
+      role: role.id,
+      added: Object.freeze(added),
+      removed: Object.freeze(removed),
+      members: Object.freeze([...(this.assigned.get(role) ?? [])]),
+    })
+  }
   plan(route: MessageRoute, implicitReply: boolean) {
     const { sender, topic, task } = route
+    const size = this.addresses.size
     // Persist the same addresses that receive the post, including for task ownership queries.
     let receivers: string[]
     try {
@@ -137,7 +150,12 @@ export class Roster implements MessageRouter {
         this.notice('Post from ' + sender + ' was not published. ' + error.message)
       throw error
     }
-    const roles = topic ? (this.watches.get(topic) ?? []) : []
+    // A role watching its own roster cannot refill its last slot on removal.
+    const roles = topic
+      ? (this.watches.get(topic) ?? []).filter(
+          (role) => topic !== membersTopic(role.id) || this.assigned.has(role),
+        )
+      : []
     const missing = roles.filter((role) => !this.subscriber(role))
     // Leave allocation to Main if only a subset of the missing roles would fit.
     if (missing.length <= this.freeSlots()) for (const role of missing) this.reserve(role, role.id)
@@ -156,6 +174,15 @@ export class Roster implements MessageRouter {
       receivers,
       subscribers: [...recipients.keys()],
       deliver: (message: Message) => {
+        if (this.addresses.size > size) {
+          const additions = Array.from(this.addresses.values()).slice(size)
+          for (const [role, group] of Map.groupBy(additions, (m) => m.role))
+            this.rosterChanged(
+              role,
+              group.map((m) => m.id),
+              [],
+            )
+        }
         for (const [id, matches] of recipients) this.deliver(id, message, matches)
       },
     }
@@ -184,6 +211,55 @@ export class Roster implements MessageRouter {
   observations() {
     return Array.from(this.addresses.values(), (m) => m.observation())
   }
+  /** @spec Persist removal before revoking the seat. A late backend response cannot act as a replacement.
+   * @case id=busy-removal,desc=Leader forces removal during admission,expect=cancel only this inbox and report uncertainty
+   * @link docs/board.md#移除成员
+   */
+  async remove(id: string, force: boolean, activationId: string) {
+    const controller = this.get(id)
+    if (controller === this.main) throw new Error('Cannot remove main')
+    if (controller.busy && !force)
+      throw new Error('Member is queued or running. Use force to cancel pending work.')
+    const { role, member } = controller
+    const { identity } = member.metadata
+    const { phase, pending, fault } = member.status
+    const detail = { phase, pending, force, fault }
+    const time = new Date().toISOString()
+    this.store.save(
+      this.list().filter((m) => m.id !== id),
+      {
+        time,
+        activationId,
+        zone: 'members',
+        action: 'remove',
+        member: id,
+        role: role.id,
+        identity,
+        detail,
+      },
+    )
+    this.store.sessions.delete(identity)
+    this.directory.remove(identity)
+    this.addresses.delete(id)
+    const peers = this.assigned.get(role)!.filter((peer) => peer !== id)
+    if (peers.length) this.assigned.set(role, peers)
+    else this.assigned.delete(role)
+    const closing = controller.close()
+    this.record({ type: 'member.removed', role: id, ...detail }, time)
+    this.rosterChanged(role, [], [id])
+    this.controllers.change('member.changed')
+    this.context.host.log(
+      'member removed',
+      identity + ' phase=' + phase + ' pending=' + pending + ' force=' + force,
+    )
+    const closed = await closing
+    const warning =
+      !closed || phase !== 'idle'
+        ? 'Execution may still be active. Verify it has stopped and check prior effects before reassigning work.'
+        : undefined
+    return { playbook: this.playbook.name, member: id, removed: true, ...detail, warning }
+  }
+
   async close() {
     this.abort.abort()
     const pending = Array.from(this.addresses.values(), (controller) => controller.close())
@@ -238,7 +314,7 @@ export class Roster implements MessageRouter {
     }).message
   }
   /**
-   * @spec The first assignment is the default subscriber. Queued, idle and faulted members retain their slots for this activation.
+   * @spec The first assignment is the default subscriber. Queued, idle and faulted members retain their slots until explicit removal or close.
    * @case id=queued-limit,desc=`two names before dispatch with maxMembers=1`,expect=`only the first enters the queue`
    * @link docs/board.md#任务归属与容量
    */
@@ -293,6 +369,7 @@ export class Roster implements MessageRouter {
     const counts = new Map<Role, number>()
     for (const receiver of receivers) {
       if (this.addresses.has(receiver)) continue
+      if (implicitReply) throw PlaybookError.unknownMember(receiver)
       const [roleId, name = roleId, ...extra] = required(receiver, 'receiver').split('@')
       const role = this.playbook.roles.get(roleId!)
       if (

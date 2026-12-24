@@ -56,6 +56,7 @@ export class MemberController {
   private readonly state: MemberStatus
   private client?: Client
   private probes?: MemberProbes
+  private readonly abort = new AbortController()
   private draining = false
   private task?: string
   private latestProgress?: string
@@ -91,6 +92,7 @@ export class MemberController {
     })
     const controller = this
     this.member = Object.freeze({
+      signal: AbortSignal.any([ctx.signal, this.abort.signal]),
       metadata,
       spec: Object.freeze({ role }),
       get status() {
@@ -118,15 +120,19 @@ export class MemberController {
     return this.task
   }
   async close() {
+    this.abort.abort()
+    this.source.queue.takeAll()
     this.probes?.cancelAll()
     this.expireReminder()
     try {
       await this.client?.close()
+      return true
     } catch (error) {
       this.ctx.host.log(
         'client close failed',
         this.id + ' ' + (error instanceof Error ? error.name : 'unknown'),
       )
+      return false
     }
   }
   snapshot(): BoardMember {
@@ -313,7 +319,7 @@ export class MemberController {
   }
 
   private get stopped() {
-    return this.ctx.signal.aborted || this.faulted
+    return this.member.signal.aborted || this.faulted
   }
 
   private readonly observer: MemberObserver = {
@@ -405,7 +411,8 @@ export class MemberController {
    * @link docs/member.md#reconcile
    */
   private async drain() {
-    const { playbook, signal } = this.ctx
+    const { playbook } = this.ctx
+    const { signal } = this.member
     const queue = this.source.queue
     while (!this.stopped && queue.length) {
       const { id: deliveryId, trigger, task, text: input } = queue.head!

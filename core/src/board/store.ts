@@ -328,7 +328,18 @@ export class BoardStore {
         "SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind='progress')",
       )
       .all() as Pick<Message, 'sender' | 'kind' | 'id'>[]
-    return { ...board, lastGoalTime, latest }
+    return { ...board, lastGoalTime, latest: latest.filter((p) => !this.removedSince(p.sender, p.id)) }
+  }
+
+  // History is immutable. A reused local address starts with no inherited task ownership.
+  removedSince(member: string, post: string) {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM operations
+      WHERE json_extract(payload,'$.action')='remove' AND json_extract(payload,'$.member')=?
+      AND seq > (SELECT seq FROM posts WHERE id=?) LIMIT 1`,
+      )
+      .get(member, post)
   }
 
   // Use the latest explicit assignment from Main on this Board. The address is
@@ -336,7 +347,7 @@ export class BoardStore {
   assigned(role: string, task: string) {
     const row = this.db
       .prepare(
-        `SELECT json_extract(payload,'$.detail.receivers') AS ids
+        `SELECT id, json_extract(payload,'$.detail.receivers') AS ids
          FROM posts JOIN operations USING(seq)
          WHERE sender='main' AND kind='message'
            AND json_extract(payload,'$.detail.task')=?
@@ -350,7 +361,7 @@ export class BoardStore {
     const ids = (JSON.parse(String(row.ids)) as unknown[]).filter(
       (id): id is string => typeof id === 'string' && (id === role || id.startsWith(role + '@')),
     )
-    if (ids.length === 1) return ids[0]
+    if (ids.length === 1 && !this.removedSince(ids[0]!, String(row.id))) return ids[0]
   }
 
   /** Resolve replies from this Board's original posts, including those before reentry. */
@@ -359,6 +370,8 @@ export class BoardStore {
       .prepare(
         `SELECT DISTINCT sender FROM posts JOIN operations USING(seq)
          WHERE role=? AND kind='message' AND sender!='main'
+           AND NOT EXISTS (SELECT 1 FROM operations r WHERE json_extract(r.payload,'$.action')='remove'
+             AND json_extract(r.payload,'$.member')=posts.sender AND r.seq>posts.seq)
            AND json_extract(payload,'$.detail.task')=?
          LIMIT 2`,
       )
@@ -375,7 +388,7 @@ export class BoardStore {
   }
 
   save(members: BoardMember[], operation?: BoardOperation) {
-    if (!this.scope && operation?.action !== 'publish') return
+    if (!this.scope && operation?.action !== 'publish' && operation?.action !== 'remove') return
     const updated = new Date().toISOString()
     this.db.exec('BEGIN IMMEDIATE')
     try {
