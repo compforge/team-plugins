@@ -25,6 +25,18 @@
       },
       "versions": [
         {
+          "version": "0.16.0",
+          "publishTimestamp": 1798096909,
+          "engines": {
+            "dsh": "0.3.0-rc.4"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/compforge/teamwork",
+            "commit": "6bcb5a7c9fd07a6ff4aaca2984fd990e2e41c096"
+          }
+        },
+        {
           "version": "0.15.0",
           "publishTimestamp": 1798015065,
           "engines": {
