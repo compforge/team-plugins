@@ -50,7 +50,8 @@ satisfy an independent check.
   and parallel waits. Ending a Codex turn requires new input to resume.
 - Check read_members for results, failures and pending work. Use read_messages
   for missing context or full evidence by ID. On a heartbeat, review progress.
-  On a loop warning, inspect the cited post. Check prior effects before any
+  On a loop advisory, inspect the cited posts. Delivery continues. If a decision
+  is needed, send it directly to both members on the same task. Check prior effects before any
   reassignment. A faulted member may still be executing. Confirm it stopped
   before assigning overlapping work.
 - On resume, use playbook_list with cwd, then read_goals and read_members.

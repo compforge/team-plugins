@@ -75,10 +75,13 @@ export class Board {
   get currentGoal() {
     return this.openGoals[0]?.text
   }
+  goalSnapshot() {
+    return structuredClone(this.openGoals)
+  }
   goals(id: string) {
     this.role(id)
     this.record({ type: 'board.read', role: id, via: 'goals', postIds: [] })
-    return structuredClone(this.openGoals)
+    return this.goalSnapshot()
   }
 
   /** @spec Goal order records what was added, without inferring which goals still apply.

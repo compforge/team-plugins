@@ -46,6 +46,8 @@ Playbook 根目录配置 `maxGoals` 限制同时打开的目标数，必须是�
 
 `Progress`、`Question`、`Answer` 共用 Message 的字段和投递机制，通过 `kind` 区分。`kind` 默认为 `message`。`question` 用于提问，`answer` 必须提供 `replyTo`。回复默认继承原任务并发给原发送人。`progress` 报告进展，省略收件人、主题和回复目标时只留下记录。四种消息遵守相同的投递规则。
 
+运行时还可以向指定成员发送[系统消息](#board-controller)，例如提醒 Leader 查看一组反复往来的帖子。用 `read_messages({ids: [...]})` 能查到引用的帖子，提醒本身只发给收件人。
+
 以下为 [patch-review](../examples/patch-review/PLAYBOOK.md) 中不同成员分别发出的消息。第二条发布后才知道评审会通过还是要求修改。Playbook 描述角色要做什么、关心什么、共享什么，实际工作流由运行期间的事件决定（Event-driven Choreography）。
 
 ```js
@@ -93,7 +95,50 @@ Playbook 和角色的 `maxMembers` 同时约束直接投递和订阅。未设置
 | `UNKNOWN_GOAL` | 从 `read_goals` 复制当前条目 |
 | `MEMBER_QUOTA_EXCEEDED` | 查看已有成员并复用合适人选，必要时由 Leader 兜底 |
 | `UNKNOWN_MEMBER` | 用 `read_members` 核对团队、角色和地址 |
-| `SUSPECTED_LOOP` | 根据[循环保护](member.md#loop-guard)提示核查原消息及副作用 |
+
+## Board Controller
+
+一项复杂工作里，整理测试记录和判断兼容性风险需要的推理能力不同。让一个 Agent 在同一会话里用同一个模型从头做到尾，简单步骤也要带上不断增长的上下文，彼此独立的工作还可能相互等待。按 Role 选择模型、让多个 Member 在独立会话里并行工作，可以减少这两类开销。
+
+分工也带来了协作成本。例如开发者和评审者反复修改日期过滤逻辑，双方都在忙，目标却可能因为时区约定不清而迟迟无法达成。仅凭往来次数很难区分正常迭代和争执。LoopController 把相关帖子交给 Leader，Leader 核对目标和证据，必要时向用户确认时区，再把决定同时发给双方。
+
+Board Controller 把这类协作问题落实为可检查的规则。它从 Leader 的视角观察团队，向能处理问题的人发送系统消息。[Member Controller](member.md#member-controller) 负责把消息交给对应成员。Leader 负责设定目标和裁决分歧。
+
+设计新规则时，从三个问题出发。Goals、Members、Messages 里出现了什么可核对的现象？谁能处理？收件人需要哪些证据、应该采取什么行动？时间用于触发检查和衡量持续时长。
+
+| 内置规则 | Board 上的现象 | 收件人和行动 |
+| --- | --- | --- |
+| HeartbeatController | 成员持续工作却很久没有发进展 | 提醒本人汇报或求助 |
+| LeaderHeartbeatController | 团队仍在工作，Leader 很久没有复查 | 请 Leader 检查进展和阻塞 |
+| SilenceController | 忙碌成员的 `Responsive` 为 `Unknown`，原因为 `NoRecentActivity` | 请 Leader 核对成员状态和已有副作用 |
+| IdleController | 团队从有工作变为无可运行的工作 | 请 Leader 对照剩余目标验收或处理阻塞 |
+| LoopController | 两位成员在同一任务中反复交替发言 | 附消息引用，请 Leader 判断是否需要裁决 |
+
+### 注册和调度
+
+一个 Main Session 使用一个 [BoardManager](../core/src/runtime/board-manager.ts)。在打开 Board 前通过 `teamwork.boards.register({ name, create, triggers })` 注册工厂。[内置注册表](../core/src/runtime/controllers/board/index.ts) 也是扩展入口。每个 BoardBinding 各自创建实例，关闭时丢弃窗口和待处理事件。恢复 Board 会保留消息历史，新实例只接收本次运行中新发布的帖子。
+
+[reconcile(board, now)](../core/src/runtime/controllers/board/types.ts) 同步读取当前 Board，返回待发送的消息。省略 `triggers` 时，成员状态变化、目标变更、消息发布、时钟推进都可触发。也可只选择 `member.changed`、`goal.changed`、`message.published`、`tick` 中的几项。Main 的通知收件箱不触发成员调谐。
+
+两种 Controller 共用 [FIFO](../core/src/runtime/controllers/fifo.ts)。成员逐条等待接收确认。Board 每轮取出当前所有待处理变化，合并同一规则的重复触发，保留每条新帖的顺序和路由收件人。`board.messages.published` 提供本轮增量，`list({after})` 和 `read(id)` 可查历史。规则读取不会生成 Agent 阅读记录，也不会推迟 Leader 复查。收集完本轮结果再投递，单条规则失败会单独记录。
+
+运行时添加 `kind: system`、规则名 `source` 和 `systemId`，只向当前 Board 上的指定成员发送。系统消息不写入共享历史，不触发订阅或下一轮发帖观察。可以在 [Timeline](observation.md#系统消息) 查看提醒的来源和投递情况。Agent 无权用 `post_message` 构造系统消息。主动通知进入收件人队列，忙碌成员的进展提醒随执行交付。
+
+### Heartbeat
+
+同一 BoardManager 的活跃 Board 共享一个时钟，每 30 秒检查一次。检查本身不调用模型。提醒间隔为 10 分钟。
+
+- 普通成员持续忙碌时，长时间未报告进展才需要提醒。通过 `kind: "progress"` 报告进度。读取 Board、连接保活不会推迟提醒。
+- 同一个待发提醒会合并。收到进展或成员空闲会清理待发提醒，延迟送达后重新计时。Codex 和 ACP 借下一次 Teamwork 工具响应带回提醒，DSH 可在下一步前交付。
+- 有成员正在工作或排队时，Main 长时间没有检查团队会收到复查提醒。查看成员、目标或列举和搜索消息算复查。普通聊天和等待不算。只有未完成目标时不会触发提醒。
+
+空闲或故障成员不会被计时器启动。事件 `member.reminder` 只能证明已产生提醒。
+
+### LoopController
+
+[LoopController](../core/src/runtime/controllers/board/loop.ts) 按任务和成员对观察直接消息与订阅投递。未标任务的消息单独成组。五分钟内交替发言达到八条时，向 Leader 发送消息引用。同一方向的连续发言只保留最近一条。排除 Main 收发的消息，同一帖子对同一收件人只计算一次。
+
+发出提醒后，同一组冷却十分钟。Leader 核对引用的帖子后，如果需要裁决，在原 `task` 下发送一条 `post_message`，在 `receivers` 中同时列出双方。这会重置该组的统计和冷却。运行时只检查任务和显式收件人，不推断正文含义。告警不会暂停、拦截或重放投递。持续争论需要 Leader 主动介入。
 
 ## 持久化与恢复
 

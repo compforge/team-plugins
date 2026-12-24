@@ -9,7 +9,7 @@
 
 ## Client 契约
 
-[Controller](member.md#reconcile) 为每条输入调用一次 [Client](../core/src/runtime/client.ts)。`run(input)` 和 `steer(input)` 返回的 Promise 在插件接收消息后完成。拒绝表示投递失败。输入包含 `deliveryId`、`playbook`、单条正文 `input`、`heartbeat` 和取消信号 `signal`，路由消息还可携带 `postId`、`task` 和循环追踪信息。关闭时等待 `close()` 清理相关资源。
+[Controller](member.md#reconcile) 为每条输入调用一次 [Client](../core/src/runtime/client.ts)。`run(input)` 和 `steer(input)` 返回的 Promise 在插件接收消息后完成。拒绝表示投递失败。输入包含 `deliveryId`、`playbook`、单条正文 `input`、`heartbeat` 和取消信号 `signal`，路由消息还可携带 `postId` 和 `task`。关闭时等待 `close()` 清理相关资源。
 
 | MemberObserver 回调 | 插件职责 |
 | --- | --- |

@@ -503,28 +503,37 @@ for (const mode of ['same task', 'no task', 'last step'])
     assert.ok(JSON.stringify(child.at(-1).messages).includes(reply.id))
   })
 
-test('DSH skips one automatic wakeup and accepts a new assignment', { timeout: 15000 }, async (t) => {
-  const { leader, ids, settle, ctx } = await fixture(t, (req) => {
-    if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined
-    if (req.turn % 2 === 0 || req.turn > 9) return
-    if (req.text.includes('You are developer'))
-      return req.call('post_message', { topic: 'changes.ready', content: 'patch' })
-    if (req.turn < 9)
-      return req.call('post_message', { topic: 'reviews.changes_requested', content: 'revision' })
-  })
-  prompt(leader, 'Use patch-review')
-  await settle()
-  const exec = { agent: leader, signal: new AbortController().signal }
-  const invoke = async (name, args = {}) =>
-    JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
-  assert.equal(ids.length, 9)
-  const posts = (await invoke('read_messages', { topic: 'changes.ready' })).messages
-  assert.equal(posts.length, 5)
-  await invoke('post_message', { receivers: ['reviewer'], content: 'new review' })
-  await settle()
-  assert.equal(ids.length, 10)
-  assert.equal(ids.at(-1), ids[1])
-})
+test(
+  'DSH delivers every wakeup during a loop advisory and accepts new work',
+  { timeout: 15000 },
+  async (t) => {
+    const { leader, ids, settle, ctx, model } = await fixture(t, (req) => {
+      if (req.sessionId === 'leader') return req.turn <= 2 ? reviewScript(req) : undefined
+      if (req.turn % 2 === 0 || req.turn > 9) return
+      if (req.text.includes('You are developer'))
+        return req.call('post_message', { topic: 'changes.ready', content: 'patch' })
+      if (req.turn < 9)
+        return req.call('post_message', { topic: 'reviews.changes_requested', content: 'revision' })
+    })
+    prompt(leader, 'Use patch-review')
+    await settle()
+    const exec = { agent: leader, signal: new AbortController().signal }
+    const invoke = async (name, args = {}) =>
+      JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
+    assert.equal(ids.length, 10)
+    assert.ok(
+      model.requests.some(
+        (r) => r.sessionId === 'leader' && JSON.stringify(r.messages).includes('alternating messages'),
+      ),
+    )
+    const posts = (await invoke('read_messages', { topic: 'changes.ready' })).messages
+    assert.equal(posts.length, 5)
+    await invoke('post_message', { receivers: ['reviewer'], content: 'new review' })
+    await settle()
+    assert.equal(ids.length, 11)
+    assert.equal(ids.at(-1), ids[1])
+  },
+)
 
 for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejected']) {
   test('DSH routes answers by member ID, session mode ' + mode, { timeout: 15000 }, async (t) => {

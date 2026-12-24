@@ -4,7 +4,7 @@
 
 Give a team of agents a goal in Codex or DeepSeek Harness (DSH). Keep talking to the agent in your current conversation. As Leader, it clarifies the request, delegates work and checks the result before handing it back.
 
-A [Playbook](https://github.com/compforge/playbooks) describes each role's responsibilities and the changes it watches. Teamwork runs members in their own sessions. They share evidence on a Board, where a message from one member can wake another.
+A [Playbook](https://github.com/compforge/playbooks) describes each role's responsibilities and the changes it watches. You can choose a model for each role. Members work in separate sessions, so independent tasks can run in parallel. They share evidence on a Board, where a message from one member can wake another.
 
 ## How it works
 
@@ -70,6 +70,7 @@ Start a new conversation in the target project and ask “Which Playbooks are av
 - **Delegation.** The Leader delegates when a role fits and capacity allows. Otherwise it explains the constraint and covers work within its permissions. Independent checks and human approvals still apply.
 - **Multiple teams.** One Main Session can lead several Playbooks. Each has its own Board. The Leader can inspect roles, members and goals across teams. Other members see only their own Board. Everyone on that Board can read direct messages.
 - **Waiting.** The Leader can continue independent work, then call `wait_updates` for progress across teams. Codex waits within the current turn and needs new input after it ends. DSH can wake the Leader directly. An idle team still needs its results checked.
+- **Resolving disagreements.** If two members keep exchanging messages on one task, the Leader gets a [loop advisory](docs/board.md#loopcontroller) with the relevant post IDs. Delivery continues. If a decision is needed, the Leader sends one message on the same task directly to both members.
 - **Continuing work.** Resume the same conversation and ask the Leader to check the previous changes before continuing. Goals and messages survive a restart. New work triggers best-effort member session recovery. Queues are never replayed. Check files and external effects when execution is uncertain.
 
 ## Configure members
@@ -103,7 +104,7 @@ teamwork sessions
 teamwork view
 ```
 
-Choose a Main Session in the Inspector. Read shared messages in **Board**, follow handoffs in **Graph** and investigate delays in **Timeline**. For DSH use `teamwork view --harness dsh`.
+Choose a Main Session in the Inspector. Read shared messages in **Board**, follow handoffs in **Graph** and trace system reminders and delivery delays in **Timeline**. For DSH use `teamwork view --harness dsh`.
 
 The local Board stores shared content in full even with observation disabled. The optional Codex hook can record your own messages to the Leader. Review [local data and privacy](docs/observation.md#本地数据与隐私) before sharing.
 

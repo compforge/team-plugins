@@ -4,7 +4,7 @@
 
 在 Codex 或 DeepSeek Harness（DSH）里交付一个目标，让多个 Agent 按分工协作。你继续和当前 Agent 对话，它担任 Leader，负责澄清需求、分派工作和验收结果。
 
-[Playbook](https://github.com/compforge/playbooks) 描述团队有哪些角色、各自做什么、关心什么变化。Teamwork 让成员在各自的会话里工作，通过共享 Board 交换成果，按消息唤起下一位成员。
+[Playbook](https://github.com/compforge/playbooks) 描述团队有哪些角色、各自做什么、关心什么变化。你可以按角色选择模型。成员在各自的会话里工作，独立任务可以并行。成员通过共享 Board 交换成果，按消息唤起下一位成员。
 
 ## 工作原理
 
@@ -70,6 +70,7 @@ cp -R examples/patch-review "$project/.agents/playbooks/"
 - **分工与兜底**。有合适角色且名额允许时，Leader 优先委派。缺少角色或无法委派时，Leader 说明限制并在权限内补位。独立评审和人工审批要求仍然有效。
 - **同时使用多个团队**。同一段主会话可以领导多个 Playbook。每个 Playbook 有独立的 Board。Leader 可查看各团队的角色、成员和目标，其他成员只能访问本团队。定向消息也对本团队所有成员可见。
 - **等待结果**。Leader 可以先推进独立工作，再用 `wait_updates` 等待各团队的进展。Codex 在当前轮次内等待，结束后需要新输入才能继续。DSH 可以主动唤醒 Leader。即使全员空闲，Leader 仍需验收。
+- **裁决分歧**。两位成员在同一任务上反复往来时，Leader 会收到附带消息引用的[循环提醒](docs/board.md#loopcontroller)，消息照常投递。需要裁决时，Leader 在同一任务下发一条消息，直接把决定告诉双方。
 - **继续工作**。恢复原主会话后，可以说「继续之前的修复，先核对上次的改动」。Board 保留目标和消息。有新工作时，Teamwork 会尝试复用成员会话。旧队列不会重放，执行结果不明时先检查文件和外部操作。
 
 ## 配置成员
@@ -103,7 +104,7 @@ teamwork sessions
 teamwork view
 ```
 
-在 Inspector 选择主会话。用 **Board** 看共享消息，用 **Graph** 看谁唤醒了谁，用 **Timeline** 排查等待和执行耗时。DSH 使用 `teamwork view --harness dsh`。
+在 Inspector 选择主会话。用 **Board** 看共享消息，用 **Graph** 看谁唤醒了谁，用 **Timeline** 追踪系统提醒、排查等待和执行耗时。DSH 使用 `teamwork view --harness dsh`。
 
 Board 在本机保存完整共享内容。关闭观测也会保留 Board。启用可选 Codex Hook 后，日志可能包含你发给 Leader 的原话。分享前请查阅[本地数据与隐私](docs/observation.md#本地数据与隐私)。
 

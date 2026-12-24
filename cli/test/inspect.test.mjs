@@ -843,3 +843,24 @@ test('qualified sender and role filters match only the chosen team and retain al
     assert.equal(page.before, undefined)
   }
 })
+
+test('Inspector distinguishes loop advisories from controller faults and reminder expiry', () => {
+  const events = ['controller.triggered', 'controller.failed', 'system_message.expired'].map((type) => ({
+    type,
+    source: 'loop',
+    time: new Date(100).toISOString(),
+  }))
+  const lanes = activityLanes({
+    participants: ['main'],
+    events,
+    visible: () => true,
+    who: () => 'main',
+    start: 0,
+    end: 200,
+    busyIntervals: [],
+  })
+  assert.deepEqual(
+    lanes.points.map((p) => p.marker),
+    ['loop', 'error', 'point'],
+  )
+})

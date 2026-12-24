@@ -360,7 +360,7 @@ test('single timestamp keeps queue order across a pending offer, declined task a
   )
 })
 
-test('steered replies keep loop ancestry between two busy members', async (t) => {
+test('steered replies keep flowing after a loop advisory, including a fresh Leader intervention', async (t) => {
   const work = Promise.withResolvers()
   const { run, calls, events } = await team(
     t,
@@ -370,19 +370,28 @@ test('steered replies keep loop ancestry between two busy members', async (t) =>
   )
   run.sendMessage('main', { receivers: ['developer', 'reviewer'], content: 'start', task: 'x' })
   await tick()
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 25; i++) {
     const [sender, to] = i % 2 ? ['reviewer', 'developer'] : ['developer', 'reviewer']
     run.sendMessage(sender, { receivers: [to], content: 'correction', task: 'x' })
     await tick()
   }
-  assert.equal(events.filter((e) => e.type === 'member.steered').length, 8)
-  assert.equal(events.find((e) => e.type === 'loop.stopped').repetitions, 5)
+  run.sendMessage('main', { receivers: ['developer'], task: 'x', content: 'continue' })
+  await tick()
+  const report = run.sendMessage('developer', { receivers: ['main'], task: 'x', content: 'done' })
+  await tick()
+  assert.equal(events.filter((e) => e.type === 'member.steered').length, 26)
+  assert.equal(events.filter((e) => e.type === 'controller.triggered' && e.source === 'loop').length, 1)
+  assert.ok(
+    events.some(
+      (e) => e.type === 'member.queued' && e.role === 'main' && e.trigger.postId === report.id,
+    ),
+  )
   work.resolve('done')
   await tick()
   assert.equal(calls.length, 2)
 })
 
-test('loop protection counts a reply sent before steer returns', async (t) => {
+test('a reply sent before steer returns cannot stop subsequent deliveries', async (t) => {
   const work = Promise.withResolvers()
   let deliveries = 0
   const { run, events } = await team(
@@ -391,7 +400,7 @@ test('loop protection counts a reply sent before steer returns', async (t) => {
     undefined,
     async (input) => {
       const post = JSON.parse(input)
-      // Bound the test even if the loop guard lets every message through.
+      // Bound the simulated exchange at thirty inputs.
       if (++deliveries < 30)
         run.sendMessage(post.receivers[0], {
           receivers: [post.sender],
@@ -406,11 +415,10 @@ test('loop protection counts a reply sent before steer returns', async (t) => {
   await tick()
   run.sendMessage('developer', { receivers: ['reviewer'], task: 'x', content: 'correction' })
   for (let i = 0; i < 30; i++) await tick()
-  const stopped = events.find((e) => e.type === 'loop.stopped')
   work.resolve('done')
   await tick()
-  assert.equal(deliveries, 8)
-  assert.equal(stopped?.repetitions, 5)
+  assert.equal(deliveries, 30)
+  assert.equal(events.filter((e) => e.type === 'controller.triggered' && e.source === 'loop').length, 1)
 })
 
 for (const outcome of ['accepted', 'declined', 'unknown', 'unconfirmed']) {
@@ -504,31 +512,29 @@ test('an explicit member request and a different watched role both run, with no 
   )
 })
 
-test('stopped direct replies stay readable and only a new assignment runs', async (t) => {
-  let relay = false
-  let result
-  const { run, events } = await team(t, async (id) => {
-    if (relay)
-      run.sendMessage(id, {
-        content: 'pass',
-        receivers: [id === 'developer' ? 'reviewer' : 'developer'],
-      })
-    else result = run.sendMessage(id, { content: 'finished' })
-  })
-  run.sendMessage('main', { receivers: ['reviewer'], content: 'join' })
+test('a Leader decision resets only the addressed pair on that task', async (t) => {
+  const { run, events } = await team(t)
+  const peers = ['developer', 'reviewer']
+  run.sendMessage('main', { receivers: peers, task: 'x', content: 'begin' })
   await tick()
-  relay = true
-  run.sendMessage('main', { receivers: ['developer'], content: 'start', task: 'export' })
+  const exchange = (task) => {
+    for (let i = 0; i < 8; i++)
+      run.sendMessage(peers[i % 2], { receivers: [peers[1 - (i % 2)]], task, content: 'follow up' })
+  }
+  exchange('x')
+  exchange('y')
   await tick()
-  const stopped = events.find((e) => e.type === 'loop.stopped')
-  assert.equal(run.readMessage('main', stopped.postId).task, 'export')
-  relay = false
-  const next = run.sendMessage('main', { receivers: [stopped.to], content: 'continue', task: 'next' })
+  run.sendMessage('main', { receivers: peers, task: 'x', content: 'decision' })
+  exchange('x')
+  exchange('y')
   await tick()
-  assert.equal(result.task, 'next')
-  const queued = events.filter((e) => e.type === 'member.queued' && e.role !== 'main')
-  assert.equal(queued.at(-1).trigger.postId, next.id)
-  assert.ok(!queued.some((e) => e.trigger.postId === stopped.postId))
+  const loops = events.filter((e) => e.source === 'loop' && e.type === 'controller.triggered')
+  assert.equal(loops.length, 3)
+  assert.equal(events.filter((e) => e.type === 'controller.suppressed' && e.source === 'loop').length, 1)
+  assert.equal(
+    events.filter((e) => e.type === 'member.queued' && e.trigger.kind === 'direct').length,
+    36,
+  )
 })
 
 test('message kinds describe shared content and answers reference a stored message', async (t) => {

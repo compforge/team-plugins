@@ -5,12 +5,7 @@
  */
 export class PlaybookError extends Error {
   private constructor(
-    readonly code:
-      | 'GOAL_QUOTA_EXCEEDED'
-      | 'UNKNOWN_GOAL'
-      | 'MEMBER_QUOTA_EXCEEDED'
-      | 'SUSPECTED_LOOP'
-      | 'UNKNOWN_MEMBER',
+    readonly code: 'GOAL_QUOTA_EXCEEDED' | 'UNKNOWN_GOAL' | 'MEMBER_QUOTA_EXCEEDED' | 'UNKNOWN_MEMBER',
     message: string,
   ) {
     super(`[${code}] ${message}`)
@@ -45,10 +40,6 @@ export class PlaybookError extends Error {
       'MEMBER_QUOTA_EXCEEDED',
       `Cannot assign ${target}. ${reasons.join('. ')}.${reuse} Check read_members.`,
     )
-  }
-
-  static suspectedLoop(path: string) {
-    return new PlaybookError('SUSPECTED_LOOP', path)
   }
 
   static unknownMember(id: string) {

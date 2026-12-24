@@ -4,8 +4,8 @@ import type { BoardStore } from '../board/store.js'
 import { PlaybookError } from '../errors.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
 import type { Observation, MessageTrigger } from '../observation/events.js'
-import { Controller, type ControllerContext } from './controller.js'
-import { LoopGuard } from './loop-guard.js'
+import { MemberController, type ControllerContext } from './controllers/member/index.js'
+import type { BoardControllers } from './controllers/board/index.js'
 import { metadata } from './member.js'
 import type { Host } from './index.js'
 
@@ -18,7 +18,7 @@ export function delegationDisabled(playbook: Playbook, role: Role) {
  */
 export class MemberManager {
   private readonly roles = new Map<string, Role>()
-  private readonly controllers = new Map<string, Controller>()
+  private readonly controllers = new Map<string, MemberController>()
 
   register(playbook: Playbook) {
     for (const role of [playbook.leader, ...playbook.roles.values()]) this.roles.set(role.identity, role)
@@ -26,7 +26,7 @@ export class MemberManager {
   role(identity: string) {
     return this.roles.get(identity)
   }
-  add(controller: Controller) {
+  add(controller: MemberController) {
     const key = controller.member.metadata.identity
     if (this.controllers.has(key)) throw new Error('Member already registered: ' + key)
     this.controllers.set(key, controller)
@@ -44,12 +44,13 @@ export class MemberManager {
  * @link docs/board.md#消息路由
  */
 export class Roster implements MessageRouter {
-  private readonly addresses = new Map<string, Controller>()
-  private register(controller: Controller) {
+  private readonly addresses = new Map<string, MemberController>()
+  private register(controller: MemberController) {
     this.directory.add(controller)
     this.addresses.set(controller.id, controller)
+    if (controller.id !== 'main') this.controllers.change('member.changed')
   }
-  readonly main: Controller
+  readonly main: MemberController
   private readonly context: ControllerContext
   private readonly abort = new AbortController()
   private get signal() {
@@ -62,7 +63,8 @@ export class Roster implements MessageRouter {
     private playbook: Playbook,
     joinedAt: string,
     private store: BoardStore,
-    private host: Host,
+    host: Host,
+    private controllers: BoardControllers,
     private record: (event: Observation, time?: string) => void,
     save: () => void,
     membership: ControllerContext['membership'],
@@ -76,13 +78,10 @@ export class Roster implements MessageRouter {
       save,
       membership,
       notice: (text) => this.notice(text),
-      changed: () => {
-        this.dirty = true
-        this.flushSoon()
-      },
+      changed: () => this.controllers.change('member.changed'),
     }
     const main = metadata(playbook.name, playbook.leader, 'main')
-    this.main = new Controller(
+    this.main = new MemberController(
       main,
       playbook.leader,
       {
@@ -104,29 +103,6 @@ export class Roster implements MessageRouter {
       }
     }
   }
-  start() {
-    const timer = setInterval(() => this.tick(), 30_000)
-    timer.unref?.()
-    this.signal.addEventListener('abort', () => clearInterval(timer), { once: true })
-  }
-  private readonly loops = new LoopGuard((action, loop) => {
-    const { id, ...edge } = loop
-    this.record({ type: `loop.${action}`, loopId: id, ...edge })
-    this.host.log('loop ' + action, id)
-    const next =
-      action === 'stopped'
-        ? 'This wakeup was skipped. Review the message before assigning new work.'
-        : 'Review the latest reports and intervene if needed.'
-    this.notice(
-      PlaybookError.suspectedLoop(
-        `${loop.from} → ${loop.topic ?? 'direct'} → ${loop.to} repeated ${loop.repetitions} times at depth ${loop.depth}. Read post ${loop.postId}. ${next}`,
-      ).message,
-    )
-  })
-  private dirty = false
-  private scheduled = false
-  private alerted = false
-
   private subscriber(role: Role, task?: string) {
     if (role === this.playbook.leader) return 'main'
     const assigned = this.assigned.get(role)
@@ -192,30 +168,21 @@ export class Roster implements MessageRouter {
       by: post.sender,
       topic: post.topic,
     }
-    const sender = this.get(post.sender)
-    const trace = this.loops.follow(sender === this.main ? undefined : sender.trace, id, trigger)
-    if (!trace) return
     const blocked =
       recipient === this.main ? roles.filter((role) => role !== this.playbook.leader.id) : []
     const note = blocked.length
       ? `Matching roles: ${roles.join(', ')}. ${this.quota(blocked)}`
       : undefined
-    recipient.source.receive(post, trigger, trace, note)
+    recipient.source.receive(post, trigger, note)
   }
   get mainReminderDue() {
     return !this.closed && this.main.reviewDue && this.busy
   }
-  private tick() {
-    if (this.closed) return
-    const now = Date.now()
-    for (const m of this.addresses.values()) {
-      if (m === this.main && !this.busy) continue
-      try {
-        m.heartbeat(now)
-      } catch (error) {
-        this.host.log('heartbeat delivery failed', m.id + ' ' + String(error))
-      }
-    }
+  checkActivity(now: number) {
+    for (const member of this.addresses.values()) member.checkActivity(now)
+  }
+  observations() {
+    return Array.from(this.addresses.values(), (m) => m.observation())
   }
   async close() {
     this.abort.abort()
@@ -294,7 +261,7 @@ export class Roster implements MessageRouter {
     assigned.push(id)
     this.assigned.set(role, assigned)
     const time = new Date().toISOString()
-    this.register(new Controller(member, role, this.context, undefined, time))
+    this.register(new MemberController(member, role, this.context, undefined, time))
     this.record(
       {
         type: 'member.created',
@@ -383,26 +350,7 @@ export class Roster implements MessageRouter {
   }
   notice(text: string) {
     if (this.closed) return
-    this.alerted = true
+    this.controllers.notified()
     this.main.source.notice(text)
-    this.flushSoon()
-  }
-
-  private flushSoon() {
-    if (this.scheduled || this.closed) return
-    this.scheduled = true
-    queueMicrotask(() => {
-      this.scheduled = false
-      const alerted = this.alerted
-      this.alerted = false
-      if (this.closed || !this.dirty || this.busy) return
-      this.dirty = false
-      if (alerted) return
-      this.main.source.notice(
-        [...this.addresses.values()].some((m) => m.faulted)
-          ? 'No runnable work remains. Check read_members for blocked members and verify prior effects.'
-          : 'All members are idle. Check read_members and the available evidence against the goal. Continue, ask for a decision, report a blocker or deliver.',
-      )
-    })
   }
 }
