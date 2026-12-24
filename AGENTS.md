@@ -9,8 +9,8 @@
 **Board 承载协作，Controller 驱动协作，Member 按需判断和执行。**
 
 - Board 是团队共享上下文、开展协作的地方。成员围绕目标交换消息，可以查阅彼此的进展和证据。
-- 每块运行中的 Board 可以有多个 [Board Controller](docs/board.md#board-controller)。它们按规则检查目标、成员状态和消息，发现需要关注的情况就向相关成员发送系统消息。
-- 每位成员都有一个 [Member Controller](docs/member.md#member-controller)，按序向 Client 投递工作。一个 Role 可以由多位 Member 承担，各自保留独立的工作上下文。
+- 每块运行中的 Board 可以有多个 [Board Controller](docs/board.md#board-controller)。它们按规则检查目标、成员状态和消息，通过成员状态与 Member Controller 协作。需要成员判断或执行时，再发送系统消息。
+- 每位成员都有一个 [Member Controller](docs/member.md#member-controller)，按序向 Client 投递工作。Member Controller 根据状态按 `kind` 发起单次探测，Backend 提供具体实现。一个 Role 可以由多位 Member 承担，各自保留独立的工作上下文。
 
 Leader 也是 Member，负责设定目标、裁决分歧和验收结果，必要时在权限内兜底。一个 Main Session 中的主 Agent 可以领导多个团队，以 `<playbook>/leader/main` 分别加入各自的 Board。
 
@@ -22,6 +22,8 @@ flowchart TB
     BM[BoardManager] --> A[Board A]
     BM --> B[Board B]
     A -.目标、成员、消息.-> BC[Board Controllers]
+    BC -->|标记 Silent| A
+    CA -->|补充探测结果| A
     BC -->|系统消息| LA
     BC -->|进展提醒| CA
     MM[MemberManager] -.索引.-> CA[A 队普通成员的 Member Controller]
@@ -70,7 +72,7 @@ teamwork/
 │       │   │   ├── source.ts   # 消息入队和投递触发原因
 │       │   │   ├── system.ts   # 运行时系统消息
 │       │   │   ├── board/      # Board 调谐、内置规则和系统消息生成
-│       │   │   └── member/     # 单个成员的投递、状态与故障处理
+│       │   │   └── member/     # 单个成员的投递、状态、探测与故障处理
 │       │   └── client.ts       # Client 契约、ClientRegistry 和 MainClient
 │       └── observation/        # 事件定义、追加日志和投递与成员活动统计
 ├── plugins/

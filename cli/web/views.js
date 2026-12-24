@@ -421,6 +421,8 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
 function eventSummary(e) {
   if (e.type?.startsWith('controller.') || e.type?.startsWith('system_message.'))
     return [e.source, e.receivers?.join(', '), e.reason, short(e.systemId)].filter(Boolean).join(' · ')
+  if (e.type === 'member.probed')
+    return [e.kind, e.condition.type + '=' + e.condition.status, e.condition.reason].join(' · ')
   if (e.type === 'member.activity') return [e.activity.kind, e.activity.name].filter(Boolean).join(' · ')
   if (e.type === 'member.delivered') return e.method + ' · ' + short(e.deliveryId)
   if (e.type === 'member.steered') return e.outcome
@@ -645,6 +647,7 @@ export function activityLanes({ participants, events, visible, who, start, end, 
     ['member.delivered', 'point'],
     ['member.delivery_failed', 'error'],
     ['member.reminder', 'heartbeat'],
+    ['member.probed', 'point'],
     ['controller.failed', 'error'],
     ['controller.triggered', 'point'],
     ['system_message.expired', 'point'],
@@ -663,7 +666,7 @@ export function activityLanes({ participants, events, visible, who, start, end, 
     const marker =
       e.type === 'controller.triggered' && e.source === 'loop'
         ? 'loop'
-        : e.kind === 'progress'
+        : e.type === 'board.published' && e.kind === 'progress'
           ? 'progress'
           : e.operation
             ? 'point'

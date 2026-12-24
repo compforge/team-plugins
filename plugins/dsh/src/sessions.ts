@@ -32,6 +32,7 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 
 interface Child extends Seat {
+  session: SessionId
   steer?: { input: string; resolve: (accepted: boolean) => void }
   activity: BackendInput['activity']
   pending?: ReturnType<typeof Promise.withResolvers<SubagentRunEndInfo>>
@@ -103,7 +104,7 @@ export function nativeSessions(ctx: Context) {
         )
     }
     function bind(id: SessionId, memberId: string, activity: BackendInput['activity']) {
-      children.set(id, { run, id: memberId, activity })
+      children.set(id, { run, id: memberId, session: id, activity })
       const ids = owned.get(parent) ?? new Set<SessionId>()
       owned.set(parent, ids)
       ids.add(id)
@@ -216,6 +217,20 @@ export function nativeSessions(ctx: Context) {
       const preferences = new ModelPreferences(member.spec.role.config.models)
       let current: Child | undefined
       return memberClient(observer, {
+        probes: [
+          {
+            kind: 'health',
+            async probe(signal) {
+              signal.throwIfAborted()
+              const agent = current && ctx.agents.get(current.session)
+              if (!agent) return { status: 'Unknown', reason: 'AgentUnavailable' }
+              return {
+                status: 'True',
+                reason: agent.status === 'running' ? 'AgentRunning' : 'AgentIdle',
+              }
+            },
+          },
+        ],
         async run(turn) {
           try {
             return await runNative(member, turn, preferences, (child) => {

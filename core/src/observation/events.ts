@@ -1,4 +1,4 @@
-import type { MemberActivity, MemberBinding } from '../runtime/member.js'
+import type { MemberActivity, MemberBinding, MemberCondition } from '../runtime/member.js'
 import type { Message } from '../board/message.js'
 import { createHash } from 'node:crypto'
 import type { RoleConfig, Playbook } from '../loader/index.js'
@@ -61,6 +61,7 @@ export type Observation =
   | ({ type: 'member.bound'; role: string; session?: string; codexHomeId?: string } & MemberBinding)
   | { type: 'member.released'; role: string; session: string }
   | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason }
+  | { type: 'member.probed'; role: string; kind: string; condition: MemberCondition }
   | { type: 'member.reminder' | 'member.busy' | 'member.idle' | 'member.silent'; role: string }
   | { type: 'member.activity'; role: string; activity: MemberActivity }
   | { type: 'member.queued'; role: string; deliveryId: string; trigger: Trigger }

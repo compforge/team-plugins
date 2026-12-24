@@ -21,6 +21,18 @@
 
 Codex、DSH 和 ACP 共用[插件收件箱](../plugins/acp/src/inbox.ts)。它串行使用原生会话，仅在当前任务可接收补充时尝试原生 steer。明确拒绝时按原顺序执行，结果不明时告警并避免重放。未决的补充请求结束后才能复用会话。其他 Backend 可自行安排积压处理。MainClient 另有[投递契约](#mainclient-与宿主通知)。
 
+### Probe
+
+Client 可通过 `probes` 声明多项只读检查。每项提供 `kind` 和 `probe(signal)`。`kind` 是同一 Client 内唯一的能力标识，例如 `health`。Member Controller 按需选择一项执行一次，负责触发时机、超时和[结果如何写入成员状态](member.md#probe)。插件继续通过 MemberObserver 上报活动。
+
+`probe(signal)` 只检查现有绑定，遵守 AbortSignal，不创建或恢复会话，不调用模型。返回 `status`（`True`、`False` 或 `Unknown`）、稳定的 `reason` 和可选的简短 `message`。结果对成员和观测工具可见，避免写入原始异常、对话或凭据。
+
+| Backend | `health` 的实现和返回值 |
+| --- | --- |
+| Codex | 对已有线程调用 `thread/read`，关闭 `includeTurns`。active、idle 为 `True`，systemError 为 `False`，未绑定、未加载或无法确认时为 `Unknown` |
+| DSH 原生子 Agent | 从宿主查询当前会话。running、idle 为 `True`，找不到时为 `Unknown` |
+| ACP | 转发 Client 声明的检查。没有健康探测能力时由 Board 按缺少证据处理 |
+
 ### ClientRegistry
 
 宿主在 Main Session 建立 ClientRegistry。打开 Board 时按 `playbook/role` 注册工厂，或者为默认 Backend 提供工厂。每个工厂接收 Member 和 MemberObserver。Controller 在首次派发时获取自己的 Client，后续输入复用。同岗位的两个人可以共享工厂，各自持有连接和执行状态。

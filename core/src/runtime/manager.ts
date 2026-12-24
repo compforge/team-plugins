@@ -178,8 +178,8 @@ export class Roster implements MessageRouter {
   get mainReminderDue() {
     return !this.closed && this.main.reviewDue && this.busy
   }
-  checkActivity(now: number) {
-    for (const member of this.addresses.values()) member.checkActivity(now)
+  reconcileProbes(now: number) {
+    for (const member of this.addresses.values()) member.reconcileProbes(now)
   }
   observations() {
     return Array.from(this.addresses.values(), (m) => m.observation())

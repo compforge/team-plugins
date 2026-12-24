@@ -1,6 +1,6 @@
 {
   "name": "teamwork",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "Follow a Playbook to complete a goal in Codex. Delegate specialist work to members and share a Board.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",

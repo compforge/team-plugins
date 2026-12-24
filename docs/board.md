@@ -102,15 +102,15 @@ Playbook 和角色的 `maxMembers` 同时约束直接投递和订阅。未设置
 
 分工也带来了协作成本。例如开发者和评审者反复修改日期过滤逻辑，双方都在忙，目标却可能因为时区约定不清而迟迟无法达成。仅凭往来次数很难区分正常迭代和争执。LoopController 把相关帖子交给 Leader，Leader 核对目标和证据，必要时向用户确认时区，再把决定同时发给双方。
 
-Board Controller 从 Leader 的视角观察协作。每当相关数据变化或定时检查到期，它就按规则核对可观察的事实，比如成员多久没报告进展、哪些成员在反复往来。这些检查无需调用模型。需要成员介入时，Board Controller 发出系统消息，由 [Member Controller](member.md#member-controller) 交给能处理问题的成员。
+Board Controller 从 Leader 的视角观察协作。每当相关数据变化或定时检查到期，它就按规则核对可观察的事实，比如成员多久没报告进展、哪些成员在反复往来。Controller 可以通过成员状态交换证据，整个过程无需投递消息或调用模型。需要成员介入时，Board Controller 发出系统消息，由 [Member Controller](member.md#member-controller) 交给能处理问题的成员。
 
-设计新规则时，从三个问题出发。Goals、Members、Messages 里出现了什么可核对的现象？谁能处理？收件人需要哪些证据、应该采取什么行动？时间用于触发检查和衡量持续时长。
+设计新规则时，先看 Goals、Members、Messages 里出现了什么可核对的现象。规则能自行处理到哪一步？还需要谁做什么判断？时间用于触发检查和衡量持续时长。
 
-| 内置规则 | Board 上的现象 | 收件人和行动 |
+| 内置规则 | Board 上的现象 | 处理方式 |
 | --- | --- | --- |
 | HeartbeatController | 成员持续工作却很久没有发进展 | 提醒本人汇报或求助 |
 | LeaderHeartbeatController | 团队仍在工作，Leader 很久没有复查 | 请 Leader 检查进展和阻塞 |
-| SilenceController | 忙碌成员的 `Responsive` 为 `Unknown`，原因为 `NoRecentActivity` | 请 Leader 核对成员状态和已有副作用 |
+| SilenceController | 忙碌成员长时间没有活动记录 | 标记 `Silent`，结合探测结果决定是否提醒 Leader |
 | IdleController | 团队从有工作变为无可运行的工作 | 请 Leader 对照剩余目标验收或处理阻塞 |
 | LoopController | 两位成员在同一任务中反复交替发言 | 附消息引用，请 Leader 判断是否需要裁决 |
 
@@ -118,13 +118,21 @@ Board Controller 从 Leader 的视角观察协作。每当相关数据变化或�
 
 一个 Main Session 使用一个 [BoardManager](../core/src/runtime/board-manager.ts)。在打开 Board 前通过 `teamwork.boards.register({ name, create, triggers })` 注册工厂。[内置注册表](../core/src/runtime/controllers/board/index.ts) 也是扩展入口。每个 BoardBinding 各自创建实例，关闭时丢弃窗口和待处理事件。恢复 Board 会保留消息历史，新实例只接收本次运行中新发布的帖子。
 
-[reconcile(board, now)](../core/src/runtime/controllers/board/types.ts) 同步读取当前 Board，返回待发送的消息。省略 `triggers` 时，成员状态变化、目标变更、消息发布、时钟推进都可触发。也可只选择 `member.changed`、`goal.changed`、`message.published`、`tick` 中的几项。Main 的通知收件箱不触发成员调谐。
+[reconcile(board, now)](../core/src/runtime/controllers/board/types.ts) 同步读取当前 Board，返回待更新的成员状态或待发送的消息。当前只有 SilenceController 可以标记 `Silent`。省略 `triggers` 时，成员状态变化、目标变更、消息发布、时钟推进都可触发。也可只选择 `member.changed`、`goal.changed`、`message.published`、`tick` 中的几项。Main 的通知收件箱不触发成员调谐。
 
-两种 Controller 共用 [FIFO](../core/src/runtime/controllers/fifo.ts)。成员逐条等待接收确认。Board 每轮取出当前所有待处理变化，合并同一规则的重复触发，保留每条新帖的顺序和路由收件人。`board.messages.published` 提供本轮增量，`list({after})` 和 `read(id)` 可查历史。规则读取不会生成 Agent 阅读记录，也不会推迟 Leader 复查。收集完本轮结果再投递，单条规则失败会单独记录。
+两种 Controller 共用 [FIFO](../core/src/runtime/controllers/fifo.ts)。成员逐条等待接收确认。Board 每轮取出当前所有待处理变化，合并同一规则的重复触发，保留每条新帖的顺序和路由收件人。`board.messages.published` 提供本轮增量，`list({after})` 和 `read(id)` 可查历史。规则读取不会生成 Agent 阅读记录，也不会推迟 Leader 复查。所有规则读完本轮数据后，先应用状态更新，再投递系统消息，单条规则失败会单独记录。
 
 Board Controller 的提醒沿用 `kind: "message"`。运行时根据控制器注册名填写 `sender`，例如 `system:loop` 和 `system:heartbeat`。`system:` 是保留前缀，成员不能冒用这些身份，也不能向它们投递消息。需要回应时，直接联系相关成员。可用 `references` 中的帖子 ID 回查证据，`systemId` 只用于关联[观测事件](observation.md#系统消息)，不能用作 `replyTo`。
 
 提醒只发给当前 Board 上的指定成员，不写入共享历史，不触发订阅或下一轮发帖观察。主动通知进入收件人队列，忙碌成员的进展提醒随执行交付。
+
+### SilenceController
+
+1. 从普通成员开始忙碌和最近一次 Backend 活动中取较晚的时间。持续 10 分钟没有新活动，SilenceController 标记 `Silent=True`。此时 `Responsive=Unknown`，原因是 `NoRecentActivity`。
+2. Member Controller 按 `kind` 选择已有 Client 的 [`health` 探测](member.md#probe)，把结果写入 `Healthy`。SilenceController 只等待本次健康检查，其他探测互不阻塞。
+3. 若 `Healthy=True`，继续观察。持续 30 分钟仍在忙碌且没有新活动，才向 Leader 发 `system:silence`。若没有健康探测能力，或结果为 `False`、`Unknown`，在第 2 步后就提醒。每段连续沉默最多提醒一次。
+
+主机休眠也会使两次活动记录相隔很久。Leader 应用 `read_members` 核实当前状态，检查已有副作用，避免仅凭沉默接管或重新分派。探测不改变 Backend 的停滞判定。Heartbeat 独立检查成员是否汇报进展及 Leader 是否复查。
 
 ### Heartbeat
 

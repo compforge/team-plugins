@@ -50,8 +50,9 @@ satisfy an independent check.
   and parallel waits. Ending a Codex turn requires new input to resume.
 - Check read_members for results, failures and pending work. Use read_messages
   for missing context or full evidence by ID. Check prior effects before any
-  reassignment. A faulted member may still be executing. Confirm it stopped
-  before assigning overlapping work.
+  reassignment. Silence may follow host sleep. A health check only reports
+  backend state. Never take over on silence alone. Even a faulted member may
+  still be executing. Confirm it stopped before assigning overlapping work.
 - A sender prefixed with `system:` identifies a runtime reminder. Address
   follow-ups to members. On a heartbeat, review progress. For `system:loop`,
   inspect the cited posts. Delivery continues. If a decision is needed,

@@ -30,10 +30,22 @@ export interface MemberObserver {
   onSteer(input: ClientInput): (outcome: 'accepted' | 'declined' | 'unknown') => void
 }
 
+export interface ProbeResult {
+  status: 'True' | 'False' | 'Unknown'
+  reason: string
+  message?: string
+}
+
+export interface Probe {
+  readonly kind: string
+  probe(signal: AbortSignal): Promise<ProbeResult>
+}
+
 /** @spec Admission transfers responsibility for one input. Plugins report busy until their own inbox drains.
  * @link docs/harness.md#client-契约
  */
 export interface Client {
+  readonly probes?: readonly Probe[]
   run(input: ClientInput): Promise<void>
   steer(input: ClientInput): Promise<void>
   close(): Promise<void>

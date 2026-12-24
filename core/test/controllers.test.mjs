@@ -15,12 +15,13 @@ async function definition(name = 'patch-review') {
   return book
 }
 
-function fixture(t, work = async () => 'done') {
+function fixture(t, work = async () => 'done', probes) {
   const events = [],
     notices = [],
     inputs = []
   const team = new Teamwork(
     new ScriptedClients(() => ({
+      probes,
       async close() {},
       async run(input) {
         inputs.push(input)
@@ -282,4 +283,201 @@ test('a Board rule can address the responsible member without posting or countin
         e.systemId === system.systemId,
     ),
   )
+})
+
+async function quietMember(t, probes) {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: 1_000_000 })
+  const work = Promise.withResolvers()
+  const fixtureState = fixture(t, () => work.promise, probes)
+  const { team, host, inputs, notices } = fixtureState
+  const run = team.open(await definition(), host)
+  run.sendMessage('main', { receivers: ['developer'], content: 'check' })
+  await tick()
+  inputs[0].activity('tool', 'test')
+  const state = () => run.status().members[1]
+  const condition = (name) => state().conditions.find((c) => c.type === name)
+  const warnings = () => notices.filter(([, m]) => m.sender === 'system:silence')
+  return { ...fixtureState, run, work, state, condition, warnings }
+}
+
+test('silence only triggers health and repeated checks update a single condition without reporting progress', async (t) => {
+  const probe = t.mock.fn(async () => ({ status: 'True', reason: 'ThreadActive' }))
+  const unrelated = t.mock.fn()
+  const { run, work, inputs, events, state, condition, warnings } = await quietMember(t, [
+    { kind: 'health', probe },
+    { kind: 'connection', probe: unrelated },
+  ])
+  const before = state()
+  t.mock.timers.tick(570_000)
+  await tick()
+  assert.equal(probe.mock.callCount(), 0)
+  t.mock.timers.tick(30_000)
+  assert.equal(condition('Silent').status, 'True')
+  await tick()
+  const healthy = condition('Healthy')
+  assert.equal(healthy.reason, 'ThreadActive')
+  assert.equal(unrelated.mock.callCount(), 0)
+  assert.equal(condition('Responsive').status, 'Unknown')
+  assert.deepEqual(summarize(events)[0].roster[1].conditions, state().conditions)
+  assert.equal(warnings().length, 0)
+  t.mock.timers.tick(30_000)
+  await tick()
+  assert.equal(probe.mock.callCount(), 1)
+  t.mock.timers.tick(30_000)
+  await tick()
+  assert.equal(probe.mock.callCount(), 2)
+  assert.ok(condition('Healthy').lastProbeTime > healthy.lastProbeTime)
+  assert.equal(condition('Healthy').lastTransitionTime, healthy.lastTransitionTime)
+  assert.deepEqual(
+    events.filter((e) => e.type === 'member.probed').map((e) => [e.kind, e.condition.type]),
+    [['health', 'Healthy']],
+  )
+  assert.equal(state().conditions.filter((c) => c.type === 'Healthy').length, 1)
+  assert.equal(state().lastActivityAt, before.lastActivityAt)
+  assert.equal(state().lastProgressAt, before.lastProgressAt)
+  assert.equal(state().phase, 'running')
+  assert.equal(inputs.length, 1)
+  assert.equal(run.board.list('main').messages.length, 1)
+  const resumed = Promise.withResolvers()
+  probe.mock.mockImplementationOnce(() => resumed.promise)
+  t.mock.timers.tick(19 * 60000)
+  await tick()
+  assert.equal(warnings().length, 0)
+  resumed.resolve({ status: 'True', reason: 'ThreadIdle' })
+  await tick()
+  assert.equal(warnings().length, 1)
+  assert.match(
+    warnings()[0][1].content,
+    /30 minutes.*Healthy=True.*ThreadIdle.*asleep.*Do not take over/,
+  )
+  work.resolve('complete')
+  await tick()
+  assert.equal(condition('Silent'), undefined)
+  assert.equal(condition('Healthy'), undefined)
+  assert.equal(unrelated.mock.callCount(), 0)
+  assert.deepEqual(summarize(events)[0].roster[1].conditions, state().conditions)
+})
+
+test('a timed out check reports uncertainty once and discards late results', async (t) => {
+  const pending = Promise.withResolvers()
+  const probe = t.mock.fn(() => pending.promise)
+  const { condition, warnings, state, events } = await quietMember(t, [{ kind: 'health', probe }])
+  t.mock.timers.tick(600000)
+  await tick()
+  assert.equal(warnings().length, 0)
+  t.mock.timers.tick(5000)
+  await tick()
+  assert.ok(probe.mock.calls[0].arguments[0].aborted)
+  assert.equal(condition('Healthy').reason, 'ProbeTimeout')
+  assert.equal(condition('Healthy').status, 'Unknown')
+  assert.equal(warnings().length, 1)
+  assert.match(warnings()[0][1].content, /Healthy=Unknown.*ProbeTimeout/)
+  t.mock.timers.tick(120000)
+  await tick()
+  assert.equal(probe.mock.callCount(), 1)
+  pending.resolve({ status: 'True', reason: 'Late' })
+  await tick()
+  assert.equal(condition('Healthy').reason, 'ProbeTimeout')
+  assert.equal(warnings().length, 1)
+  assert.equal(state().phase, 'running')
+  assert.equal(events.filter((e) => e.type === 'member.faulted').length, 0)
+})
+
+test('new activity cancels stale checks, a new gap gets independent evidence and one warning', async (t) => {
+  const first = Promise.withResolvers()
+  const check = t.mock.fn(() => first.promise)
+  const { inputs, warnings, condition, run } = await quietMember(t, [{ kind: 'health', probe: check }])
+  t.mock.timers.tick(600000)
+  await tick()
+  inputs[0].activity('model')
+  assert.ok(check.mock.calls[0].arguments[0].aborted)
+  first.resolve({ status: 'False', reason: 'Old' })
+  await tick()
+  assert.equal(condition('Silent'), undefined)
+  assert.equal(condition('Healthy'), undefined)
+  assert.equal(warnings().length, 0)
+  check.mock.mockImplementation(async () => ({ status: 'False', reason: 'ThreadSystemError' }))
+  t.mock.timers.tick(600000)
+  await tick()
+  assert.equal(warnings().length, 1)
+  assert.equal(condition('Healthy').reason, 'ThreadSystemError')
+  assert.equal(condition('Ready').status, 'True')
+  t.mock.timers.tick(60000)
+  await tick()
+  assert.equal(warnings().length, 1)
+  assert.equal(run.busy, true)
+})
+
+test('probe errors are isolated and closing a board cancels outstanding checks', async (t) => {
+  const pending = Promise.withResolvers()
+  const check = t.mock.fn(() => pending.promise)
+  check.mock.mockImplementationOnce(async () => {
+    throw Error('private')
+  })
+  const { run, warnings, condition, events } = await quietMember(t, [{ kind: 'health', probe: check }])
+  t.mock.timers.tick(600000)
+  await tick()
+  assert.equal(condition('Healthy').reason, 'ProbeFailed')
+  assert.equal(warnings().length, 1)
+  assert.doesNotMatch(JSON.stringify(events), /private/)
+  t.mock.timers.tick(60000)
+  await tick()
+  await run.close()
+  assert.ok(check.mock.calls[1].arguments[0].aborted)
+  const count = events.length
+  pending.resolve({ status: 'True', reason: 'Late' })
+  await tick()
+  assert.equal(events.length, count)
+})
+
+test('invalid probe registrations cannot block delivery or overwrite member conditions', async (t) => {
+  const invalid = t.mock.fn()
+  const { inputs, condition } = await quietMember(t, [
+    { kind: '', probe: invalid },
+    { kind: 'Ready', probe: invalid },
+    { kind: 'health', probe: async () => ({ status: 'False', reason: 'Unhealthy' }) },
+    { kind: 'health', probe: invalid },
+  ])
+  t.mock.timers.tick(600000)
+  await tick()
+  assert.equal(invalid.mock.callCount(), 0)
+  assert.equal(inputs.length, 1)
+  assert.equal(condition('Ready').status, 'True')
+  assert.equal(condition('Healthy').reason, 'Unhealthy')
+})
+
+test('a released session cannot contribute probe evidence to its replacement', async (t) => {
+  const first = Promise.withResolvers()
+  const check = t.mock.fn(async () => ({ status: 'True', reason: 'Replacement' }))
+  check.mock.mockImplementationOnce(() => first.promise)
+  const { run, condition, warnings, events } = await quietMember(t, [{ kind: 'health', probe: check }])
+  run.bound('developer', 'test', 'first')
+  t.mock.timers.tick(600000)
+  await tick()
+  run.released('developer', 'first')
+  assert.ok(check.mock.calls[0].arguments[0].aborted)
+  run.bound('developer', 'test', 'second')
+  first.resolve({ status: 'False', reason: 'Stale' })
+  await tick()
+  assert.equal(condition('Healthy').reason, 'Replacement')
+  assert.doesNotMatch(JSON.stringify(events), /Stale/)
+  assert.equal(warnings().length, 0)
+  run.released('developer', 'second')
+  t.mock.timers.tick(120000)
+  await tick()
+  assert.equal(check.mock.callCount(), 2)
+  assert.equal(condition('Healthy'), undefined)
+  assert.equal(warnings().length, 1)
+  assert.deepEqual(summarize(events)[0].roster[1].conditions, run.status().members[1].conditions)
+})
+
+test('a client without health does not run unrelated probes or delay the silence warning', async (t) => {
+  const probe = t.mock.fn()
+  const { warnings, state } = await quietMember(t, [{ kind: 'connection', probe }])
+  t.mock.timers.tick(600000)
+  await tick()
+  assert.equal(probe.mock.callCount(), 0)
+  assert.equal(warnings().length, 1)
+  assert.match(warnings()[0][1].content, /No health probe/)
+  assert.ok(state().conditions.every((c) => !c.lastProbeTime))
 })

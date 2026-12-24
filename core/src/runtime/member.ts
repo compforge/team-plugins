@@ -18,7 +18,9 @@ export interface MemberActivity {
 }
 
 export interface MemberCondition {
-  type: 'Ready' | 'Responsive'
+  type: string
+  lastProbeTime?: string
+  message?: string
   status: 'True' | 'False' | 'Unknown'
   reason: string
   lastTransitionTime: string
@@ -70,12 +72,15 @@ export function condition(
   time: string,
 ) {
   const prior = status.conditions.find((c) => c.type === type)
-  if (!prior) status.conditions.push({ type, status: value, reason, lastTransitionTime: time })
-  else {
-    if (prior.status !== value) prior.lastTransitionTime = time
-    prior.status = value
-    prior.reason = reason
+  if (!prior) {
+    const next: MemberCondition = { type, status: value, reason, lastTransitionTime: time }
+    status.conditions.push(next)
+    return next
   }
+  if (prior.status !== value) prior.lastTransitionTime = time
+  prior.status = value
+  prior.reason = reason
+  return prior
 }
 
 export function initialStatus(time: string, joinedAt?: string): MemberStatus {
@@ -85,7 +90,23 @@ export function initialStatus(time: string, joinedAt?: string): MemberStatus {
   return status
 }
 
+// Only Healthy belongs to the current silent interval. Other checks can outlive it.
+export function silent(status: MemberStatus, time: string) {
+  condition(status, 'Silent', 'True', 'NoRecentActivity', time)
+  condition(status, 'Responsive', 'Unknown', 'NoRecentActivity', time)
+}
+
+export function clearProbes(status: MemberStatus) {
+  status.conditions = status.conditions.filter((c) => !c.lastProbeTime)
+}
+
+function clearSilence(status: MemberStatus) {
+  if (!status.conditions.some((c) => c.type === 'Silent')) return
+  status.conditions = status.conditions.filter((c) => c.type !== 'Silent' && c.type !== 'Healthy')
+}
+
 export function idle(status: MemberStatus, time: string) {
+  clearSilence(status)
   status.phase = status.pending ? 'queued' : 'idle'
   delete status.busySince
   delete status.activity
@@ -99,12 +120,15 @@ export function busy(status: MemberStatus, time: string) {
 }
 
 export function activity(status: MemberStatus, value: MemberActivity, time: string) {
+  clearSilence(status)
   status.lastActivityAt = time
   status.activity = value
   condition(status, 'Responsive', 'True', 'BackendActivity', time)
 }
 
 export function block(status: MemberStatus, reason: FaultReason, time: string) {
+  clearSilence(status)
+  clearProbes(status)
   status.phase = 'faulted'
   delete status.busySince
   delete status.activity

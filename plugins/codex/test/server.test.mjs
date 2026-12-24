@@ -20,6 +20,31 @@ import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 
+test('health only reads the bound Codex thread without loading turns or starting work', async () => {
+  const client = new CodexClient({ run: { role: () => ({ config: {} }) }, id: 'dev' }, '/project')
+  const { probe, kind } = client.probes[0]
+  assert.equal(kind, 'health')
+  const signal = new AbortController().signal
+  assert.equal((await probe(signal)).status, 'Unknown')
+  client.threadId = 'bound'
+  for (const [type, status, reason] of [
+    ['active', 'True', 'ThreadActive'],
+    ['idle', 'True', 'ThreadIdle'],
+    ['systemError', 'False', 'ThreadSystemError'],
+    ['notLoaded', 'Unknown', 'ThreadNotLoaded'],
+  ]) {
+    client.server = {
+      async request(method, params, timeout, abort) {
+        assert.equal(method, 'thread/read')
+        assert.deepEqual(params, { threadId: 'bound', includeTurns: false })
+        assert.equal(abort, signal)
+        return { thread: { id: 'bound', status: { type } } }
+      },
+    }
+    assert.deepEqual(await probe(signal), { status, reason })
+  }
+})
+
 test('Codex counts quiet checks, ignoring sleep and activity from other turns', async (t) => {
   const updates = []
   const started = Promise.withResolvers()

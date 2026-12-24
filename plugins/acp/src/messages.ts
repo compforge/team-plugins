@@ -89,7 +89,7 @@ export const messageTools = [
   ),
   tool(
     'read_members',
-    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Send to a role ID or an existing member ID. Members show phase, activity and Ready/Responsive conditions. Pending counts inputs awaiting backend admission. A running member can have zero pending inputs. Members see only their own team. Main also receives results and faults.',
+    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Send to a role ID or an existing member ID. Members show phase, activity and conditions. Silent indicates missing activity. Healthy reports a backend check. Neither proves work has stopped. Pending counts inputs awaiting backend admission. A running member can have zero pending inputs. Members see only their own team. Main also receives results and faults.',
     {},
     ({ run, id }) => run.readMembers(id),
   ),
