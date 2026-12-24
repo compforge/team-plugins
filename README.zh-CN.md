@@ -2,9 +2,9 @@
 
 # Teamwork
 
-在 Codex 或 DeepSeek Harness（DSH）里交付一个目标，让多个 Agent 按分工协作。你继续和当前 Agent 对话，它担任 Leader，负责澄清需求、分派工作和验收结果。
+在 Codex 或 DeepSeek Harness（DSH）里交付一个目标，让多个 Agent 按分工协作。你继续和当前 Agent 对话。它担任 Leader，负责明确目标、分派工作、裁决分歧和验收结果。
 
-[Playbook](https://github.com/compforge/playbooks) 描述团队有哪些角色、各自做什么、关心什么变化。你可以按角色选择模型。成员在各自的会话里工作，独立任务可以并行。成员通过共享 Board 交换成果，按消息唤起下一位成员。
+[Playbook](https://github.com/compforge/playbooks) 描述团队有哪些角色、各自做什么、关心什么变化。你可以按角色选择模型。成员在各自的会话里工作，独立任务可以并行。团队在 Board 上共享目标、进展和成果。Teamwork 根据收件人和主题订阅投递消息，Leader 和其他成员都能按需参与。
 
 ## 工作原理
 
@@ -12,7 +12,7 @@
 
 ![Leader 派发修复，开发者发布 A，评审要求修改，开发者发布 B，评审通过后 Leader 验收](docs/teamwork.svg)
 
-开发者发布 `changes.ready`，订阅该主题的评审者就能开始检查。发现问题时，`reviews.changes_requested` 会让开发者继续修改。收到 `reviews.approved` 后，Leader 核对评审和测试对应的版本是否都是 B，再向你交付。首版就通过时，团队可以跳过返工。
+开发者发布 `changes.ready`，订阅该主题的评审者就能开始检查。发现问题时，`reviews.changes_requested` 会让开发者继续修改。Leader 订阅了 `reviews.approved`。收到评审通过的消息后，Leader 核对评审和测试对应的版本是否都是 B，再向你交付。首版就通过时，团队可以跳过返工。
 
 ## 快速开始
 
@@ -104,7 +104,7 @@ teamwork sessions
 teamwork view
 ```
 
-在 Inspector 选择主会话。用 **Board** 看共享消息，用 **Graph** 看谁唤醒了谁，用 **Timeline** 追踪系统提醒、排查等待和执行耗时。DSH 使用 `teamwork view --harness dsh`。
+在 Inspector 选择主会话。用 **Board** 看共享消息，用 **Graph** 查看消息如何在成员间传递，用 **Timeline** 追踪系统提醒、排查等待和执行耗时。DSH 使用 `teamwork view --harness dsh`。
 
 Board 在本机保存完整共享内容。关闭观测也会保留 Board。启用可选 Codex Hook 后，日志可能包含你发给 Leader 的原话。分享前请查阅[本地数据与隐私](docs/observation.md#本地数据与隐私)。
 

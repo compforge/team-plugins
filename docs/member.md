@@ -1,4 +1,4 @@
-# Member 如何持续工作
+# Member 如何按需参与协作
 
 在 [patch-review](../examples/patch-review/PLAYBOOK.md) 中，开发者发布补丁后可以结束本轮工作。评审者稍后发出修改意见，原开发者又能带着之前的上下文继续。这里需要同时解决两个问题。谁应该接手这条意见？如果成员正忙或已经休息，何时把工作交给它？
 
@@ -79,6 +79,8 @@ Controller 只看队首。直接消息有非空 `task` 且命中插件报告的�
 
 ## Leader 也是 Member
 
-每块 Board 的 `main` 有独立的 Controller，接收直接消息、订阅消息和内部通知。所有团队的 Leader Controller 通过同一个 [MainClient](harness.md#mainclient-与宿主通知) 串行向主会话投递。用户对话由宿主驱动。Leader 调用 `wait_updates` 等待所有团队的进展，等待期间各成员仍可独立运行和投递通知。
+Leader 以 `main` 的身份参与团队，和其他成员一样，可以直接收件、订阅主题、接收系统消息。例如在 [patch-review](../examples/patch-review/PLAYBOOK.md) 中，开发者和评审者可以直接往来。Leader 订阅 `reviews.approved`，收到通过通知后验收。如果双方反复往来，Leader 也可能提前收到[循环提醒](board.md#loopcontroller)，判断是否需要裁决。
+
+每块 Board 的 `main` 都有独立的 Member Controller。它们通过同一个 [MainClient](harness.md#mainclient-与宿主通知) 串行向主会话投递。Leader 可以用 `wait_updates` 等待各队进展。宿主决定何时启动主会话的下一轮，收到通知不保证立即开始处理。
 
 团队忙闲只统计委派工作。这样投递“团队已空闲”的通知不会再次触发空闲通知。Leader 要结合目标、成员结果和 Board 上的证据决定交付、补派、亲自补位或请求用户决策。

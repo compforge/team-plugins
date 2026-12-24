@@ -2,9 +2,9 @@
 
 # Teamwork
 
-Give a team of agents a goal in Codex or DeepSeek Harness (DSH). Keep talking to the agent in your current conversation. As Leader, it clarifies the request, delegates work and checks the result before handing it back.
+Give a team of agents a goal in Codex or DeepSeek Harness (DSH). Keep talking to the agent in your current conversation. As the team's Leader, it clarifies the goal, delegates work, resolves disagreements and checks the result.
 
-A [Playbook](https://github.com/compforge/playbooks) describes each role's responsibilities and the changes it watches. You can choose a model for each role. Members work in separate sessions, so independent tasks can run in parallel. They share evidence on a Board, where a message from one member can wake another.
+A [Playbook](https://github.com/compforge/playbooks) describes each role's responsibilities and the changes it watches. You can choose a model for each role. Members work in separate sessions, so independent tasks can run in parallel. The team shares goals, progress and results on a Board. Teamwork routes posts by recipient and topic so the Leader and other members can step in when needed.
 
 ## How it works
 
@@ -12,7 +12,7 @@ The bundled [patch-review](examples/patch-review/PLAYBOOK.md) Playbook pairs a d
 
 ![The Leader requests a fix. The reviewer asks for changes to A and approves B. The Leader checks the evidence.](docs/teamwork.svg)
 
-When the developer posts `changes.ready`, the reviewer watching that topic can start. A `reviews.changes_requested` post brings the developer back. On `reviews.approved`, the Leader checks that the tests and the approval both cover revision B. If A passes review, the team can skip the second round.
+When the developer posts `changes.ready`, the reviewer watching that topic can start. A `reviews.changes_requested` post brings the developer back. The Leader subscribes to `reviews.approved`. When the approval arrives, the Leader checks that the tests and the approval both cover revision B. If A passes review, the team can skip the second round.
 
 ## Quick start
 

@@ -6,9 +6,13 @@
 
 ## 核心概念与整体设计
 
-一次 Main Session 承载用户的交付意图。同一个主 Agent 可以领导多个团队，以 `<playbook>/leader/main` 分别加入各自的 Board。它负责协调、验收和在权限内兜底。一个 Role 可以由多位 Member 承担，每人有独立的身份、工作上下文和执行节奏。
+**Board 承载协作，Controller 驱动协作，Member 按需判断和执行。**
 
-Agent 在两轮执行之间无法主动感知 Board 的变化。每位 Member 有一个 Member Controller，按序投递工作。每块运行中的 Board 可以有多个 [Board Controller](docs/board.md#board-controller)，从 Leader 视角观察协作，向能解决问题的成员发系统消息。Client 封装对 Harness 的执行需求。成员把愿意共享的信息写到 Board，其他成员根据收件人和订阅主题接力。实际协作路径随消息展开。
+- Board 是团队共享上下文、开展协作的地方。成员围绕目标交换消息，可以查阅彼此的进展和证据。
+- 每块运行中的 Board 可以有多个 [Board Controller](docs/board.md#board-controller)。它们按规则检查目标、成员状态和消息，发现需要关注的情况就向相关成员发送系统消息。
+- 每位成员都有一个 [Member Controller](docs/member.md#member-controller)，按序向 Client 投递工作。一个 Role 可以由多位 Member 承担，各自保留独立的工作上下文。
+
+Leader 也是 Member，负责设定目标、裁决分歧和验收结果，必要时在权限内兜底。一个 Main Session 中的主 Agent 可以领导多个团队，以 `<playbook>/leader/main` 分别加入各自的 Board。
 
 ```mermaid
 flowchart TB
@@ -20,9 +24,9 @@ flowchart TB
     A -.目标、成员、消息.-> BC[Board Controllers]
     BC -->|系统消息| LA
     BC -->|进展提醒| CA
-    MM[MemberManager] -.索引.-> CA[A 的成员 Controller]
-    MM -.索引.-> LA[A 的 Leader Controller]
-    MM -.索引.-> LB[B 的 Leader Controller]
+    MM[MemberManager] -.索引.-> CA[A 队普通成员的 Member Controller]
+    MM -.索引.-> LA[A 队 main 的 Member Controller]
+    MM -.索引.-> LB[B 队 main 的 Member Controller]
     A --> CA
     A --> LA
     B --> LB
@@ -36,14 +40,14 @@ flowchart TB
   H -->|成员工具| A
 ```
 
-图中只展开 A 的一位普通成员。一次 BoardBinding 表示宿主在本次运行中绑定的一块 Board，日志用 `activationId` 标识该绑定。[Teamwork](core/src/runtime/teamwork.ts) 在每个 Main Session 持有平级的 BoardManager、MemberManager、ClientRegistry，分别按 Playbook 名、完整身份和角色查找 Board、成员 Controller 和 Client 工厂。MainClient 由同一会话的所有 Leader Controller 共用。
+图中只展开 A 的一位普通成员。一次 BoardBinding 表示宿主在本次运行中绑定的一块 Board，日志用 `activationId` 标识该绑定。[Teamwork](core/src/runtime/teamwork.ts) 在每个 Main Session 持有平级的 BoardManager、MemberManager、ClientRegistry，分别按 Playbook 名、完整身份和角色查找 Board、成员 Controller 和 Client 工厂。各队 `main` 的 Member Controller 共用同一会话的 MainClient。
 
 ## 主流程
 
 1. Leader 通过 `playbook_list` 发现定义，`read_members` 查看岗位和容量。读取目录不启动成员。首次 `write_goal` 或 `post_message` 打开对应 Board，创建本次运行的 BoardBinding。
 2. 一条消息只进入一个 Board。团队内的 Roster 解析地址、名额和订阅。消息保存后，MessageSource 将命中的输入放入各成员队列。同一成员命中多条规则也只收到一次。
 3. Member Controller 按入队顺序逐条调用成员专用 Client 的 run 或 steer，只等待接收确认。Backend 管理积压并报告成员忙闲与活动。Backend 绑定工具，尝试延续兼容的成员会话。不同成员可以并行工作。
-4. 成员通过 `post_message` 分享成果。发给 Main 的消息和内部通知经该团队的 Controller 交给 MainClient。Leader 通过 `wait_updates` 等待各队进展。MainClient.wait 与投递队列独立，宿主可以返回通知或主动唤醒 Main。
+4. 成员通过 `post_message` 分享成果。发给 `main` 的消息和系统通知由其 Member Controller 交给 MainClient。Leader 可以通过 `wait_updates` 等待各队进展。能否主动唤醒主会话取决于[宿主](docs/harness.md#mainclient-与宿主通知)。
 5. 宿主关闭时等待 `Teamwork.close()`，取消执行、关闭 Client、释放 Board 写入权。下次打开恢复持久化内容和会话引用，从新工作开始。
 
 ## 代码地图
@@ -95,7 +99,7 @@ teamwork/
 ## 关键约束
 
 - 先选 Board，再解析本地地址。一个 Main Session 内以 `playbook/role/name` 唯一标识成员。操作身份来自当前绑定。跨团队共享由 Leader 明确转述。权限、队列和迟到结果必须限定在原绑定内。
-- 新增 Board Controller 时，写清 Goals、Members、Messages 中有哪些可核对的现象，谁能处理，收到消息后应采取什么行动。规则只发提醒，保留正常投递和 Leader 的裁决权。
+- 能用确定性规则观察和触发的协作事项，优先交给 Controller。需要判断或执行时，再把证据和行动请求交给相应的 Member。例如，Controller 统计消息往来次数并附上原帖引用，Leader 判断是否存在分歧、如何裁决。
 - Core 负责投递顺序与方法选择，Backend 管理积压、会话和进程。插件和 CLI 通过 Core 公共入口接入。CLI 保持独立于宿主 SDK。
 - 区分宿主已接收通知、成员本轮完成、团队空闲和用户目标达成。Main 的投递不计入委派工作量。只有 Leader 能对照目标验收。
 - Session 复用是 best effort。执行结果不明时保留诊断信息，禁止盲目重放。Board 权限只约束协作，文件、命令和审批由 Harness 控制。

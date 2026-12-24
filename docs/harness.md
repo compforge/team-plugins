@@ -44,9 +44,9 @@ Codex、DSH 和 ACP 共用[插件收件箱](../plugins/acp/src/inbox.ts)。它�
 
 ## MainClient 与宿主通知
 
-每个团队的 Leader Controller 都使用同一个 MainClient。它按顺序向现有主会话交付通知，Promise 完成表示宿主已接收。用户轮次的启停由宿主控制。关闭某一块 Board 只取消该绑定的待投递输入，不能关闭其他团队共用的主会话。
+同一主会话下，各队 `main` 的 Member Controller 共用一个 MainClient。它按顺序向现有主会话交付通知，Promise 完成表示宿主已接收。用户轮次的启停由宿主控制。关闭某一块 Board 只取消该绑定的待投递输入，不能关闭其他团队共用的主会话。
 
-Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main Session，无需指定 Playbook，也不会打开 Board。普通成员由 Controller 唤醒。等待独立于 MainClient 的串行投递队列，投递可以随时唤醒等待者。
+Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main Session，无需指定 Playbook，也不会打开 Board。等待期间，普通成员仍可处理工作。MainClient 的串行投递队列独立运行，有新通知时可以唤醒等待者。
 
 | 返回状态 | Leader 下一步 |
 | --- | --- |
