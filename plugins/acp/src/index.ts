@@ -3,6 +3,9 @@ import {
   createAcpRuntime,
   createAgentRegistry,
   isAcpRuntimeError,
+  isRequestedModelUnsupportedError,
+  type AcpRuntime,
+  type AcpRuntimeHandle,
   type AcpSessionRecord,
 } from 'acpx/runtime'
 import {
@@ -14,7 +17,10 @@ import {
   type Client,
   type ClientRegistry,
 } from '@compforge/teamwork'
+import { ModelPreferences } from './models.js'
 import { serveMember } from './mcp.js'
+
+export { ModelPreferences }
 
 export { resolveHarnesses } from './harnesses.js'
 export { leaderTools, LeaderBoards } from './leader.js'
@@ -51,12 +57,48 @@ export function registerAcpClients(
   }
 }
 
+async function selectModel(
+  acp: AcpRuntime,
+  handle: AcpRuntimeHandle,
+  candidates: readonly string[],
+  signal: AbortSignal,
+  onError: (error: unknown) => void,
+) {
+  // With no preferences this lookup is only for observation. Never gate work on it.
+  const status = await acp.getStatus?.({ handle, signal }).catch((error) => {
+    if (candidates.length) throw error
+    onError('ACP model observation unavailable: ' + diagnostic(error))
+    return undefined
+  })
+  signal.throwIfAborted()
+  const catalog = status?.models
+  if (!candidates.length) return catalog?.currentModelId
+  for (const model of candidates) {
+    signal.throwIfAborted()
+    if (model === catalog?.currentModelId) return model
+    if (!acp.setModel) continue
+    const available = catalog?.availableModelIds
+    if (available?.length && !available.includes(model)) continue
+    try {
+      await acp.setModel({ handle, model })
+      return model
+    } catch (error) {
+      if (isRequestedModelUnsupportedError(error) && error.reason === 'unadvertised-model') continue
+      throw new MemberError('ACP model selection failed for ' + model + ': ' + diagnostic(error), {
+        cause: error,
+      })
+    }
+  }
+  throw new MemberError('could not select ACP model ' + candidates.join(', '))
+}
+
 async function connect(
   seat: Seat,
   cwd: string,
   command: string[],
   onError: (error: unknown) => void,
   signal: AbortSignal,
+  preferences: ModelPreferences,
 ) {
   const relay = await serveMember(seat)
   const records = new Map<string, AcpSessionRecord>()
@@ -111,18 +153,10 @@ async function connect(
         return open()
       })
       signal.throwIfAborted()
-      const model = seat.run.role(seat.id).config.model
-      if (model) {
-        try {
-          if (!acp.setModel) throw new Error('Unsupported model selection')
-          await acp.setModel({ handle, model })
-        } catch (error) {
-          throw new MemberError(seat.id + ' could not select ACP model ' + model, { cause: error })
-        }
-      }
+      const model = await selectModel(acp, handle, preferences.candidates, signal, onError)
       // ACP session/load takes the protocol ID, which can differ from the agent's own ID.
       const session = handle.backendSessionId
-      seat.run.bound(seat.id, 'acp', session)
+      seat.run.bound(seat.id, 'acp', session, model)
       return {
         session,
         resumed: !!resumeSessionId && session === resumeSessionId,
@@ -180,6 +214,7 @@ async function connect(
             throw new MemberError(
               'ACP member finished without initializing the Teamwork MCP tools. Check adapter support before retrying.',
             )
+          preferences.lastSuccessful = model
           return output
         },
       }
@@ -211,6 +246,7 @@ function acpClient(
   dispatch: Dispatch,
 ): Client {
   const { run, id } = seat
+  const preferences = new ModelPreferences(run.role(id).config.models)
   let session: { cwd: string; connection: Promise<Connection> } | undefined
   let steering: ((text: string) => Promise<boolean>) | undefined
   let closing: Promise<void> | undefined
@@ -218,7 +254,7 @@ function acpClient(
   async function execute({ input, batchId }: RunInput, cwd: string, signal: AbortSignal) {
     signal.throwIfAborted()
     const first = !session
-    session ??= { cwd, connection: connect(seat, cwd, command, onError, signal) }
+    session ??= { cwd, connection: connect(seat, cwd, command, onError, signal, preferences) }
     if (session.cwd !== cwd) throw new Error('Workspace changed during ACP assignment')
     const client = await session.connection.catch((error) => {
       session = undefined

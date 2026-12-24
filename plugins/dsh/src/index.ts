@@ -18,7 +18,15 @@ import { messageTools, leaderTools, LeaderBoards } from '@compforge/teamwork-acp
 import { nativeSessions } from './sessions.js'
 
 export const name = 'teamwork'
-export const inject = ['agents', 'subagents', 'systemPrompt', 'workingDirectory', 'tools', 'skills']
+export const inject = [
+  'agents',
+  'llm',
+  'subagents',
+  'systemPrompt',
+  'workingDirectory',
+  'tools',
+  'skills',
+]
 
 type Catalog = Awaited<ReturnType<typeof discover>>
 

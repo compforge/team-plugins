@@ -5,6 +5,7 @@ import { MemberManager, Roster } from './manager.js'
 import type { MessageInput } from '../board/message.js'
 import { PlaybookError } from '../errors.js'
 import { BoardStore, type BoardOperation, type BoardScope } from '../board/store.js'
+import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { Board } from '../board/index.js'
 import { required, type Playbook } from '../loader/index.js'
@@ -185,11 +186,12 @@ export class BoardBinding {
     return this.roster.get(id).newSessionPrompt(input)
   }
   private sessionTarget(m: Controller, backend: string) {
-    const { harness, model } = m.member.spec.role.config
+    const { harness, models } = m.member.spec.role.config
     return {
       backend,
       harness: harness && harness !== 'native' ? harness : backend,
-      model: model ?? (backend === 'acp' ? undefined : this.host.nativeModel),
+      models:
+        models ?? (backend !== 'acp' && this.host.nativeModel ? [this.host.nativeModel] : undefined),
       cwd: this.host.cwd,
     }
   }
@@ -215,11 +217,15 @@ export class BoardBinding {
     const ref = this.store.sessions.get(m.member.metadata.identity)
     if (!ref || ref.backend !== backend) return
     const target = this.sessionTarget(m, backend)
-    if (ref.harness === target.harness && ref.model === target.model && ref.cwd === target.cwd)
+    if (
+      ref.harness === target.harness &&
+      isDeepStrictEqual(ref.models, target.models) &&
+      ref.cwd === target.cwd
+    )
       return ref.id
   }
 
-  bound(role: string, backend: string, session?: string) {
+  bound(role: string, backend: string, session?: string, model?: string) {
     const m = this.roster.find(role)
     if (this.closed || !m) return
     const time = new Date().toISOString()
@@ -232,7 +238,7 @@ export class BoardBinding {
     if (session) this.store.sessions.set(key, { id: session, ...this.sessionTarget(m, backend) })
     else this.store.sessions.delete(key)
     if (!m.join(time)) this.store.save(this.roster.list())
-    this.record({ type: 'member.bound', role, backend, session }, time)
+    this.record({ type: 'member.bound', role, backend, session, model }, time)
   }
   released(role: string, session: string) {
     if (this.closed || !this.roster.find(role)) return

@@ -79,13 +79,15 @@ Several members can share a role's settings while keeping separate sessions. To 
 ```json
 {
   "roles": {
-    "patch-review/developer": { "model": "coding-model" },
-    "patch-review/reviewer": { "model": "review-model" }
+    "patch-review/developer": { "models": ["coding-model", "general-model"] },
+    "patch-review/reviewer": { "models": ["review-model"] }
   }
 }
 ```
 
-Omit `model` to use the role's setting or the selected harness's default. Set `harness` to choose where a role runs. See [role configuration](docs/harness.md#角色配置) for using Codex via ACP under a DSH Leader.
+Replace the old `"model": "id"` with `"models": ["id"]`. The override replaces the role's entire list. Each member starts with the first available model in order and prefers its last successful choice on reconnect. If none is available, the member reports the blocker to the Leader. Omit `models` to inherit the role's list or the harness default.
+
+Set `harness` to choose where a role runs. See [role configuration](docs/harness.md#角色配置) for using Codex via ACP under a DSH Leader.
 
 Set `{"maxMembers": 4}` in the Playbook's `config.json` to limit the team and `{"maxMembers": 2}` in `roles/developer/config.json` to limit developers. Idle members count toward capacity. The Leader is exempt. Omit a limit to leave that scope uncapped or set zero to disable delegation in that scope.
 

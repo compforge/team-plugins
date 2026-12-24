@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, cpSync, rmSync } from 'node:fs'
+import { mkdtempSync, cpSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,6 +32,10 @@ try {
   const playbook = '.agents/playbooks/patch-review'
   cpSync(new URL('PLAYBOOK.md', example), join(home, playbook, 'PLAYBOOK.md'))
   cpSync(new URL('roles/', example), join(workspace, playbook, 'roles'), { recursive: true })
+  writeFileSync(
+    join(workspace, playbook, 'roles/developer/config.json'),
+    JSON.stringify({ models: ['missing', 'script'] }),
+  )
   dsh('headless', '--dump-config')
   dsh('plugin', '--profile', 'headless', 'add', plugin)
   const result = dsh('headless', '--patch', patch, '--json', 'Use patch-review to add dates')

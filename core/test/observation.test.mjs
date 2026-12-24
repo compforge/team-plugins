@@ -145,7 +145,9 @@ test('live and recorded rosters follow actual membership across receipts and lat
       ['developer@ui', 'running', 'dispatched', undefined],
     ],
   )
-  run.bound(api, 'test', 'first')
+  run.bound(api, 'test', 'first', 'selected')
+  assert.equal(summarize(events)[0].roles.find((r) => r.id === api).model, 'selected')
+  assert.equal('model' in run.board.members('main')[1], false)
   const [joined] = check()
   assert.equal(joined.id, api)
   assert.equal(joined.role, 'developer')

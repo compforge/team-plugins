@@ -91,7 +91,17 @@ Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main S
 
 ## 角色配置
 
-[解析器](../plugins/acp/src/harnesses.ts) 按字段依次采用 `~/.teamwork/config.json` 的角色覆盖、`roles/<id>/config.json` 和宿主默认值。角色覆盖只允许 `harness`、`model`。配置在下次打开绑定时生效。省略模型时沿用角色设置或所选 Harness 的默认模型，Codex 使用本机 CLI 默认值。
+[解析器](../plugins/acp/src/harnesses.ts) 按字段依次采用 `~/.teamwork/config.json` 的角色覆盖、`roles/<id>/config.json` 和宿主默认值。角色覆盖只允许 `harness`、`models`，后者整体替换角色候选列表。配置在下次打开绑定时生效。省略模型时沿用角色设置或所选 Harness 的默认模型，Codex 使用本机 CLI 默认值。
+
+若指定 `models`，提供一个按偏好排序、非空且不重复的模型 ID 数组。每个 Client 在首次提交任务前选择第一个可用候选。
+
+- Codex 分页查询 App Server 的 `model/list`，在创建或恢复线程时指定模型。
+- DSH 延续已有子会话的模型。新建时，按父 Agent 当前 Provider 公布的模型目录选择。
+- ACP 读取当前会话的模型信息。若当前模型合适，直接沿用。否则在提示词提交前调用 `setModel`。
+
+[模型偏好](../plugins/acp/src/models.ts) 随 Client 存活。成员成功完成一轮工作后，重连时优先沿用该模型，若不可用再按原顺序选择。同岗成员互不影响。新 Client 可延续宿主会话，无法从会话恢复的偏好从头选择。Core 只比较执行配置，观测日志不参与恢复。
+
+候选用尽时向 Leader 报告，禁止切到列表外的默认模型。连接、鉴权或其他执行错误不会触发换模型重试。任何已经提交的工作都不得为了切换模型而重放。
 
 例如在 DSH 中让 Shipyard 的架构师和开发者使用 Codex，先安装并登录兼容的 ACP 适配器，将路径替换为本机路径。
 

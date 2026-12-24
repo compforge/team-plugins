@@ -31,6 +31,15 @@ for await (const frame of createInterface({ input: process.stdin })) {
     case 'initialize':
       ok({})
       break
+    case 'model/list':
+      assert.equal(params.includeHidden, true)
+      if (params.cursor) ok({ data: [{ model: 'example' }] })
+      else
+        ok({
+          data: [{ model: 'fast' }, ...(existsSync(file('new-model')) ? [{ model: 'new' }] : [])],
+          nextCursor: 'more',
+        })
+      break
     case 'thread/start':
     case 'thread/resume':
       if (params.threadId && existsSync(file('missing'))) {
@@ -41,7 +50,11 @@ for await (const frame of createInterface({ input: process.stdin })) {
         break
       }
       threadId = params.threadId ?? randomUUID()
-      ok({ thread: { id: threadId }, sandbox: { type: 'workspaceWrite' } })
+      ok({
+        thread: { id: threadId },
+        model: params.model ?? 'default-model',
+        sandbox: { type: 'workspaceWrite' },
+      })
       break
     case 'mcpServerStatus/list':
       assert.equal(params.threadId, threadId)

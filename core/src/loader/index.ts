@@ -6,7 +6,7 @@ import { PlaybookFiles, addLinks, catalog, contents, type Layer, type PlaybookFi
 
 export interface ExecutionConfig {
   harness?: string
-  model?: string
+  models?: string[]
 }
 export interface PlaybookConfig {
   maxGoals?: number
@@ -105,8 +105,12 @@ export async function discover(cwd: string, home = homedir()) {
 export function executionConfig(value: unknown): ExecutionConfig {
   const data = mapping(value)
   for (const key of Object.keys(data)) {
-    if (key !== 'model' && key !== 'harness') throw new Error('Unknown execution config field ' + key)
-    required(data[key], key)
+    if (key === 'harness') required(data[key], key)
+    else if (key === 'models') {
+      if (!list(data[key], key).length) throw new Error('Expected at least one entry in models')
+    } else if (key === 'model')
+      throw new Error('Unknown execution config field model. Use models: ["id"]')
+    else throw new Error('Unknown execution config field ' + key)
   }
   return data
 }
