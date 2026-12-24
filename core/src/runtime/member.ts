@@ -11,23 +11,31 @@ export interface MemberSpec {
   readonly role: Role
 }
 
-export interface ExecutionStatus {
-  batchId: string
-  phase: 'dispatched' | 'working'
-  receivedAt?: string
-  progressAt?: string
+export interface MemberActivity {
+  kind: 'model' | 'tool' | 'waiting' | 'other'
+  name?: string
+  startedAt: string
+}
+
+export interface MemberCondition {
+  type: 'Ready' | 'Responsive'
+  status: 'True' | 'False' | 'Unknown'
+  reason: string
+  lastTransitionTime: string
 }
 
 export interface MemberStatus {
   phase: 'idle' | 'queued' | 'running' | 'faulted'
   pending: number
-  current?: ExecutionStatus
-  fault?: { id: string; reason: FaultReason; batchId?: string }
+  busySince?: string
+  conditions: MemberCondition[]
+  activity?: MemberActivity
+  fault?: { id: string; reason: FaultReason; detectedAt: string }
   joinedAt?: string
-  lastWakeAt?: string
-  lastActiveAt?: string
+  lastDeliveryAt?: string
+  lastActivityAt?: string
   lastProgressAt?: string
-  lastHeartbeatAt?: string
+  lastReminderAt?: string
 }
 
 export interface Member {
@@ -45,20 +53,54 @@ export function metadata(playbook: string, role: Role, name: string): MemberMeta
   return Object.freeze({ id, name, identity: identity(playbook, role.id, name) })
 }
 
-/** @spec Live snapshots and journal replay derive the same phase. A fault can outlive a turn.
- * @link docs/member.md#状态与失败处理
- */
-export function memberActivity(
-  pending: number,
-  faulted: boolean,
-  execution?: Omit<ExecutionStatus, 'phase'>,
-): Pick<MemberStatus, 'phase' | 'pending' | 'current'> {
-  const phase = faulted ? 'faulted' : execution ? 'running' : pending ? 'queued' : 'idle'
-  if (!execution) return { phase, pending }
-  const { batchId, receivedAt, progressAt } = execution
-  return {
-    phase,
-    pending,
-    current: { batchId, phase: receivedAt ? 'working' : 'dispatched', receivedAt, progressAt },
+// Shared by the live Controller and journal projection. Only a change in truth
+// value moves the transition clock, even when the reason changes.
+export function condition(
+  status: MemberStatus,
+  type: MemberCondition['type'],
+  value: MemberCondition['status'],
+  reason: string,
+  time: string,
+) {
+  const prior = status.conditions.find((c) => c.type === type)
+  if (!prior) status.conditions.push({ type, status: value, reason, lastTransitionTime: time })
+  else {
+    if (prior.status !== value) prior.lastTransitionTime = time
+    prior.status = value
+    prior.reason = reason
   }
+}
+
+export function initialStatus(time: string, joinedAt?: string): MemberStatus {
+  const status: MemberStatus = { phase: 'idle', pending: 0, conditions: [], joinedAt }
+  condition(status, 'Ready', 'True', 'Available', time)
+  condition(status, 'Responsive', 'Unknown', 'Idle', time)
+  return status
+}
+
+export function idle(status: MemberStatus, time: string) {
+  status.phase = status.pending ? 'queued' : 'idle'
+  delete status.busySince
+  delete status.activity
+  condition(status, 'Responsive', 'Unknown', 'Idle', time)
+}
+
+export function busy(status: MemberStatus, time: string) {
+  status.busySince = time
+  status.phase = 'running'
+  condition(status, 'Responsive', 'Unknown', 'AwaitingActivity', time)
+}
+
+export function activity(status: MemberStatus, value: MemberActivity, time: string) {
+  status.lastActivityAt = time
+  status.activity = value
+  condition(status, 'Responsive', 'True', 'BackendActivity', time)
+}
+
+export function block(status: MemberStatus, reason: FaultReason, time: string) {
+  status.phase = 'faulted'
+  delete status.busySince
+  delete status.activity
+  condition(status, 'Ready', 'False', 'ExecutionUnconfirmed', time)
+  condition(status, 'Responsive', reason === 'disconnected' ? 'False' : 'Unknown', reason, time)
 }

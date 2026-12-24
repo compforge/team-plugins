@@ -22,7 +22,7 @@ let catalog = [],
   pending,
   stamp,
   contextStamp,
-  linkedBatch,
+  linkedInterval,
   revision = 0,
   loading = false,
   initialized = false
@@ -88,7 +88,7 @@ function rangePicker(section, onApply) {
 }
 
 const activity = rangePicker($('#activity'), () => {
-  if (detail.view.batches.some((b) => b.batchId === search.value)) search.value = ''
+  if (detail.view.busyIntervals.some((b) => b.id === search.value)) search.value = ''
   render()
 })
 const usage = rangePicker($('#usage'), render)
@@ -108,8 +108,8 @@ function go(tab, text = '', filters) {
   page = tab
   mode = 0
   pending = filters
-  linkedBatch =
-    tab === 'Timeline' && text && detail?.view?.batches.some((b) => b.batchId === text)
+  linkedInterval =
+    tab === 'Timeline' && text && detail?.view?.busyIntervals.some((b) => b.id === text)
       ? text
       : undefined
   search.value = text
@@ -283,7 +283,7 @@ function render() {
   if (page === 'Graph') graph(ctx)
   if (page === 'Timeline') {
     $('#charts').hidden = !ctx.events.length
-    timeline({ ...ctx, main: selected, context: detail.context, linkedBatch, activity, usage })
+    timeline({ ...ctx, main: selected, context: detail.context, linkedInterval, activity, usage })
   }
   for (const n of content.querySelectorAll('details')) if (expanded.has(n.dataset.id)) n.open = true
 }
@@ -405,7 +405,7 @@ search.oninput =
   $('#zone').onchange =
   category.onchange =
     (event) => {
-      if (event.target === search) linkedBatch = undefined
+      if (event.target === search) linkedInterval = undefined
       if (page === 'Board') {
         $('#download').disabled = true
         void refresh(false, true)

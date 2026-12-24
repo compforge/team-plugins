@@ -39,7 +39,7 @@ flowchart TB
 
 1. Leader 通过 `playbook_list` 发现定义，`read_members` 查看岗位和容量。读取目录不启动成员。首次 `write_goal` 或 `post_message` 打开对应 Board，创建本次运行的 BoardBinding。
 2. 一条消息只进入一个 Board。团队内的 Roster 解析地址、名额和订阅。消息保存后，MessageSource 将命中的输入放入各成员队列。同一成员命中多条规则也只收到一次。
-3. Controller 串行处理一个成员的队列。首次派发时创建专用 Client，后续批次复用。Backend 绑定工具，尝试延续兼容的成员会话。不同成员可以并行工作。
+3. Controller 按入队顺序逐条调用成员专用 Client 的 run 或 steer，只等待接收确认。Backend 管理积压并报告成员忙闲与活动。Backend 绑定工具，尝试延续兼容的成员会话。不同成员可以并行工作。
 4. 成员通过 `post_message` 分享成果。发给 Main 的消息和内部通知经该团队的 Controller 交给 MainClient。Leader 通过 `wait_updates` 等待各队进展。MainClient.wait 与投递队列独立，宿主可以返回通知或主动唤醒 Main。
 5. 宿主关闭时等待 `Teamwork.close()`，取消执行、关闭 Client、释放 Board 写入权。下次打开恢复持久化内容和会话引用，从新工作开始。
 
@@ -59,7 +59,7 @@ teamwork/
 │       │   ├── source.ts       # MessageSource 和有序队列
 │       │   ├── controller.ts   # 单个成员的调度、状态与故障处理
 │       │   └── client.ts       # Client 契约、ClientRegistry 和 MainClient
-│       └── observation/        # 事件定义、追加日志和批次统计
+│       └── observation/        # 事件定义、追加日志和投递与成员活动统计
 ├── plugins/
 │   ├── codex/
 │   │   ├── plugin/             # Leader Skill、插件清单、Hook 和 MCP 配置
@@ -86,10 +86,10 @@ teamwork/
 ## 关键约束
 
 - 先选 Board，再解析本地地址。一个 Main Session 内以 `playbook/role/name` 唯一标识成员。操作身份来自当前绑定。跨团队共享由 Leader 明确转述。权限、队列和迟到结果必须限定在原绑定内。
-- 调度策略放在 Core，具体会话和进程管理放在 Backend。插件和 CLI 通过 Core 公共入口接入。CLI 保持独立于宿主 SDK。
+- Core 负责投递顺序与方法选择，Backend 管理积压、会话和进程。插件和 CLI 通过 Core 公共入口接入。CLI 保持独立于宿主 SDK。
 - 区分宿主已接收通知、成员本轮完成、团队空闲和用户目标达成。Main 的投递不计入委派工作量。只有 Leader 能对照目标验收。
 - Session 复用是 best effort。执行结果不明时保留诊断信息，禁止盲目重放。Board 权限只约束协作，文件、命令和审批由 Harness 控制。
-- 记录操作保留 queue ID 和 batch ID。观测失败不能改变调度。可选的人类输入只进入主会话日志，避免记录凭据。
+- 记录操作保留 delivery ID。观测失败不能改变调度。可选的人类输入只进入主会话日志，避免记录凭据。
 
 ## 开发、验证与发布
 

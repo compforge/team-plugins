@@ -34,7 +34,8 @@ export type {
   MemberSpec,
   MemberMetadata,
   MemberStatus,
-  ExecutionStatus,
+  MemberActivity,
+  MemberCondition,
 } from './runtime/member.js'
 export {
   ExecutionUnconfirmed,
@@ -43,9 +44,9 @@ export {
   type WaitInput,
   type WaitResult,
   type Notice,
-  type RunResult,
+  type MemberObserver,
   type ClientFactory,
-  type RunInput,
+  type ClientInput,
   type Client,
 } from './runtime/client.js'
 export { guidance, roleInstructions, type Seat } from './runtime/guidance.js'

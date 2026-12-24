@@ -1,15 +1,19 @@
 import type { FaultReason } from '../observation/events.js'
-import type { Member } from './member.js'
+import type { Trace } from './loop-guard.js'
+import type { Member, MemberActivity } from './member.js'
 
-export interface RunInput {
+export interface ClientInput {
   readonly playbook: string
   readonly heartbeat: boolean
-  readonly batchId: string
+  readonly deliveryId: string
+  readonly postId?: string
+  readonly task?: string
+  readonly trace?: Trace
   readonly input: string
   readonly signal: AbortSignal
 }
 
-// Reject with this error only if the backend might still be executing the batch.
+// Reject with this error only if the backend might still be working on the input.
 export class ExecutionUnconfirmed extends Error {
   constructor(readonly reason: FaultReason) {
     super(
@@ -19,13 +23,21 @@ export class ExecutionUnconfirmed extends Error {
   }
 }
 
-/** A string completes a delegated turn. Host admission says nothing about the user's turn. */
-export type RunResult = string | { delivered: true }
+export interface MemberObserver {
+  onBusy(input: ClientInput): void
+  onActivity(kind: MemberActivity['kind'], name?: string): void
+  onIdle(): void
+  onResult(result: string): void
+  onError(error: unknown): void
+  onSteer(input: ClientInput): (outcome: 'accepted' | 'declined' | 'unknown') => void
+}
+
+/** @spec Admission transfers responsibility for one input. Plugins report busy until their own inbox drains.
+ * @link docs/harness.md#client-契约
+ */
 export interface Client {
-  run(turn: RunInput): Promise<RunResult>
-  /** Accept into this run only. False guarantees no delivery. Rejection means delivery is uncertain. */
-  steer?(input: string): Promise<boolean>
-  /** Release member resources after cancellation, including during session setup. */
+  run(input: ClientInput): Promise<void>
+  steer(input: ClientInput): Promise<void>
   close(): Promise<void>
 }
 
@@ -49,15 +61,17 @@ export type WaitResult =
  */
 export class MainClient implements Client {
   private tail = Promise.resolve()
-  constructor(private readonly deliver: (turn: RunInput) => void | Promise<void>) {}
-  async run(turn: RunInput): Promise<RunResult> {
+  constructor(private readonly deliver: (turn: ClientInput) => void | Promise<void>) {}
+  async run(turn: ClientInput): Promise<void> {
     const delivery = this.tail.then(() => {
       turn.signal.throwIfAborted()
       return this.deliver(turn)
     })
     this.tail = delivery.catch(() => {})
     await delivery
-    return { delivered: true }
+  }
+  steer(input: ClientInput) {
+    return this.run(input)
   }
   /** @spec Push hosts can wake Main after it yields. Waiting must never join the delivery queue.
    * @link docs/harness.md#mainclient-与宿主通知
@@ -71,7 +85,7 @@ export class MainClient implements Client {
   async close() {}
 }
 
-export type ClientFactory = (member: Member) => Client
+export type ClientFactory = (member: Member, observer: MemberObserver) => Client
 
 /** @spec Bind backends by qualified role identity in one Main Session. Named members of a role share a factory, never a client.
  * @link docs/harness.md#clientregistry
@@ -85,9 +99,9 @@ export class ClientRegistry {
     this.byRole.set(roleId, factory)
   }
 
-  create(member: Member): Client {
+  create(member: Member, observer: MemberObserver): Client {
     const factory = this.byRole.get(member.spec.role.identity) ?? this.native
     if (!factory) throw new Error('No client for ' + member.spec.role.identity)
-    return factory(member)
+    return factory(member, observer)
   }
 }

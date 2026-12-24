@@ -16,7 +16,16 @@ import {
   metrics,
 } from './ui.js'
 
-export function overview({ groups, label, events, batches, delegation, openTime, openBoard, harness }) {
+export function overview({
+  groups,
+  label,
+  events,
+  deliveries,
+  delegation,
+  openTime,
+  openBoard,
+  harness,
+}) {
   const boards = groups.filter((g) => g.board)
   const count = (type) => events.filter((e) => e.type === type).length
   const members = groups.reduce((n, g) => n + g.joined, 0)
@@ -27,9 +36,11 @@ export function overview({ groups, label, events, batches, delegation, openTime,
     ['Open goals', boards.length ? goals.length : '—', boards.length + ' saved Boards'],
     ['Messages', groups.reduce((n, g) => n + g.posts.length, 0), 'Shared messages'],
     [
-      'Dispatches',
-      recorded ? batches.length : '—',
-      recorded ? count('member.failed') + ' failed batches' : 'No runtime recording',
+      'Delivery requests',
+      recorded ? deliveries.length : '—',
+      recorded
+        ? deliveries.filter((d) => d.outcome === 'failed').length + ' failed admissions'
+        : 'No runtime recording',
     ],
   )
   if (delegation.length) {
@@ -60,7 +71,7 @@ export function overview({ groups, label, events, batches, delegation, openTime,
   const rows = groups.flatMap((g) =>
     g.roles.map((p) => {
       const leader = p.id === g.main
-      const work = g.batches.filter((b) => b.role === p.id && b.workMs != null)
+      const work = g.busyIntervals.filter((b) => b.role === p.id && b.finished)
       const written = g.posts.filter((e) => e.role === p.id).length
       const name = button(label(g, p.id), () => openTime(g, '', p.id))
       name.title = p.session ?? 'No member session recorded'
@@ -70,15 +81,15 @@ export function overview({ groups, label, events, batches, delegation, openTime,
         leader ? harness : (p.backend ?? '—'),
         p.models?.join(' → ') ?? 'Default',
         p.model ?? '—',
-        g.runs.length ? p.dispatched : '—',
+        g.runs.length ? p.delivered : '—',
         active?.queued ?? 0,
         g.runs.length ? p.failed : '—',
         written ? button(String(written), () => openBoard(g, '', p.id), 'count') : 0,
         g.posts.filter((e) => e.readers.includes(p.id)).length,
-        work.length ? duration(work.reduce((a, b) => a + b.workMs, 0)) : '—',
+        work.length ? duration(work.reduce((a, b) => a + timing(b).work, 0)) : '—',
         p.phase ??
           active?.fault ??
-          (active?.inFlight ? 'Unfinished' : p.dispatched ? 'Recorded' : 'Declared'),
+          (active?.busy ? 'Unfinished' : p.delivered ? 'Recorded' : 'Declared'),
       ]
     }),
   )
@@ -91,19 +102,19 @@ export function overview({ groups, label, events, batches, delegation, openTime,
             'Harness',
             'Model preferences',
             'Selected model',
-            'Batches',
+            'Delivered',
             'Queued',
             'Failed',
             'Posts',
             'Read',
-            'Work',
+            'Busy time',
             'State',
           ],
           rows,
         )
       : small('No participants recorded.'),
     small(
-      'Work sums recorded pickup-to-result durations. Read counts distinct posts returned, including lists and searches.',
+      'Busy time sums closed intervals reported by the backend. Read counts distinct posts returned, including lists and searches.',
     ),
   )
   const actions = events.filter((e) => e.type === 'leader.action')
@@ -125,32 +136,32 @@ export function overview({ groups, label, events, batches, delegation, openTime,
     )
   if (recorded)
     panel(
-      'Dispatch sources',
+      'Delivery sources',
       table(
-        ['Direct messages', 'Watches', 'Heartbeats', 'Mixed', 'Unknown'],
+        ['Direct messages', 'Watches', 'Heartbeats', 'Notices'],
         [
-          ['direct', 'subscription', 'heartbeat', 'mixed', 'unknown'].map(
-            (k) => batches.filter((b) => b.source === k).length,
+          ['direct', 'subscription', 'heartbeat', 'notice'].map(
+            (k) => deliveries.filter((b) => b.trigger.kind === k).length,
           ),
         ],
       ),
     )
-  if (batches.length)
+  if (deliveries.length)
     panel(
-      'Batch timing',
+      'Message delivery',
       table(
-        ['Batch', 'Member', 'Source', 'Queue', 'Pickup', 'Work', 'Outcome'],
-        batches
+        ['Delivery', 'Member', 'Source', 'Method', 'Admission time', 'Outcome', 'Steering'],
+        deliveries
           .slice()
           .reverse()
-          .map((b) => [
-            button(short(b.batchId), () => openTime(null, b.batchId)),
-            role(b.role),
-            b.source,
-            duration(b.waitMs),
-            duration(b.pickupMs),
-            duration(b.workMs),
-            b.fault ?? b.outcome ?? (b.closed ? 'Unfinished' : 'Awaiting result'),
+          .map((d) => [
+            button(short(d.deliveryId), () => openTime(null, d.deliveryId)),
+            role(d.role),
+            d.trigger.kind,
+            d.method ?? '—',
+            duration(d.waitMs),
+            d.outcome ?? 'Pending',
+            d.steering ?? '—',
           ]),
       ),
     )
@@ -168,7 +179,7 @@ export function overview({ groups, label, events, batches, delegation, openTime,
       ]),
     ),
     small(
-      'Batch and coordination data require recordings. A missing close event leaves liveness unknown.',
+      'Delivery and coordination data require recordings. A missing close event leaves liveness unknown.',
     ),
     ...groups.flatMap((g) =>
       g.runs.map((r) =>
@@ -234,28 +245,28 @@ function routes(r, events, posts, board) {
       const ref = { postId: p.postId, time: p.time }
       add(p.role, p.topic ?? 'No topic', 'Published', ref)
       for (const reader of p.readers) add(p.topic ?? 'No topic', reader, 'Read', ref)
-      for (const b of p.batches)
-        add(p.topic ?? 'No topic', b.role, 'Dispatched', {
+      for (const b of p.deliveries)
+        add(p.topic ?? 'No topic', b.role, 'Queued', {
           ...ref,
-          batchId: b.batchId,
+          deliveryId: b.deliveryId,
         })
     }
     for (const member of r.runs.at(-1)?.roles ?? [])
       for (const topic of member.watch) add(topic, member.id, 'Declared', { topic })
   } else {
     const main = r.main
-    for (const b of r.batches)
-      for (const t of b.triggers)
-        add(
-          t.kind === 'heartbeat' ? 'Heartbeat' : (t.by ?? main),
-          b.role,
-          t.kind,
-          { ...t, batchId: b.batchId, time: b.started },
-          t.topic,
-        )
+    for (const b of r.deliveries) {
+      const t = b.trigger
+      add(
+        t.kind === 'heartbeat' ? 'Heartbeat' : (t.by ?? main),
+        b.role,
+        t.kind,
+        { ...t, deliveryId: b.deliveryId, time: b.queued },
+        t.topic,
+      )
+    }
     for (const e of events) {
-      if (e.type === 'leader.action')
-        add(main, e.role, e.action, { time: e.time, batchId: e.batchId, event: e.id })
+      if (e.type === 'leader.action') add(main, e.role, e.action, { time: e.time, event: e.id })
       if (e.type === 'user.input') add('Human', main, 'input', { time: e.time, event: e.id })
     }
   }
@@ -356,7 +367,7 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
             openBoard(e.group, t.postId ?? '', undefined, t.postId ? undefined : topic),
           ),
         )
-      const id = t.event ?? t.batchId
+      const id = t.event ?? t.deliveryId
       if (id) links.append(button('Timeline →', () => openTime(e.group, id)))
       row.append(links)
     }
@@ -402,6 +413,8 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
   })
 }
 function eventSummary(e) {
+  if (e.type === 'member.activity') return [e.activity.kind, e.activity.name].filter(Boolean).join(' · ')
+  if (e.type === 'member.delivered') return e.method + ' · ' + short(e.deliveryId)
   if (e.type === 'member.steered') return e.outcome
   if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.topic].filter(Boolean).join(' · ')
   if (e.operation) {
@@ -423,7 +436,7 @@ function eventSummary(e) {
       'depth ' + e.depth,
     ].join(' · ')
   if (e.action) return '→ ' + e.role + ' · ' + e.action
-  return e.topic ?? e.reason ?? short(e.batchId) ?? ''
+  return e.topic ?? e.reason ?? short(e.deliveryId) ?? ''
 }
 
 function humanPreview(e) {
@@ -438,56 +451,41 @@ function actor(e, main) {
   return e.operation?.member ?? e.role ?? e.from ?? main
 }
 // @spec An unfinished phase ends at the last observation, even after the process exits.
-// @case id=unclaimed,desc=`failure before receipt`,expect=`only the pickup interval is drawn`
 // @link docs/observation.md#阅读时间线
 export function timing(b, updated) {
-  const sent = Date.parse(b.started)
-  const end = Math.max(sent, Date.parse(b.finished ?? updated))
-  const received = b.received ? Math.min(end, Math.max(sent, Date.parse(b.received))) : end
-  return {
-    start: sent - (b.waitMs ?? 0),
-    sent,
-    received,
-    end,
-    queue: b.waitMs,
-    pickup: received - sent,
-    work: b.received ? end - received : undefined,
-  }
+  const start = Date.parse(b.started)
+  const end = Math.max(start, Date.parse(b.finished ?? updated))
+  return { start, end, work: end - start }
 }
 
-function batchControls(batches, selected, openTime) {
+function intervalControls(busyIntervals, selected, openTime) {
   const picker = el('select', '')
-  picker.setAttribute('aria-label', 'Focus batch')
-  picker.add(new Option('All batches · ' + batches.length, ''))
-  for (const { b } of batches) {
+  picker.setAttribute('aria-label', 'Focus interval')
+  picker.add(new Option('All busy intervals · ' + busyIntervals.length, ''))
+  for (const { b } of busyIntervals) {
     picker.add(
       new Option(
-        [clock(b.started), b.role, short(b.batchId), b.fault ?? b.outcome ?? 'Unfinished'].join(' · '),
-        b.batchId,
+        [clock(b.started), b.role, short(b.id), b.fault ?? (b.finished ? 'Idle' : 'Unfinished')].join(
+          ' · ',
+        ),
+        b.id,
       ),
     )
   }
-  picker.value = selected?.b.batchId ?? ''
+  picker.value = selected?.b.id ?? ''
   picker.onchange = () => openTime(null, picker.value)
   const row = el('div', 'row timing', picker)
   if (selected) row.append(button('Show all', () => openTime(null, ''), 'secondary'))
-  else row.append(el('strong', '', 'Longest'))
-  for (const phase of ['queue', 'pickup', 'work']) {
-    const max =
-      selected ??
-      batches.reduce(
-        (best, item) => ((item[phase] ?? -1) > (best?.[phase] ?? -1) ? item : best),
-        undefined,
-      )
-    const label = phase[0].toUpperCase() + phase.slice(1) + ' · ' + duration(max?.[phase])
-    if (selected || !max) row.append(el('span', phase, label))
-    else {
-      const focus = button(label, () => openTime(null, max.b.batchId), 'secondary ' + phase)
-      focus.title = max.b.role + ' · ' + short(max.b.batchId)
-      focus.setAttribute('aria-label', 'Longest ' + label + ' · ' + focus.title)
-      row.append(focus)
-    }
-  }
+  const longest = selected ?? busyIntervals.reduce((a, b) => (a.work > b.work ? a : b))
+  if (selected) row.append(small('Busy · ' + duration(selected.work)))
+  else
+    row.append(
+      button(
+        'Longest busy interval · ' + duration(longest.work),
+        () => openTime(null, longest.b.id),
+        'secondary work',
+      ),
+    )
   return row
 }
 
@@ -614,22 +612,22 @@ function bounds(first, last, range) {
 }
 
 // @spec Presets follow the latest observation, even when reviewing an old session.
-// @case id=partial-batch,desc=batch crosses the selected boundary,expect=zoom stays inside the range
+// @case id=partial-interval,desc=interval crosses the selected boundary,expect=zoom stays inside the range
 // @link docs/observation.md#阅读时间线
-export function timelineWindows(first, last, ranges, work, batchId) {
+export function timelineWindows(first, last, ranges, work, id) {
   const { from, to } = bounds(first, last, ranges.activity)
-  const batches = work
+  const busyIntervals = work
     .map((b) => ({ b, ...timing(b, b.updated) }))
     .filter((item) => item.end >= from && item.start <= to)
-  const focus = batches.find(({ b }) => b.batchId === batchId)
+  const focus = busyIntervals.find(({ b }) => b.id === id)
   const start = focus ? Math.max(from, focus.start) : from
   const end = focus ? Math.min(to, focus.end) : to
-  return { from, to, start, end, batches, focus, usage: bounds(first, last, ranges.usage) }
+  return { from, to, start, end, busyIntervals, focus, usage: bounds(first, last, ranges.usage) }
 }
 
 // @spec Only plotted intervals and markers create lanes. The participant picker keeps the full roster.
 // @link docs/observation.md#阅读时间线
-export function activityLanes({ participants, events, visible, who, start, end, batches, focus }) {
+export function activityLanes({ participants, events, visible, who, start, end, busyIntervals, focus }) {
   const markers = new Map([
     ['user.input', 'point'],
     ['leader.action', 'point'],
@@ -637,15 +635,14 @@ export function activityLanes({ participants, events, visible, who, start, end, 
     ['playbook.activated', 'point'],
     ['playbook.closed', 'point'],
     ['member.failed', 'error'],
-    ['member.heartbeat', 'heartbeat'],
+    ['member.delivered', 'point'],
+    ['member.delivery_failed', 'error'],
+    ['member.reminder', 'heartbeat'],
     ['loop.warning', 'loop'],
     ['loop.stopped', 'loop'],
     ['member.faulted', 'error'],
   ])
-  const faults = new Map(
-    events.filter((e) => e.type === 'member.faulted' && e.batchId).map((e) => [e.batchId, e]),
-  )
-  const intervals = batches.filter(
+  const intervals = busyIntervals.filter(
     (item) =>
       participants.includes(item.b.role) &&
       (!focus || item === focus || (item.end > start && item.start < end)),
@@ -655,18 +652,18 @@ export function activityLanes({ participants, events, visible, who, start, end, 
   for (const e of events) {
     if (!visible(e)) continue
     const marker = e.kind === 'progress' ? 'progress' : e.operation ? 'point' : markers.get(e.type)
-    if (!marker || (e.type === 'member.failed' && faults.has(e.batchId))) continue
+    if (!marker) continue
     const time = Date.parse(e.time)
     if (time < start || time > end) continue
     const name = who(e)
     active.add(name)
     points.push({ e, name, time, marker })
   }
-  return { names: participants.filter((name) => active.has(name)), intervals, points, faults }
+  return { names: participants.filter((name) => active.has(name)), intervals, points }
 }
 
 export function timeline({
-  linkedBatch,
+  linkedInterval,
   activity,
   usage,
   context,
@@ -674,7 +671,7 @@ export function timeline({
   groups,
   label,
   events,
-  batches: work,
+  busyIntervals: work,
   controls,
   openTime,
   openBoard,
@@ -705,7 +702,7 @@ export function timeline({
     to,
     start,
     end,
-    batches,
+    busyIntervals,
     focus,
     usage: usageRange,
   } = timelineWindows(
@@ -715,8 +712,8 @@ export function timeline({
     work,
     search.value,
   )
-  // An automatically linked batch can slide out of a rolling Activity window.
-  if (!focus && linkedBatch && linkedBatch === search.value) search.value = ''
+  // An automatically linked interval can slide out of a rolling Activity window.
+  if (!focus && linkedInterval && linkedInterval === search.value) search.value = ''
   const { person, kind, match } = controls(
     [],
     participants,
@@ -738,26 +735,15 @@ export function timeline({
   usage.show(usageRange.from, usageRange.to)
   const lines = person ? contextSeries(groups, label, main, context, person) : allLines
   contextChart(lines, usageRange)
-  const lanes = activityLanes({ participants, events, visible, who, start, end, batches, focus })
-  activityChart(lanes, { start, end, batches, focus, openTime, byName, label })
+  const lanes = activityLanes({ participants, events, visible, who, start, end, busyIntervals, focus })
+  activityChart(lanes, { start, end, busyIntervals, focus, openTime, byName, label })
   const box = panel('Event timeline')
-  const related = focus?.b
-  const fault = lanes.faults.get(related?.batchId)
-  const references = new Set(related?.triggers.flatMap((t) => t.postIds ?? [t.postId]).filter(Boolean))
-  const queue = new Set(
-    events.flatMap((e) =>
-      related && e.batchId === related.batchId ? (e.queueIds ?? [e.queueId].filter(Boolean)) : [],
-    ),
-  )
   const selected = events.filter(
     (e) =>
-      Date.parse(e.time) >= from &&
-      Date.parse(e.time) <= to &&
+      Date.parse(e.time) >= start &&
+      Date.parse(e.time) <= end &&
       visible(e) &&
-      (match(e) ||
-        (fault && e.faultId === fault.faultId) ||
-        references.has(e.postId) ||
-        queue.has(e.queueId)),
+      (focus ? who(e) === focus.b.role : match(e)),
   )
   if (!selected.length) box.append(small('No matching events.'))
   for (const e of selected) {
@@ -777,7 +763,7 @@ export function timeline({
 
 function activityChart(
   { names, intervals, points },
-  { start, end, batches, focus, openTime, byName, label },
+  { start, end, busyIntervals, focus, openTime, byName, label },
 ) {
   if (!names.length) {
     $('#activity .plot').replaceChildren(small('No activity in this range.'))
@@ -798,9 +784,7 @@ function activityChart(
     draw('line', { x1: 155, x2: 880, y1: y(name), y2: y(name), stroke: '#dbe3de' })
   }
   const phases = [
-    ['queue', 'Queue'],
-    ['pickup', 'Pickup'],
-    ['work', 'Work'],
+    ['work', 'Busy'],
     ['failed', 'Failed'],
     ['pending', 'Pending'],
     ['point', 'Event'],
@@ -810,40 +794,28 @@ function activityChart(
   ]
   const legend = el('div', 'row legend', ...phases.map(([cls, label]) => el('span', cls, label)))
   $('#activity .plot').replaceChildren(
-    ...(batches.length ? [batchControls(batches, focus, openTime)] : []),
+    ...(busyIntervals.length ? [intervalControls(busyIntervals, focus, openTime)] : []),
     legend,
     svg,
     small(
-      'Select a batch to zoom or a marker to inspect events. Unfinished intervals stop at the last observation.',
+      'Select an interval to zoom or a marker to inspect events. Unfinished intervals stop at the last observation.',
     ),
   )
   for (const item of intervals) {
     const { b } = item
-    const x = scale(item.sent),
-      stop = scale(item.end),
-      pickup = scale(item.received),
-      queued = scale(item.start)
-    const spans = [
-      [queued, x, 'queue'],
-      [x, pickup, 'pickup'],
-      [pickup, stop, b.outcome === 'completed' ? 'work' : (b.outcome ?? 'pending')],
-    ]
-    // An instantaneous batch still needs a visible target, including at a range boundary.
-    if (queued === stop) spans.push([x, x + 3, 'point'])
+    const x = scale(item.start),
+      stop = scale(item.end)
     const bars = draw('g', { class: focus === item ? 'focused' : '' })
-    for (const [a, z, cls] of spans) {
-      if (z <= a) continue
-      bars.append(
-        draw('rect', {
-          x: a,
-          y: y(b.role) + (cls === 'queue' ? 11 : -9),
-          width: Math.max(cls === 'work' || cls === 'failed' ? 3 : 0, z - a),
-          height: cls === 'queue' ? 4 : 18,
-          class: cls,
-        }),
-      )
-    }
-    // Short batches must remain selectable at the scale of a long activation.
+    bars.append(
+      draw('rect', {
+        x,
+        y: y(b.role) - 9,
+        width: Math.max(3, stop - x),
+        height: 18,
+        class: b.fault ? 'failed' : b.finished ? 'work' : 'pending',
+      }),
+    )
+    // Short intervals must remain selectable at the scale of a long activation.
     bars.append(
       draw('rect', {
         x,
@@ -857,14 +829,11 @@ function activityChart(
       bars,
       [
         b.role,
-        short(b.batchId),
-        b.source,
-        'Queue ' + duration(b.waitMs),
-        'Pickup ' + duration(item.pickup),
-        'Work ' + duration(item.work),
-        b.fault ?? b.outcome ?? 'Pending',
+        short(b.id),
+        'Busy ' + duration(item.work),
+        b.fault ?? (b.finished ? 'Idle' : 'Unfinished'),
       ].join(' · '),
-      () => openTime(null, b.batchId),
+      () => openTime(null, b.id),
     )
   }
   for (const { e, name, time, marker } of points) {

@@ -5,12 +5,10 @@ import type { Trace } from './loop-guard.js'
 
 export interface Delivery {
   id: string
-  createdAt: string
   text: string
   task?: string
   trigger: Trigger
   trace?: Trace
-  followup?: boolean
 }
 
 /** @spec One push source per member. Snapshot a routed Board post before waking the Controller.
@@ -22,11 +20,10 @@ export class MessageSource {
 
   constructor(private readonly queued: (id: string, trigger: Trigger) => void) {}
 
-  receive(post: Message, trigger: MessageTrigger, trace: Trace) {
+  receive(post: Message, trigger: MessageTrigger, trace: Trace, note?: string) {
     this.enqueue({
       id: randomUUID(),
-      createdAt: post.createdAt,
-      text: JSON.stringify(post),
+      text: note ? note + '\n' + JSON.stringify(post) : JSON.stringify(post),
       task: post.task,
       trigger,
       trace,
@@ -36,16 +33,13 @@ export class MessageSource {
   notice(text: string, kind: 'notice' | 'heartbeat' = 'notice') {
     this.enqueue({
       id: randomUUID(),
-      createdAt: new Date().toISOString(),
       text,
       trigger: { kind, postIds: [] },
     })
   }
 
   private enqueue(item: Delivery) {
-    const later = this.queue.findIndex((entry) => entry.createdAt > item.createdAt)
-    if (later === -1) this.queue.push(item)
-    else this.queue.splice(later, 0, item)
+    this.queue.push(item)
     this.queued(item.id, item.trigger)
   }
 }

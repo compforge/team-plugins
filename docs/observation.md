@@ -45,32 +45,26 @@ teamwork board <session> --playbook patch-review --history --format json
 
 ## 追踪协作关系
 
-在 **Graph** 查看两种相关证据。Board 图把发送者、主题和成员连起来，订阅虚线来自 Playbook 定义。协作图按实际派发批次展示触发来源。点击节点或展开路径可以回查消息和事件。
+在 **Graph** 查看两种相关证据。Board 图把发送者、主题和成员连起来，订阅虚线来自 Playbook 定义。协作图按逐条投递记录展示触发来源。点击节点或展开路径可以回查消息和事件。
 
 以开发者发了 `changes.ready`、评审者却没有动作为例，依次检查以下位置。
 
 1. 在 Board 核对 Playbook、主题拼写、直接收件人和任务标识。对照实际加载的 `watch` 配置。
 2. 检查名额、故障、循环保护和 Leader 通知。消息保留在 Board 时，某次唤醒仍可能被拦截。
-3. 找到 `member.queued` 后，用 queue ID 查找 `member.dispatched` 或 `member.steered`。正在执行的成员可能把消息留给下一批。
-4. 找到派发记录后，用 batch ID 查 `member.received`、结果或失败。若只有 Board，无法从历史消息还原完整调度过程。
+3. 通过 `member.queued` 的 `deliveryId` 查找 `member.delivered` 或 `member.delivery_failed`。方法字段显示 Controller 选择的 run 或 steer。
+4. 如有原生补充尝试，同一个 ID 能查到 `member.steered`。用成员地址和时间查看相邻活动。仅凭投递确认无法推断处理结果。
 
 ## 阅读时间线
 
 **Timeline** 按时间合并 Board 操作和观测事件。**Activity** 和 **Context usage** 分别设置时间范围。`15m`、`1h`、`6h` 相对当前范围内最新观测时间滚动。选本地时间 **From**、**To** 后点 **Apply** 固定范围。**All time** 只重置所在面板。切换会话或团队会重置两者。
 
-**Activity** 每位成员一行。用 **Longest** 定位最长等待或执行，点击条形或用 **Focus batch** 查看同时发生的工作。**Show all** 返回选定范围。并行区间会重叠，直接相加会高估总耗时。
+**Activity** 每位成员一行。从 `member.busy` 开始，到 `member.idle` 或 `member.faulted` 结束。点击条形放大这段时间并查看该成员的事件。**Longest busy interval** 定位最长忙碌时段。多个成员可能同时工作。
 
-| 区间 | 衡量内容 |
-| --- | --- |
-| Queue | 批次中最早的输入入队到派发 |
-| Pickup | 派发到接收，例如 App Server 开始本轮执行 |
-| Work | 接收到执行结束。接收前失败时没有这段时长 |
+未结束的区间只延伸到所属绑定的最后一条记录。`member.activity` 是插件上报的活动样本，`member.silent` 表示最近缺少活动证据。**Progress report** 来自 Board 共享进展，**Reminder** 表示产生提醒。
 
-未完成的区间只延伸到所属运行最后一次记录。不同绑定的时间线不能拼成同一批次。**Progress report** 可以回查共享进度，只有 `member.progress` 的无正文信号只说明有活动。**Reminder** 表示发起提醒。**Loop guard** 表示警告或停止唤醒。遇到故障先核实旧执行是否仍在进行。
+### 委派与投递统计
 
-### 委派与批次统计
-
-**Overview** 按团队和角色汇总委派次数。一个普通成员的 `member.queued` 直接投递或订阅触发计一次，包含仍待处理的输入。多条输入可以合并为一个批次，**Dispatch sources** 按批次统计。Main 的通知不计入委派次数和执行批次摘要。
+**Overview** 按团队和角色汇总委派次数。普通成员的每个直接或订阅触发计一次，包含仍在队列中的输入。**Delivery sources** 按输入来源汇总，**Message delivery** 展示每条消息从入队到接收或失败的耗时。Main 的通知单独记录。忙碌时段内可以接收多条消息，无法据此逐条分摊工作时间。
 
 ```sh
 teamwork sessions
@@ -100,7 +94,7 @@ Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下
 
 - `board.published` 的 `role` 是发布成员 ID，完整模式下 `input.sender` 是发送者的本地地址。Board 操作记录保留发布时的岗位，供角色筛选使用。`postId` 可关联消息和队列。
 - `member.bound` 绑定成员会话，可包含 `model`。`member.released` 结束当前连接的关联，摘要清除匹配绑定。持久化引用仍可供下次[恢复会话](harness.md#会话恢复)使用。
-- `member.steered` 的 `accepted` 表示补充输入进入当前批次，`unknown` 表示需要核实是否送达。两者均不新增派发。`member.completed` 表示该成员本轮结束，目标是否达成由 Leader 验收。
+- `member.steered` 的 `accepted` 表示原生补充成功，`declined` 表示插件将另行处理，`unknown` 表示需要核实是否送达。`member.completed` 仅记录一次结果，成员是否空闲由插件独立报告。
 
 日志在调度路径外串行追加，正常关闭时等待写完。写入失败会停止该记录器并输出诊断。异常退出可能丢失待写事件，读取时忽略末尾未完成行。事件日志只用于观察，恢复依赖 Board 和宿主会话。
 

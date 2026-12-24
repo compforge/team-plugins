@@ -1,3 +1,4 @@
+import type { MemberActivity } from '../runtime/member.js'
 import type { Message } from '../board/message.js'
 import { createHash } from 'node:crypto'
 import type { RoleConfig, Playbook } from '../loader/index.js'
@@ -36,7 +37,6 @@ export type Observation =
       type: 'leader.action'
       action: 'message' | 'followup' | 'interrupt'
       role: string
-      batchId?: string
     }
   | {
       type: 'board.published'
@@ -46,36 +46,34 @@ export type Observation =
       topic?: string
       input?: Message
       subscribers: string[]
-      batchId?: string
     }
   | {
       type: 'board.read'
       role: string
       via: 'members' | 'goals' | 'read' | 'list' | 'search'
       postIds: string[]
-      batchId?: string
     }
   | { type: 'member.created'; role: string; name?: string; definition: string; first?: boolean }
   | { type: 'member.bound'; role: string; backend: string; session?: string; model?: string }
   | { type: 'member.released'; role: string; session: string }
-  | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason; batchId?: string }
-  | { type: 'member.heartbeat'; role: string; batchId?: string }
-  | { type: 'member.progress'; role: string; batchId: string }
-  | { type: 'member.queued'; role: string; queueId: string; trigger: Trigger }
+  | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason }
+  | { type: 'member.reminder' | 'member.busy' | 'member.idle' | 'member.silent'; role: string }
+  | { type: 'member.activity'; role: string; activity: MemberActivity }
+  | { type: 'member.queued'; role: string; deliveryId: string; trigger: Trigger }
+  | {
+      type: 'member.delivered' | 'member.delivery_failed'
+      role: string
+      deliveryId: string
+      method: 'run' | 'steer'
+      detail?: string
+    }
   | {
       type: 'member.steered'
       role: string
-      batchId: string
-      queueId: string
-      outcome: 'accepted' | 'unknown'
+      deliveryId: string
+      outcome: 'accepted' | 'declined' | 'unknown'
     }
-  | { type: 'member.dispatched'; role: string; batchId: string; queueIds: string[] }
-  | {
-      type: 'member.received' | 'member.delivered' | 'member.completed' | 'member.failed'
-      role: string
-      batchId: string
-      detail?: string
-    }
+  | { type: 'member.completed' | 'member.failed'; role: string; detail?: string }
   | {
       type: 'loop.warning' | 'loop.stopped'
       loopId: string

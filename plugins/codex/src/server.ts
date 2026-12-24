@@ -20,6 +20,7 @@ import {
 import {
   resolveHarnesses,
   registerAcpClients,
+  memberClient,
   leaderTools,
   LeaderBoards,
   diagnostic,
@@ -91,9 +92,8 @@ class LeaderSession {
     })
     for (const role of playbook.roles.values()) {
       if (!delegationDisabled(playbook, role) && !commands.has(role.id))
-        this.team.clients.register(
-          role.identity,
-          ({ metadata: { id } }) => new CodexClient({ run, id }, this.cwd),
+        this.team.clients.register(role.identity, ({ metadata: { id } }, observer) =>
+          memberClient(observer, new CodexClient({ run, id }, this.cwd)),
         )
     }
     registerAcpClients(

@@ -94,7 +94,7 @@ test('independent Leader queues serialize host admission and never delegate or w
   await tick()
   assert.equal(left.busy, false)
   assert.equal(right.busy, false)
-  assert.equal(team.members.get('right/leader/main').member.status.phase, 'running')
+  assert.equal(team.members.get('right/leader/main').member.status.phase, 'queued')
   assert.deepEqual(deliveries, [['left', 'hold']])
   await right.close()
   gate.resolve()

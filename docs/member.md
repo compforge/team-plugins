@@ -2,7 +2,7 @@
 
 在 [patch-review](../examples/patch-review/PLAYBOOK.md) 中，开发者发布补丁后可以结束本轮工作。评审者稍后发出修改意见，原开发者又能带着之前的上下文继续。这里需要同时解决两个问题。谁应该接手这条意见？如果成员正忙或已经休息，何时把工作交给它？
 
-[Board 的路由规则](board.md#消息路由)确定收件人。每个收件人的 Controller 决定交付时机。
+[Board 的路由规则](board.md#消息路由)确定收件人。每个收件人的 Controller 逐条投递，Backend 安排实际处理时机。
 
 ## Role 与 Member
 
@@ -14,7 +14,7 @@ Role 描述岗位职责、订阅和执行设置。Member 是承担岗位的具�
 | --- | --- | --- |
 | `metadata` | 名称、Board 内地址和 Main Session 内的完整身份 | `api`、`developer@api`、`patch-review/developer/api` |
 | `spec` | 指向所属角色，具名成员共用角色配置 | `patch-review/developer` |
-| `status` | Controller 维护的实时状态 | 执行阶段、待处理数量、当前批次和故障 |
+| `status` | Controller 维护的实时状态 | 阶段、待投递数、状态条件、活动和故障 |
 
 当名字与角色相同时，地址简写为 `developer`。Leader 的本地地址固定为 `main`，完整身份为 `patch-review/leader/main`。换一段主会话，即使名称相同，成员和工作记录也相互独立。
 
@@ -27,10 +27,10 @@ Role 描述岗位职责、订阅和执行设置。Member 是承担岗位的具�
 ```mermaid
 stateDiagram-v2
   [*] --> queued: 首次分配
-  queued --> running: 取出一批输入
-  running --> running: 当前轮接收补充输入
-  running --> queued: 本轮结束且仍有待处理工作
-  running --> idle: 本轮结束且队列为空
+  queued --> running: Backend 报告忙碌
+  running --> running: 继续接收输入或报告活动
+  running --> queued: Backend 已空闲且仍有待投递消息
+  running --> idle: Backend 已空闲且投递队列为空
   idle --> queued: 收件或订阅命中
   running --> faulted: 无法确认执行已停止
 ```
@@ -39,50 +39,53 @@ stateDiagram-v2
 
 ## Member Controller
 
-Agent 结束一轮执行后无法自行感知新消息。[Controller](../core/src/runtime/controller.ts) 在成员两轮执行的间隙仍能接收输入。一个 Controller 只管理一个成员，同一成员最多有一个正在执行的批次。
+每个 [Controller](../core/src/runtime/controller.ts) 维护一位成员的 FIFO、Client 和状态。Backend 可以跨多条消息持续忙碌，原生会话和轮次由插件管理。
 
 ### Source 与 Queue
 
-[MessageSource](../core/src/runtime/source.ts) 将已经路由的消息快照和触发原因放入队列，每项获得独立的 queue ID。队列按 `createdAt` 排列，同一时间按到达顺序。内部通知也经由队列交付，不向 Board 追加消息。
-
-Board 上的消息 ID 标识大家看到的同一条信息。它可以产生多个收件人的队列项。反过来，某位成员可以在一个批次里处理多条输入。读取 Board 不改变队列。
+[MessageSource](../core/src/runtime/source.ts) 保存路由后的消息快照和触发原因，严格按入队顺序追加。时间戳相同或时钟回拨都不会改变顺序。共享消息的 `postId` 可以对应多个收件人，每次投递都有独立的 `deliveryId`。读取 Board 不改变队列。内部通知也经队列交付。
 
 ### Reconcile
 
-新输入到达或执行结束时，Controller 重新检查当前状态。空闲成员一次取出待处理输入，生成 batch ID，调用 `Client.run`。已有执行时，Controller 按队列顺序判断每项输入能否交给当前轮。
+Controller 只看队首。直接消息有非空 `task` 且命中插件报告的当前任务时调用 `client.steer`。其余输入，包括仅因订阅命中的消息，调用 `client.run`。Client 确认接收或报告投递失败后立即处理下一条。不同成员独立推进。
 
-| 新输入与当前执行的关系 | 调度决定 |
-| --- | --- |
-| 已收到批次，直接收件，`task` 命中当前批次，Client 支持 `steer` | 尝试补充到当前轮 |
-| 仅订阅命中、任务不同、缺少任务标识，或尚未确认收到当前批次 | 留到后续批次 |
-| 后端没有 `steer` 能力，或明确拒绝本次补充 | 保留输入，等待下一次 `run` |
-| 无法确定本次补充是否送达 | 通知 Leader 核对，移出待投递队列以免重复执行 |
-
-例如开发者正在处理 `task: "csv"`，评审者直接回复该任务中的问题，回复继承原任务标识，可以进入当前轮。同一时刻仅通过 watch 到达的另一条反馈排队等待。一个批次可以包含多个任务。
-
-Controller 等待每次 `steer` 的决定。某个任务的直接消息已经排到下一轮时，同任务后续直接消息不能越过它。其他正在执行的任务仍可接收补充。即使 `run` 先结束，也要等未决的 `steer` 返回后才能复用 Client。见 [Client 契约](harness.md#client-契约)。
+例如开发者正在处理 `csv`，依次收到同任务直接纠正、另一个任务和订阅消息。Controller 依次调用 `steer`、`run`、`run`，无需等待开发者结束工作。插件负责原生补充输入、排队和明确拒绝后的处理。见 [Client 契约](harness.md#client-契约)。
 
 ### Heartbeat
 
 每次打开 Board 启动一个计时器，每 30 秒检查一次。检查本身不调用模型。提醒间隔为 10 分钟。
 
-- 普通成员收到批次后，长时间未报告进展才需要提醒。通过 `kind: "progress"` 报告进度。读取 Board、连接保活不会推迟提醒。
-- 同一个待发提醒会合并。收到进展或本轮结束会清理待发提醒，延迟送达后重新计时。Codex 和 ACP 借下一次 Teamwork 工具响应带回提醒，DSH 可在下一步前交付。
+- 普通成员持续忙碌时，长时间未报告进展才需要提醒。通过 `kind: "progress"` 报告进度。读取 Board、连接保活不会推迟提醒。
+- 同一个待发提醒会合并。收到进展或成员空闲会清理待发提醒，延迟送达后重新计时。Codex 和 ACP 借下一次 Teamwork 工具响应带回提醒，DSH 可在下一步前交付。
 - 有成员正在工作或排队时，Main 长时间没有检查团队会收到复查提醒。查看成员、目标或列举和搜索消息算复查。普通聊天和等待不算。只有未完成目标时不会触发提醒。
 
-空闲或故障成员不会被计时器启动。事件 `member.heartbeat` 只能证明已产生提醒。
+空闲或故障成员不会被计时器启动。事件 `member.reminder` 只能证明已产生提醒。
 
 ### Loop Guard
 
-[Loop Guard](../core/src/runtime/loop-guard.ts) 沿一批输入继续触发的直接投递和订阅路径追踪发送者、主题与收件人。同一条边第 3 次出现时提醒 Leader，第 5 次出现或路径达到 20 跳时停止相应唤醒。合并输入取每条边的最大重复数和路径最大深度，避免把并行请求累加为循环。
+[Loop Guard](../core/src/runtime/loop-guard.ts) 沿消息继续触发的直接投递和订阅路径追踪发送者、主题与收件人。同一条边第 3 次出现时提醒 Leader，第 5 次出现或路径达到 20 跳时停止相应唤醒。补充输入继承原路径，取每条边的最大重复数和路径最大深度，避免把并行请求累加为循环。
 
 原消息仍可读取，其他收件人和独立任务继续。Leader 核对被拦截的消息和已产生的效果后，可以显式发起新工作。
 
 ## 状态与失败处理
 
-`read_members` 中的 `phase` 按 `faulted`、`running`、`queued`、`idle` 的优先级计算。`running` 时 `pending` 仍可大于零。`current.phase` 从 `dispatched` 变为 `working` 表示 Backend 已确认收到批次。首次分配会先占名额，实际加入后才有 `joinedAt`。
+| 字段 | 赋值来源与含义 |
+| --- | --- |
+| `phase` | 优先级为 `faulted`、`running`、`queued`、`idle`。故障阻断投递，忙闲来自插件，待投递来自 Controller |
+| `busySince` | 本次持续忙碌的起点。接收更多工作保留起点，空闲或故障时清空 |
+| `pending` | 尚未完成投递的队列长度，含等待接收确认的队首。Backend 私有积压不计入 |
+| `conditions` | 每项含 `type`、`status`、`reason`、`lastTransitionTime`。只有状态值变化才更新时间 |
+| `activity` | 插件报告的最近活动，含 `kind`、可选 `name`、`startedAt`。连续相同活动保留起点，空闲或故障时清除 |
+| `joinedAt` | Main 打开 Board 或普通成员首次绑定、首次投递成功中先发生的时间 |
+| `lastDeliveryAt` | Client 最近一次确认接收输入的时间 |
+| `lastActivityAt` | 插件最近一次报告模型、工具、等待或其他活动的时间。同类活动每 5 秒至多记录一个样本，内存状态实时更新 |
+| `lastProgressAt` | 该成员最近一次发布共享进展的时间 |
+| `lastReminderAt` | Controller 最近一次产生提醒的时间，实际送达可能更晚 |
+| `fault` | 仅向 Leader 提供故障 ID、原因和发现时间 |
 
-普通失败会通知 Leader，失败批次不重试。若已确认执行停止，后续工作可以继续。若 Backend 报告 `ExecutionUnconfirmed`，Controller 在本次绑定内阻断该成员。Leader 应检查 `members[].fault`，确认旧执行已停止并核对文件、消息和外部副作用，再安排重叠工作。其他成员可以继续。
+`Ready` 表示 Controller 是否允许投递，忙碌时仍可为 `True`。阻断后为 `False`。`Responsive` 在空闲和刚开始忙碌时为 `Unknown`，有活动时为 `True`。忙碌期间持续 10 分钟没有新活动，下一次检查将它改为 `Unknown`。已确认断连时为 `False`。单凭沉默不会重放消息或阻断成员。
+
+普通失败会通知 Leader，失败的输入不自动重试。若已确认执行停止，后续工作可以继续。若 Backend 报告 `ExecutionUnconfirmed`，Controller 在本次绑定内阻断该成员。Leader 应检查 `members[].fault`，确认旧执行已停止并核对文件、消息和外部副作用，再安排重叠工作。其他成员可以继续。
 
 ## MemberManager
 

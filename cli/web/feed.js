@@ -77,7 +77,14 @@ export function current({ board, path, read, controls, openTime, conversation })
   members.append(
     board.members.length
       ? table(
-          ['Member', 'State', 'Joined / Last wake', 'Active / Reminder', 'Last progress'],
+          [
+            'Member',
+            'State',
+            'Conditions',
+            'Joined / Last delivery',
+            'Active / Reminder',
+            'Last progress',
+          ],
           board.members.map((m) => [
             board.multi
               ? el(
@@ -94,14 +101,29 @@ export function current({ board, path, read, controls, openTime, conversation })
                   small(m.identity),
                 ),
             el(
-              'span',
-              'badge ' + (m.phase === 'idle' ? 'quiet' : ''),
-              [m.phase, m.current?.phase, m.pending ? m.pending + ' pending' : '']
-                .filter(Boolean)
-                .join(' · '),
+              'div',
+              '',
+              el(
+                'span',
+                'badge ' + (m.phase === 'idle' ? 'quiet' : ''),
+                m.phase + (m.pending ? ' · ' + m.pending + ' pending' : ''),
+              ),
+              ...(m.busySince ? [el('div', '', small('Since ' + boardTime(m.busySince)))] : []),
+              ...(m.activity
+                ? [el('div', '', [m.activity.kind, m.activity.name].filter(Boolean).join(' · '))]
+                : []),
             ),
-            el('div', '', boardTime(m.joinedAt), el('br', ''), small(boardTime(m.lastWakeAt))),
-            el('div', '', boardTime(m.lastActiveAt), el('br', ''), small(boardTime(m.lastHeartbeatAt))),
+            el(
+              'div',
+              '',
+              ...m.conditions.map((c) => {
+                const line = el('div', '', c.type + ' ' + c.status)
+                line.title = c.reason + ' · ' + boardTime(c.lastTransitionTime)
+                return line
+              }),
+            ),
+            el('div', '', boardTime(m.joinedAt), el('br', ''), small(boardTime(m.lastDeliveryAt))),
+            el('div', '', boardTime(m.lastActivityAt), el('br', ''), small(boardTime(m.lastReminderAt))),
             boardTime(m.lastProgressAt),
           ]),
         )

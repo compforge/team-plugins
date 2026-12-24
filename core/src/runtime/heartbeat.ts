@@ -3,29 +3,18 @@
  * @link docs/member.md#heartbeat
  */
 export class Heartbeat {
-  lastActiveAt?: string
-  lastProgressAt?: string
-  lastHeartbeatAt?: string
   reviewedAt?: string
   pending = false
   deliveredAt = 0
 
-  due(startedAt: string, now: number, main: boolean) {
+  due(startedAt: string, now: number, reportedAt?: string, remindedAt?: string) {
     const baseline = Math.max(
       Date.parse(startedAt),
       this.deliveredAt,
-      Date.parse((main ? this.reviewedAt : this.lastProgressAt) ?? startedAt),
-      Date.parse(this.lastHeartbeatAt ?? startedAt),
+      Date.parse(reportedAt ?? startedAt),
+      Date.parse(remindedAt ?? startedAt),
     )
     return !this.pending && now - baseline >= 10 * 60_000
-  }
-
-  times() {
-    return {
-      lastActiveAt: this.lastActiveAt,
-      lastProgressAt: this.lastProgressAt,
-      lastHeartbeatAt: this.lastHeartbeatAt,
-    }
   }
 }
 

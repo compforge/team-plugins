@@ -1,3 +1,4 @@
+import { ScriptedClients } from './clients.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, cp, rm, mkdir, writeFile, readFile, symlink } from 'node:fs/promises'
@@ -13,7 +14,6 @@ import {
   guidance,
   PlaybookError,
   ExecutionUnconfirmed,
-  ClientRegistry,
   BoardBinding,
   executionConfig,
   roleConfig,
@@ -37,10 +37,10 @@ async function setup(t, execute = async () => 'done', definition) {
     notices = []
   const playbook = definition ?? (await loadPlaybook(example))
   const run = new BoardBinding(playbook, 'Goal', {
-    clients: new ClientRegistry(({ metadata: { id }, spec: { role } }) => ({
+    clients: new ScriptedClients(({ metadata: { id }, spec: { role } }) => ({
       async close() {},
-      run({ input, signal }) {
-        calls.push({ id, input, signal })
+      run({ input, signal, activity }) {
+        calls.push({ id, input, signal, activity })
         return execute(role, input, signal)
       },
     })),
@@ -58,18 +58,18 @@ async function setup(t, execute = async () => 'done', definition) {
   return { run, calls, events, notices, assign }
 }
 
-test('named members reuse their declaration, serialize independently and retain blocked inputs', async (t) => {
+test('named members reuse their declaration, serialize independently and report blocked inputs', async (t) => {
   const events = [],
     notices = [],
     calls = [],
     turns = []
   const playbook = await loadPlaybook(example)
   const run = new BoardBinding(playbook, 'Goal', {
-    clients: new ClientRegistry(({ metadata: { id }, spec: { role } }) => ({
+    clients: new ScriptedClients(({ metadata: { id }, spec: { role } }) => ({
       async close() {},
-      run({ input, batchId }) {
+      run({ input, deliveryId }) {
         const turn = Promise.withResolvers()
-        calls.push({ id, role, input, batchId })
+        calls.push({ id, role, input, deliveryId })
         turns.push(turn)
         return turn.promise
       },
@@ -108,7 +108,13 @@ test('named members reuse their declaration, serialize independently and retain 
   assert.equal(run.busy, false)
   const blocked = run.status().members.find((m) => m.id === api)
   assert.equal(blocked.fault.reason, 'stalled')
-  assert.equal(blocked.pending, 1)
+  assert.equal(blocked.pending, 0)
+  assert.equal(blocked.busySince, undefined)
+  assert.equal(blocked.conditions.find((c) => c.type === 'Ready').status, 'False')
+  run.sendMessage('main', { content: 'blocked', receivers: [api] })
+  await tick()
+  assert.equal(run.status().members.find((m) => m.id === api).pending, 1)
+  assert.match(notices.shift(), /blocked.*pending/)
   assert.equal(calls.length, 2)
   assert.deepEqual(summarize(events)[0].roster, run.board.members('main'))
   assert.equal(events.filter((e) => e.type === 'member.created').length, 2)
@@ -254,10 +260,10 @@ test('one slot lasts from enqueue through idle, answer and session replacement',
   const answer = run.sendMessage('main', { replyTo: question.id, content: 'like this' })
   run.bound(api, 'test', 'replacement')
   await tick()
-  assert.ok(calls[1].input.includes(answer.id))
+  assert.ok(calls[2].input.includes(answer.id))
   assert.deepEqual(
     calls.map((c) => c.id),
-    [api, api],
+    [api, api, api],
   )
   assert.equal(events.filter((e) => e.type === 'member.created').length, 1)
   const roster = run.board.members('main')
@@ -436,10 +442,10 @@ test('a subscription can reserve the first slot and its role name remains reusab
   await tick()
   assert.deepEqual(
     calls.map((c) => c.id),
-    [author, 'reviewer'],
+    [author, 'reviewer', 'reviewer'],
   )
   assert.ok(calls[1].input.includes(post.id))
-  assert.ok(calls[1].input.includes(run.board.list('main', { query: 'continue' }).messages[0].id))
+  assert.ok(calls[2].input.includes(run.board.list('main', { query: 'continue' }).messages[0].id))
 })
 
 test('only the Playbook location and entry file participate in discovery', async (t) => {
@@ -682,9 +688,9 @@ test('only exact subscribers wake and busy members keep every message', async (t
   await tick()
   assert.deepEqual(
     calls.map((c) => c.id),
-    ['reviewer', 'reviewer'],
+    ['reviewer', 'reviewer', 'reviewer'],
   )
-  assert.ok(calls[1].input.includes(second.id) && calls[1].input.includes(third.id))
+  assert.ok(calls[1].input.includes(second.id) && calls[2].input.includes(third.id))
   assert.ok(!calls[1].input.includes(first.id))
   run.close()
   assert.throws(() => run.board.list('reviewer'), /abort/i)
@@ -705,9 +711,11 @@ test('one serial inbox per member, parallel roles and a single idle notice', asy
   )
   gate.resolve('result')
   await tick()
-  assert.equal(calls.length, 3)
-  for (const m of run.board.list('main', { receiver: 'developer' }).messages.slice(1))
-    assert.ok(calls[2].input.includes(m.id))
+  assert.equal(calls.length, 4)
+  assert.deepEqual(
+    calls.slice(2).map((c) => JSON.parse(c.input).content),
+    ['second', 'third'],
+  )
   assert.equal(notices.length, 1)
   assert.match(notices[0], /idle/)
 })
@@ -744,10 +752,9 @@ test('a reply finds the matching publisher after reentry without replaying work'
   const host = {
     log() {},
     main: new MainClient(() => {}),
-    clients: new ClientRegistry(({ metadata: { id } }) => ({
+    clients: new ScriptedClients(({ metadata: { id } }) => ({
       async close() {},
       async run({ input }) {
-        run.received(id)
         calls.push({ id, input })
         return 'done'
       },
@@ -807,9 +814,7 @@ test('replacement sessions get only the latest Board references for their own me
   const ui = run.sendMessage('main', { content: 'separate work', receivers: ['developer@ui'] })
     .receivers[0]
   assert.equal(run.newSessionPrompt(api, 'first'), 'first')
-  // Simulate pickup before a rebind. Board references are independent of turn completion.
-  await Promise.resolve()
-  run.received(api)
+  await tick()
   const older = run.board.report(api, 'old report')
   const change = run.sendMessage(api, { topic: 'changes.ready', content: 'patch body' })
   const report = run.board.report(api, 'new report')
@@ -821,7 +826,7 @@ test('replacement sessions get only the latest Board references for their own me
   assert.ok(!prompt.includes(older.id) && !prompt.includes(other.id))
   assert.doesNotMatch(prompt, /private task|patch body|report/)
   assert.match(prompt, /read_goals.*\n.*read_messages.*\n.*read_messages.*\ncontinue$/)
-  assert.equal(run.newSessionPrompt(ui, 'first'), 'first')
+  assert.ok(run.newSessionPrompt(ui, 'more').includes(other.id))
   await tick()
 })
 
@@ -881,7 +886,7 @@ test('open goals alone leave main quiet', async (t) => {
   assert.equal(main.role, 'leader')
   t.mock.timers.tick(9 * 60_000)
   run.userInput()
-  const post = run.progress('main', undefined, 'Reading the diff')
+  const post = run.sendMessage('main', { kind: 'progress', content: 'Reading the diff' })
   assert.equal(post.sender, 'main')
   t.mock.timers.tick(60_000)
   assert.equal(notices.length, 0)
@@ -892,7 +897,7 @@ test('open goals alone leave main quiet', async (t) => {
   t.mock.timers.tick(60 * 60_000)
   assert.equal(notices.length, 0)
   assert.equal(calls.length, 0)
-  assert.equal(events.filter((e) => e.type === 'member.heartbeat').length, 0)
+  assert.equal(events.filter((e) => e.type === 'member.reminder').length, 0)
 })
 
 test('main reviews active work and replies to the original sender', async (t) => {
@@ -929,27 +934,23 @@ test('progress is shared without wakeups, liveness and Board reads never replace
   const { run, events, calls } = await setup(t, () => work.promise)
   const id = run.sendMessage('main', { content: 'write', receivers: ['developer@api'] }).receivers[0]
   await tick()
-  const batch = run.status().members[1].current.batchId
-  assert.throws(() => run.progress(id, batch, 'before pickup'), /received/)
-  run.received(id)
   t.mock.timers.tick(9 * 60_000)
-  run.progress(id, batch)
+  calls[0].activity('model')
   run.board.goals(id)
   run.board.members('main')
   t.mock.timers.tick(60_000)
   assert.equal(run.mainReminderDue, false)
   t.mock.timers.tick(10 * 60_000)
-  const beats = () => events.filter((e) => e.role === id && e.type === 'member.heartbeat')
+  const beats = () => events.filter((e) => e.role === id && e.type === 'member.reminder')
   assert.equal(beats().length, 1)
   assert.match(run.takeReminder(id), /post_message/)
   assert.equal(run.takeReminder(id), undefined)
   t.mock.timers.tick(60_000)
-  assert.throws(() => run.progress(id, 'stale', 'not shared'), /received/)
-  const post = run.progress(id, batch, 'Checking tests')
+  const post = run.sendMessage(id, { kind: 'progress', content: 'Checking tests' })
   assert.equal(post.kind, 'progress')
   assert.equal(post.createdAt, run.board.members('main')[1].lastProgressAt)
   assert.equal(post.content, 'Checking tests')
-  run.progress('main', undefined, 'Reviewing tests')
+  run.sendMessage('main', { kind: 'progress', content: 'Reviewing tests' })
   assert.deepEqual(
     run.board.list('main', { query: 'tests', kind: 'progress', sender: id }).messages.map((m) => m.id),
     [post.id],
@@ -964,12 +965,12 @@ test('progress is shared without wakeups, liveness and Board reads never replace
   assert.equal(beats().length, 1)
   t.mock.timers.tick(60_000)
   assert.equal(beats().length, 2)
-  run.progress(id, batch, 'Tests passed')
+  run.sendMessage(id, { kind: 'progress', content: 'Tests passed' })
   assert.equal(run.takeReminder(id), undefined)
   work.resolve('ready')
   await tick()
   assert.equal(calls.length, 1)
-  assert.throws(() => run.progress(id, batch, 'late'), /received/)
+  assert.throws(() => run.sendMessage(id, { kind: 'progress', content: 'late' }), /busy member/)
 })
 
 test('the loop guard skips one automatic wakeup, retaining evidence and allowing new work', async (t) => {

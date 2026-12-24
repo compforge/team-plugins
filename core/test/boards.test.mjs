@@ -1,3 +1,4 @@
+import { ScriptedClients } from './clients.mjs'
 import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -8,7 +9,6 @@ import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
   MainClient,
-  ClientRegistry,
   BoardBinding,
   loadPlaybook,
   readBoard,
@@ -37,7 +37,7 @@ afterEach(() => {
 const host = {
   log() {},
   main: new MainClient(() => {}),
-  clients: new ClientRegistry(() => ({
+  clients: new ScriptedClients(() => ({
     async close() {},
     async run() {
       throw Error('Unexpected dispatch')
@@ -50,11 +50,10 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   const deliveries = []
   const runtime = {
     ...host,
-    clients: new ClientRegistry(({ metadata: { id } }) => ({
+    clients: new ScriptedClients(({ metadata: { id } }) => ({
       async close() {},
       async run() {
         deliveries.push(id)
-        run.received(id)
         return 'private result'
       },
     })),
@@ -87,8 +86,12 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     const [main, api] = run.board.members('main')
     assert.equal(main.role, 'leader')
     assert.equal(api.identity, 'patch-review/developer/api')
-    assert.deepEqual(snapshot().members[1], previous.members[1])
-    assert.ok(api.lastWakeAt)
+    assert.deepEqual(snapshot().members[1], { ...previous.members[1], conditions: api.conditions })
+    assert.deepEqual(
+      api.conditions.map((c) => c.status),
+      ['True', 'Unknown'],
+    )
+    assert.ok(api.lastDeliveryAt)
     assert.match(run.newSessionPrompt(developer, 'Continue'), /read_messages/)
     assert.deepEqual(
       run.board.goals('main').map((g) => g.text),
@@ -98,6 +101,10 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     const current = snapshot()
     assert.deepEqual(current.messages, previous.messages)
     assert.equal(current.messages.length, 5)
+    const delivery = current.history.find((op) => op.action === 'deliver' && op.member === developer)
+    assert.equal(delivery.detail.method, 'run')
+    assert.ok(delivery.detail.deliveryId)
+    assert.equal(delivery.detail.postId, current.messages[0].id)
     assert.deepEqual(current.history.find((op) => op.action === 'complete').detail, goal)
     assert.equal(current.history.at(-1).activationId, run.id)
     assert.equal(current.history.at(-1).action, 'read')
@@ -251,10 +258,9 @@ test('pages retain sender and role across activation and omit unrelated bodies f
     'Check reports',
     {
       ...host,
-      clients: new ClientRegistry(({ metadata: { id } }) => ({
+      clients: new ScriptedClients(({ metadata: { id } }) => ({
         async close() {},
         async run() {
-          run.received(id)
           return 'ok'
         },
       })),
