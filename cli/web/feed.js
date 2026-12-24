@@ -1,5 +1,5 @@
 import { lexer } from './marked.js'
-import { messagesMarkdown } from './board.js'
+import { messagesMarkdown, roleOf } from './board.js'
 import { $, button, el, small, short, json, date, table, options } from './ui.js'
 
 // Treat post text as untrusted. Render only local formatting. No raw HTML,
@@ -189,7 +189,7 @@ function message(board, post, openTime) {
     small(
       [
         'Kind ' + post.kind,
-        'Role ' + post.role,
+        'Role ' + roleOf(post.sender),
         post.task && 'Task ' + post.task,
         'ID ' + post.id,
         post.replyTo && 'Reply to ' + post.replyTo,

@@ -374,14 +374,13 @@ test('zero Playbook capacity routes each matching role to one Leader notice with
     /maxMembers=0.*read_members/,
   )
   const start = run.sendMessage('main', { topic: 'work.started', content: 'start' })
-  assert.equal(start.role, 'leader')
+  assert.equal(start.sender, 'main')
   await tick()
   assert.match(notices.shift(), /Matching roles: developer/)
   const post = run.sendMessage('main', { topic: 'changes.ready', content: 'patch' })
   await tick()
   assert.equal(post.sender, 'main')
-  assert.equal(post.role, 'leader')
-  assert.equal(run.board.read('main', post.id).role, 'leader')
+  assert.deepEqual(run.board.read('main', post.id), post)
   assert.equal(notices.length, 1)
   assert.match(
     notices[0],
@@ -641,7 +640,9 @@ test('read shared messages without side effects and reject empty content', async
   for (const content of [undefined, '', ' '])
     assert.throws(() => run.sendMessage('developer', { content }))
   const post = run.sendMessage('reviewer', { topic: 'reviews.approved', content: 'Original wording' })
-  post.content = 'changed'
+  assert.throws(() => {
+    post.content = 'changed'
+  }, TypeError)
   const result = b.list('main', { query: 'original' })
   assert.equal(result.messages[0].preview, 'Original wording')
   assert.equal(b.read('developer', post.id).content, 'Original wording')
@@ -877,7 +878,6 @@ test('open goals alone leave main quiet', async (t) => {
   t.mock.timers.tick(9 * 60_000)
   run.userInput()
   const post = run.progress('main', undefined, 'Reading the diff')
-  assert.equal(post.role, 'leader')
   assert.equal(post.sender, 'main')
   t.mock.timers.tick(60_000)
   assert.equal(notices.length, 0)

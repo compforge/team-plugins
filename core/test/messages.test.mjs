@@ -39,6 +39,32 @@ async function team(t, work = async () => 'ok', configure = () => {}, steer) {
   return { run, calls, playbook, events, notices }
 }
 
+test('one immutable publication feeds direct and watch deliveries without freezing caller input', async (t) => {
+  const { run, calls, events } = await team(t)
+  const input = { receivers: ['developer', 'developer'], topic: 'changes.ready', content: 'patch A' }
+  const post = run.sendMessage('main', input)
+  input.receivers.push('main')
+  input.content = 'patch B'
+  assert.equal(post.sender, 'main')
+  assert.ok(!('senderRole' in post))
+  assert.ok(!('role' in post))
+  assert.equal(post.content, 'patch A')
+  assert.deepEqual(post.receivers, ['developer'])
+  assert.throws(() => post.receivers.push('main'), TypeError)
+  const recorded = events.find((e) => e.type === 'board.published')
+  assert.deepEqual(recorded.input, post)
+  assert.deepEqual(recorded.subscribers, ['developer', 'reviewer'])
+  const stored = run.readMessage('main', post.id)
+  assert.deepEqual(stored, post)
+  assert.ok(Object.isFrozen(stored) && Object.isFrozen(stored.receivers))
+  await tick()
+  assert.deepEqual(
+    calls.map(({ id }) => id),
+    ['developer', 'reviewer'],
+  )
+  for (const { input } of calls) assert.deepEqual(JSON.parse(input), post)
+})
+
 test('messages share context across roles and coalesce direct and exact watches', async (t) => {
   const { run, calls, playbook, notices } = await team(t, undefined, (p) => {
     p.roles.get('developer').watch = []
@@ -275,7 +301,9 @@ test('queue consumption orders Board messages by createdAt before dispatch', asy
   t.mock.timers.setTime(now - 1)
   const earlier = send('earlier')
   const snapshot = structuredClone(earlier)
-  earlier.content = 'modified by caller'
+  assert.throws(() => {
+    earlier.content = 'modified by caller'
+  }, TypeError)
   await tick()
   assert.deepEqual(calls[0].input.split('\n').map(JSON.parse), [snapshot, later])
 })

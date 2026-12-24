@@ -1,5 +1,10 @@
 import type { BoardSnapshot, Message } from '@compforge/teamwork'
 
+// Board messages always carry local member addresses, including in multi-team exports.
+export function roleOf(sender: string) {
+  return sender === 'main' ? 'leader' : sender.split('@', 1)[0]!
+}
+
 export function fields(message: Message): [string, unknown][] {
   const data: [string, unknown][] = [['content', message.content]]
   if (message.receivers.length) data.push(['receivers', message.receivers])
@@ -57,7 +62,7 @@ export function messagesMarkdown(
         (e.playbook && e.playbook !== board.playbook ? e.playbook + ' · ' : '') +
         e.sender +
         ' as ' +
-        e.role +
+        roleOf(e.sender) +
         (e.topic ? ' · ' + e.topic : ''),
       '',
       'Post ' + e.id + ' · ' + e.kind,

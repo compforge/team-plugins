@@ -15,6 +15,7 @@ export type { BoardQuery, MessagePreview } from './board/messages.js'
 export {
   messageKinds,
   isMessageKind,
+  validateMessageInput,
   type Message,
   type MessageInput,
   type MessageKind,

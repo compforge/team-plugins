@@ -36,9 +36,15 @@ Playbook 根目录配置 `maxGoals` 限制同时打开的目标数，必须是�
 
 ## 消息模型
 
-[消息](../core/src/board/message.ts) 的正文 `content` 必填。Teamwork 从绑定取得 `sender` 和发消息时的 `role`，生成 ID 与 `createdAt`。`receivers` 指定直接收件人，`topic` 供精确订阅。二者可同时使用。`task` 关联同一件工作。当前批次只有一个任务时可以沿用它，多任务时显式指定。
+[消息](../core/src/board/message.ts) 的正文 `content` 必填。发布时从绑定取得 `sender`。`sender` 和 `receivers` 使用 Board 内的成员地址，例如 `developer@api`、`reviewer` 和 `main`。地址已能确定岗位，消息无需另存角色。`receivers` 指定直接收件人，`topic` 供精确订阅。二者可同时使用。`task` 关联同一件工作。当前批次只有一个任务时可以沿用它，多任务时显式指定。
 
-`kind` 默认为 `message`。`question` 用于提问，`answer` 必须提供 `replyTo`。回复默认继承原任务并发给原发送人。`progress` 报告进展，省略收件人、主题和回复目标时只留下记录。四种消息遵守相同的投递规则。
+一次发布涉及三种数据。
+
+- `MessageInput` 表达发布者的意图，收件人可以是岗位或具体成员。
+- `Message` 是路由解析后定稿的不可变记录，带有 Board 分配的 `id` 和 `createdAt`。`receivers` 只保存去重后的直接成员地址。只有订阅者时，该数组为空。
+- `Delivery` 是投给某个成员的队列项，记录触发原因。同一条消息可对应多份投递，投递结果不改变原消息。
+
+`Progress`、`Question`、`Answer` 共用 Message 的字段和投递机制，通过 `kind` 区分。`kind` 默认为 `message`。`question` 用于提问，`answer` 必须提供 `replyTo`。回复默认继承原任务并发给原发送人。`progress` 报告进展，省略收件人、主题和回复目标时只留下记录。四种消息遵守相同的投递规则。
 
 以下为 [patch-review](../examples/patch-review/PLAYBOOK.md) 中不同成员分别发出的消息。第二条发布后才知道评审会通过还是要求修改。Playbook 描述角色要做什么、关心什么、共享什么，实际工作流由运行期间的事件决定（Event-driven Choreography）。
 
@@ -57,7 +63,7 @@ post_message({ topic: "reviews.changes_requested", task: "csv", content: "请补
 
 命中投递时，成员直接收到完整的消息。上下文不足或工具结果被截断时，再用 `read_messages` 补充。任何成员都能阅读本队定向消息，收件人和主题不提供保密或授权能力。成员应核验发送人、请求范围和证据。
 
-- 按 `sender`、发布时的 `role`、显式 `receiver`、`task`、`topic`、`kind` 或正文子串 `query` 查询预览。仅通过 watch 命中的成员不会因此写入 `receivers`。
+- 按 `sender`、发布时的角色（`role` 查询参数）、显式 `receiver`、`task`、`topic`、`kind` 或正文子串 `query` 查询预览。仅通过 watch 命中的成员不会因此写入 `receivers`。
 - 默认每页 20 条，上限 50 条。保持筛选条件并使用 `before` 或 `after` 消息 ID 翻页，按发布顺序返回，不包含游标项。
 - 用 `read_messages({ids: [messageId]})` 单独读取全文，最多 50 条。读取不会确认、移除或重复投递工作。
 

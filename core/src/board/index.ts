@@ -1,5 +1,5 @@
 import { PlaybookError } from '../errors.js'
-import { createMessage, type Message, type MessageInput } from './message.js'
+import { createMessage, prepareMessage, type Message, type MessageInput } from './message.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
 import type { BoardStore } from './store.js'
 import type { BoardQuery } from './messages.js'
@@ -17,9 +17,18 @@ export interface Goal {
   createdAt: string
 }
 
+export type MessageRoute = Pick<Message, 'sender' | 'receivers' | 'topic' | 'task'>
+
 // A publication is visible to readers before any recipient can run.
 export interface MessageRouter {
-  plan(message: Message, implicitReply: boolean): { subscribers: string[]; deliver(): void }
+  plan(
+    route: MessageRoute,
+    implicitReply: boolean,
+  ): {
+    receivers: string[]
+    subscribers: string[]
+    deliver(message: Message): void
+  }
 }
 
 /**
@@ -106,11 +115,13 @@ export class Board {
   }
 
   publish(id: string, input: MessageInput, activeTask?: string) {
-    const message = createMessage(id, this.role(id).id, input, (ref) => this.store.read(ref), activeTask)
-    const { subscribers, deliver } = this.router.plan(
-      message,
+    this.role(id)
+    const draft = prepareMessage(id, input, (ref) => this.store.read(ref), activeTask)
+    const { receivers, subscribers, deliver } = this.router.plan(
+      draft,
       !!input.replyTo && input.receivers === undefined,
     )
+    const message = createMessage(draft, receivers)
     this.record(
       {
         type: 'board.published',
@@ -124,7 +135,7 @@ export class Board {
       message.createdAt,
       message,
     )
-    deliver()
+    deliver(message)
     return message
   }
 
