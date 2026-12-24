@@ -452,11 +452,11 @@ test('Playbook owns the role limit and checks member addresses', async (t) => {
     writeFileSync(settings, JSON.stringify({ roles: { 'patch-review/developer': value } }))
   override({ maxMembers: 2 })
   await assert.rejects(call('write_goal', initialGoal), /maxMembers/)
-  override({ model: 'fast' })
+  override({ models: ['fast'] })
   await call('write_goal', initialGoal)
   await assert.rejects(call('post_message', { receivers: ['developer@'], content: 'bad' }), /Unknown/)
   await call('post_message', { receivers: ['developer@api'], content: 'Build' })
-  assert.equal((await drain(call)).members[1].config.model, 'fast')
+  assert.deepEqual((await drain(call)).members[1].config.models, ['fast'])
   await assert.rejects(
     call('post_message', { receivers: ['developer@ui'], content: 'Fix' }),
     /maxMembers=1/,
@@ -472,7 +472,7 @@ test(
     const { call, initialGoal } = await connect(t)
     const playbook = join(initialGoal.cwd, '.agents/playbooks/patch-review')
     const config = join(playbook, 'roles/developer/config.json')
-    writeFileSync(config, JSON.stringify({ harness: 'external', model: 'standard' }))
+    writeFileSync(config, JSON.stringify({ harness: 'external', models: ['standard'] }))
     await assert.rejects(call('write_goal', initialGoal), /requires an ACP command for harness external/)
     mkdirSync(join(initialGoal.cwd, '.teamwork'), { recursive: true })
     const hostConfig = join(initialGoal.cwd, '.teamwork/config.json')
@@ -490,7 +490,7 @@ test(
           ],
         },
         roles: {
-          'patch-review/developer': { model: 'quick' },
+          'patch-review/developer': { models: ['missing', 'quick', 'standard'] },
           'patch-review/reviewer': { harness: 'native' },
         },
       }),
@@ -509,6 +509,14 @@ test(
     const posts = await call('read_messages', { query: 'patch 1' })
     assert.equal(posts.messages[0].sender, job.message.receivers[0])
     await call.close()
+    const events = readFileSync(
+      join(initialGoal.cwd, '.teamwork/sessions/codex/first/events.jsonl'),
+      'utf8',
+    )
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
+    assert.equal(events.find((e) => e.type === 'member.bound' && e.backend === 'acp').model, 'quick')
   },
 )
 
@@ -543,7 +551,7 @@ test('an unavailable ACP model fails the assignment before a prompt', { timeout:
   const { call, initialGoal } = await connect(t, 'leader', true)
   writeFileSync(
     join(initialGoal.cwd, '.agents/playbooks/patch-review/roles/developer/config.json'),
-    '{"model":"unavailable"}',
+    '{"models":["unavailable","absent"]}',
   )
   await call('write_goal', initialGoal)
   await call('post_message', { receivers: ['developer'], content: 'Do not run with another model' })
@@ -790,12 +798,12 @@ test('one Codex Leader directs two teams with identical roles and watches across
   )
 })
 
-async function appFixture(t) {
+async function appFixture(t, models = ['new', 'example', 'fast']) {
   const fixture = await connect(t, 'app-main')
   const { cwd } = fixture.initialGoal
   writeFileSync(
     join(cwd, '.agents/playbooks/patch-review/roles/developer/config.json'),
-    JSON.stringify({ harness: 'codex', model: 'example' }),
+    JSON.stringify({ harness: 'codex', models }),
   )
   const log = () => readFileSync(join(cwd, 'rpc.log'), 'utf8').trim().split('\n').map(JSON.parse)
   const { call, initialGoal } = fixture
@@ -811,6 +819,44 @@ async function appFixture(t) {
   }
   return { call, initialGoal, log, assign, received }
 }
+
+test('Codex does not start a thread when every candidate is missing', async (t) => {
+  const { call, log, assign } = await appFixture(t, ['absent', 'missing'])
+  await assign('verify')
+  assert.match((await drain(call)).members[1].failure, /No available model among absent, missing/)
+  assert.ok(!log().some((frame) => ['thread/start', 'turn/start'].includes(frame.method)))
+})
+
+test('each Codex Client prefers its own successful model after reconnect', async (t) => {
+  const { call, log, assign, initialGoal } = await appFixture(t)
+  await assign('verify')
+  await drain(call)
+  await assign('fail')
+  await drain(call)
+  assert.equal(log().filter((r) => r.method === 'turn/start').length, 2)
+  writeFileSync(join(initialGoal.cwd, 'new-model'), '')
+  await assign('retry')
+  await drain(call)
+  await call('post_message', { receivers: ['developer@ui'], content: 'verify' })
+  await drain(call)
+  const opened = log().filter((r) => ['thread/start', 'thread/resume'].includes(r.method))
+  assert.deepEqual(
+    opened.map((r) => r.params.model),
+    ['example', 'example', 'new'],
+  )
+  await call.close()
+  const events = readFileSync(
+    join(initialGoal.cwd, '.teamwork/sessions/codex/app-main/events.jsonl'),
+    'utf8',
+  )
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+  assert.deepEqual(
+    events.filter((e) => e.type === 'member.bound').map((e) => e.model),
+    ['example', 'example', 'new'],
+  )
+})
 
 test(
   'App Server binds member tools, denies approvals and resumes only the saved thread',

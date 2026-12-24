@@ -369,7 +369,7 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
       `
     import {loadPlaybook,BoardBinding,ClientRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
     const pb = await loadPlaybook(${JSON.stringify(definition)})
-    pb.roles.get('developer').config={harness:'codex',model:'test'}
+    pb.roles.get('developer').config={harness:'codex',models:['test','second']}
     const run = new BoardBinding(pb,'Original',{cwd:'/project',log(){},clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
     for (const name of ['api','ui']) run.bound(run.sendMessage('main',{content:'old task',receivers:['developer@'+name]}).receivers[0],'acp','private-'+name)
     process.exit(0)
@@ -381,7 +381,7 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
   assert.doesNotMatch(JSON.stringify(snapshot()), /private-|sessionRef/)
   const open = (harness = 'codex', model = 'test', cwd = '/project', session = scope.session) => {
     const roles = new Map(playbook.roles)
-    roles.set('developer', { ...roles.get('developer'), config: { harness, model } })
+    roles.set('developer', { ...roles.get('developer'), config: { harness, models: [model, 'second'] } })
     return new BoardBinding({ ...playbook, roles }, 'Original', { ...host, cwd }, { ...scope, session })
   }
   const id = 'developer@api'

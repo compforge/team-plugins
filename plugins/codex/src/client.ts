@@ -6,7 +6,7 @@ import {
   type RunInput,
   type Seat,
 } from '@compforge/teamwork'
-import { messageTools, memberOutput } from '@compforge/teamwork-acp'
+import { messageTools, memberOutput, ModelPreferences } from '@compforge/teamwork-acp'
 import { AppServer, RpcError } from './app-server.js'
 
 const tools = messageTools.filter((t) => t.name !== 'write_goal')
@@ -19,8 +19,24 @@ const dynamicTools = tools.map(({ name, description, inputSchema }) => ({
 const id = z.string().min(1)
 const thread = z.object({
   thread: z.object({ id }),
+  model: id.optional(),
   sandbox: z.object({ type: z.enum(['readOnly', 'workspaceWrite']) }),
 })
+const modelPage = z.object({
+  data: z.array(z.object({ model: id })),
+  nextCursor: z.string().nullish(),
+})
+async function listModels(server: AppServer, signal: AbortSignal) {
+  const models: string[] = []
+  let cursor: string | null | undefined
+  do {
+    signal.throwIfAborted()
+    const page = modelPage.parse(await server.request('model/list', { cursor, includeHidden: true }))
+    models.push(...page.data.map((entry) => entry.model))
+    cursor = page.nextCursor
+  } while (cursor)
+  return models
+}
 const turn = z.object({
   id,
   status: z.string(),
@@ -76,6 +92,8 @@ interface Active {
  * @link docs/harness.md#codex-app-server
  */
 export class CodexClient implements Client {
+  private readonly preferences: ModelPreferences
+  private model?: string
   private server?: AppServer
   private threadId?: string
   private active?: Active
@@ -83,7 +101,9 @@ export class CodexClient implements Client {
   constructor(
     private readonly seat: Seat,
     private readonly cwd: string,
-  ) {}
+  ) {
+    this.preferences = new ModelPreferences(seat.run.role(seat.id).config.models)
+  }
 
   private request(method: string, params: unknown) {
     // No delegation of human approval to a background model.
@@ -168,10 +188,14 @@ export class CodexClient implements Client {
     this.server = server
     await server.initialize()
     signal.throwIfAborted()
+    const model = role.config.models
+      ? this.preferences.select(await listModels(server, signal))
+      : undefined
+    signal.throwIfAborted()
     const previous = run.previousSession(id, backend)
     const options = {
       cwd: this.cwd,
-      model: role.config.model,
+      model,
       approvalPolicy: 'on-request',
       approvalsReviewer: 'user',
       developerInstructions:
@@ -201,7 +225,10 @@ export class CodexClient implements Client {
     this.threadId = opened.thread.id
     if (!run.canBindSession(id, backend, this.threadId))
       throw new Error('Codex thread belongs to another member')
-    run.bound(id, backend, this.threadId)
+    if (model && opened.model && opened.model !== model)
+      throw new Error('Codex selected ' + opened.model + ' instead of ' + model)
+    this.model = opened.model ?? model
+    run.bound(id, backend, this.threadId, opened.model)
     return fresh
   }
 
@@ -232,6 +259,7 @@ export class CodexClient implements Client {
       confirmed = true
       this.active = undefined
       if (end.status !== 'completed') throw new Error(end.error?.message ?? 'Codex turn ' + end.status)
+      this.preferences.lastSuccessful = this.model
       return end.items?.findLast((item) => item.type === 'agentMessage')?.text ?? active.output ?? ''
     } catch (error) {
       if (!run.closed && this.threadId) run.released(id, this.threadId)

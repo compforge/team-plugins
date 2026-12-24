@@ -56,7 +56,7 @@ export type Observation =
       batchId?: string
     }
   | { type: 'member.created'; role: string; name?: string; definition: string; first?: boolean }
-  | { type: 'member.bound'; role: string; backend: string; session?: string }
+  | { type: 'member.bound'; role: string; backend: string; session?: string; model?: string }
   | { type: 'member.released'; role: string; session: string }
   | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason; batchId?: string }
   | { type: 'member.heartbeat'; role: string; batchId?: string }

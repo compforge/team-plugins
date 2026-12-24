@@ -79,13 +79,15 @@ cp -R examples/patch-review "$project/.agents/playbooks/"
 ```json
 {
   "roles": {
-    "patch-review/developer": { "model": "coding-model" },
-    "patch-review/reviewer": { "model": "review-model" }
+    "patch-review/developer": { "models": ["coding-model", "general-model"] },
+    "patch-review/reviewer": { "models": ["review-model"] }
   }
 }
 ```
 
-省略 `model` 时沿用角色或所选 Harness 的默认值。用 `harness` 切换执行环境。要让 DSH 中的特定角色通过 ACP 使用 Codex，见 [Harness 接入](docs/harness.md#角色配置)。
+将旧配置 `"model": "id"` 改为 `"models": ["id"]`。宿主配置整体覆盖角色的候选列表。每个成员首次按顺序选择第一个可用模型，重连时优先沿用上次成功使用的模型。所有候选都不可用时，向 Leader 报告阻塞。省略 `models` 时沿用角色配置或所选 Harness 的默认值。
+
+用 `harness` 切换执行环境。要让 DSH 中的特定角色通过 ACP 使用 Codex，见 [Harness 接入](docs/harness.md#角色配置)。
 
 在 Playbook 根目录的 `config.json` 设置 `{"maxMembers": 4}` 限制团队总人数，在 `roles/developer/config.json` 设置 `{"maxMembers": 2}` 限制开发者人数。Leader 不占名额，空闲成员仍占名额。省略表示该层不限，设为 0 停止该范围内的委派。
 

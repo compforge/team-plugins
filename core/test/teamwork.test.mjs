@@ -116,7 +116,7 @@ test('named members reuse their declaration, serialize independently and retain 
 })
 
 test('execution overrides cannot set role limits', () => {
-  const execution = { harness: 'fast', model: 'model-a' }
+  const execution = { harness: 'fast', models: ['model-a', 'model-b'] }
   assert.throws(() => roleConfig({ profile: 'fast' }), /Unknown execution config field profile/)
   assert.throws(() => executionConfig({ harness: '  ' }), /harness/)
   assert.deepEqual(executionConfig(execution), execution)
@@ -138,7 +138,11 @@ test('execution overrides cannot set role limits', () => {
     undefined,
   ])
     assert.throws(() => roleConfig({ maxMembers }), /non-negative safe integer.*maxMembers/)
-  assert.throws(() => roleConfig({ maxMembers: 1, model: '' }), /model/)
+  assert.throws(() => roleConfig({ model: 'old' }), /Unknown execution config field model.*models/)
+  for (const models of [null, 'a', [], ['a', ' '], ['a', 1], ['a', 'a']]) {
+    assert.throws(() => roleConfig({ maxMembers: 1, models }), /models/)
+    assert.throws(() => executionConfig({ models }), /models/)
+  }
   assert.throws(() => roleConfig({ maxMembers: 1, command: 'invalid' }), /command/)
 })
 
@@ -560,11 +564,11 @@ test('validate local definitions, authority and role configuration', async (t) =
   const role = join(directory, 'roles/developer')
   await mkdir(join(directory, 'authority'))
   await writeFile(join(directory, 'authority/consult.md'), 'Ask before publishing')
-  await writeFile(join(role, 'config.json'), '{"harness":"fast","model":"small","maxMembers":1}')
+  await writeFile(join(role, 'config.json'), '{"harness":"fast","models":["small"],"maxMembers":1}')
   const playbook = await load()
   assert.deepEqual(playbook.roles.get('developer').config, {
     harness: 'fast',
-    model: 'small',
+    models: ['small'],
     maxMembers: 1,
   })
   const { run } = await setup(t, undefined, playbook)

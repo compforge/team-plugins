@@ -16,7 +16,7 @@ teamwork inspect
 
 首页每行一个 Main Session，按最近更新时间排序。可以按名称、ID、Playbook 和时间筛选。首页的 Playbook 筛选决定哪些会话出现，计数仍覆盖整个会话。同一个人加入两个团队分别计数。同一团队有 Board 时优先使用 Board 计数。只有 Board 或只有日志也能查看，DSH 可以只保留 Board。
 
-在 **Overview** 选择 Playbook 缩小范围。展开 **Observation coverage** 查看运行期间实际加载的文件来自项目还是用户目录。模型信息表示请求的配置。缺少关闭事件时，无法仅凭日志判断进程是否仍存活。
+在 **Overview** 选择 Playbook 缩小范围。展开 **Observation coverage** 查看运行期间实际加载的文件来自项目还是用户目录。**Participants** 的 **Model preferences** 来自角色配置，**Selected model** 来自 Client 绑定会话时上报的模型。无法确认时显示 `—`。模型记录不依赖用户输入 Hook。缺少关闭事件时，无法仅凭日志判断进程是否仍存活。
 
 Codex 名称取自本机 `$CODEX_HOME/session_index.jsonl`，默认位于 `~/.codex`。名称仅用于展示，改名不会改变排序。没有可读名称时显示 ID。
 
@@ -99,21 +99,21 @@ Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下
 [事件](../core/src/observation/events.ts) 以唯一 ID、UTC 时间、`activationId` 和类型关联。`playbook.activated` 记录 Playbook、实际文件的相对路径、来源和从零开始的层级。指纹覆盖已加载的指引、授权、工具、订阅和配置。`playbook.closed` 标记绑定结束。
 
 - `board.published` 的 `role` 是发布成员 ID，完整模式下 `input.sender` 是发送者的本地地址。Board 操作记录保留发布时的岗位，供角色筛选使用。`postId` 可关联消息和队列。
-- `member.bound` 绑定成员会话。`member.released` 结束当前连接的关联，摘要清除匹配绑定。持久化引用仍可供下次[恢复会话](harness.md#会话恢复)使用。
+- `member.bound` 绑定成员会话，可包含 `model`。`member.released` 结束当前连接的关联，摘要清除匹配绑定。持久化引用仍可供下次[恢复会话](harness.md#会话恢复)使用。
 - `member.steered` 的 `accepted` 表示补充输入进入当前批次，`unknown` 表示需要核实是否送达。两者均不新增派发。`member.completed` 表示该成员本轮结束，目标是否达成由 Leader 验收。
 
 日志在调度路径外串行追加，正常关闭时等待写完。写入失败会停止该记录器并输出诊断。异常退出可能丢失待写事件，读取时忽略末尾未完成行。事件日志只用于观察，恢复依赖 Board 和宿主会话。
 
 ## 本地数据与隐私
 
-每块 Board 存放在 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。Codex 的同一主会话共用 `~/.teamwork/sessions/codex/<thread-id>/events.jsonl`。
+每块 Board 存放在 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。Codex 和 DSH 各自在同一主会话下共用 `~/.teamwork/sessions/<harness>/<session>/events.jsonl`。
 
-在 **Codex MCP 服务进程**的环境中设置 `TEAMWORK_OBSERVATION`。确认环境变量确实传给插件进程。
+在 Codex MCP 服务或 DSH 宿主进程的环境中设置 `TEAMWORK_OBSERVATION`。确认环境变量确实传给插件进程。
 
 | 设置 | 日志内容 |
 | --- | --- |
-| 默认 | 目标、消息、成员结果和失败信息。启用 Hook 后还可包含人类输入 |
-| `metadata` | 保留事件元数据，省略人类输入正文、目标正文、消息载荷和结果 |
+| `full`（Codex 默认） | 目标、消息、成员结果和失败信息。启用 Hook 后还可包含人类输入 |
+| `metadata`（DSH 默认） | 保留事件元数据，省略人类输入正文、目标正文、消息载荷和结果 |
 | `off` | 停止生成观测日志 |
 
 这些设置不改变 Board 保存的完整内容，也不删除旧记录。日志对部分凭据字段和常见密钥格式脱敏，自由文本仍可能含敏感信息。文件创建时仅属主可读写，没有自动过期。停止写入后，移除日志文件会保留 Board，删除整个会话目录则会丢失其中所有团队的 Board。

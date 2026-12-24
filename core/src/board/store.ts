@@ -14,7 +14,7 @@ interface MemberSession {
   id: string
   backend: string
   harness: string
-  model?: string
+  models?: string[]
   cwd?: string
 }
 

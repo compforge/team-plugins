@@ -218,23 +218,47 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   assert.equal(saved.activationId, reopened.activation)
 })
 
+test('DSH does not spawn a child if none of the requested models are advertised', async (t) => {
+  const { leader, model, settle, cwd, ids } = await fixture(t, ({ sessionId, turn, call }) => {
+    if (sessionId !== 'leader') return
+    if (turn === 1)
+      return call('write_goal', { action: 'add', playbook: 'patch-review', text: 'Inspect' })
+    if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Inspect' })
+  })
+  await writeFile(
+    join(cwd, '.agents/playbooks/patch-review/roles/developer/config.json'),
+    '{"models":["absent"]}',
+  )
+  prompt(leader, 'Use patch-review')
+  await settle()
+  assert.deepEqual(ids, [])
+  assert.match(JSON.stringify(model.requests.at(-1).messages), /No available model among absent/)
+})
+
 test(
   'a native member with no watches retains shared tools and its model preference',
   { timeout: 15000 },
   async (t) => {
-    const { leader, model, settle, cwd, ids } = await fixture(t, ({ sessionId, turn, call }) => {
-      if (sessionId !== 'leader') return turn === 1 ? call('read_members', {}) : undefined
-      if (turn === 1)
-        return call('write_goal', {
-          action: 'add',
-          playbook: 'patch-review',
-          text: 'Inspect patch',
-        })
-      if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Inspect' })
-    })
+    const { leader, model, settle, cwd, ids, restart } = await fixture(
+      t,
+      ({ sessionId, turn, call }) => {
+        if (sessionId !== 'leader') return turn === 1 ? call('read_members', {}) : undefined
+        if (turn === 1)
+          return call('write_goal', {
+            action: 'add',
+            playbook: 'patch-review',
+            text: 'Inspect patch',
+          })
+        if (turn === 2) return call('post_message', { receivers: ['developer'], content: 'Inspect' })
+      },
+    )
     const directory = join(cwd, '.agents/playbooks/patch-review/roles')
     await writeFile(join(directory, 'reviewer/ROLE.md'), '---\ndescription: Review\n---\nReview changes')
-    await writeFile(join(directory, 'developer/config.json'), '{"harness":"dsh","model":"small"}')
+    model.listModels = async (provider) => ['script', 'small'].map((id) => ({ provider, id, name: id }))
+    await writeFile(
+      join(directory, 'developer/config.json'),
+      '{"harness":"dsh","models":["absent","small","script"]}',
+    )
     await writeFile(
       join(directory, 'developer/ROLE.md'),
       '---\ndescription: Inspect a patch\n---\nReport observations to the Leader.',
@@ -250,6 +274,12 @@ test(
       assert.ok(member.tools.some((tool) => tool.name === name))
     assert.ok(!member.tools.some((tool) => tool.name === 'write_goal' || tool.name === 'wait_updates'))
     assert.equal(member.model, 'small')
+    await restart()
+    const events = (await readFile(join(cwd, 'home/.teamwork/sessions/dsh/leader/events.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
+    assert.equal(events.find((e) => e.type === 'member.bound').model, 'small')
   },
 )
 

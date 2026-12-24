@@ -57,7 +57,7 @@ export function summarize(events: PlaybookEvent[]) {
     const pending = new Map<string, Queued>()
     const byId = new Map<string, Batch>()
     const faults = new Map<string, FaultReason>()
-    const bindings = new Map<string, { backend: string; session?: string }>()
+    const bindings = new Map<string, { backend: string; session?: string; model?: string }>()
     const coordination = { inputs: 0, messages: 0, followups: 0, interrupts: 0 }
     let posts = 0,
       closed: string | undefined
@@ -109,7 +109,7 @@ export function summarize(events: PlaybookEvent[]) {
           break
         }
         case 'member.bound':
-          bindings.set(e.role, { backend: e.backend, session: e.session })
+          bindings.set(e.role, { backend: e.backend, session: e.session, model: e.model })
           break
         case 'member.released':
           if (bindings.get(e.role)?.session === e.session) bindings.delete(e.role)

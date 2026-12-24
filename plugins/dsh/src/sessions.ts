@@ -1,4 +1,4 @@
-import { resolveHarnesses, registerAcpClients } from '@compforge/teamwork-acp'
+import { resolveHarnesses, registerAcpClients, ModelPreferences } from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -7,6 +7,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import {
   delegationDisabled,
+  journal,
   Teamwork,
   type ClientFactory,
   ClientRegistry,
@@ -37,6 +38,7 @@ interface Child extends Seat {
  */
 export function nativeSessions(ctx: Context) {
   const acp = acpProvider(ctx)
+  const histories = new WeakMap<Teamwork, ReturnType<typeof journal>>()
   const leaders = new Map<Agent, Teamwork>()
   const children = new Map<SessionId, Child>()
   const settling = new WeakSet<Agent>()
@@ -52,6 +54,7 @@ export function nativeSessions(ctx: Context) {
         new DshMainClient(agent, settling, (name) => leaders.get(agent)?.boards.get(name)),
         { harness: 'dsh', session: agent.id },
       )
+      histories.set(team, journal('dsh', agent.id, process.env.TEAMWORK_OBSERVATION ?? 'metadata'))
       leaders.set(agent, team)
     }
     return team
@@ -62,7 +65,7 @@ export function nativeSessions(ctx: Context) {
     const team = leaders.get(parent)
     if (!team) return
     leaders.delete(parent)
-    const task = team.close()
+    const task = team.close().finally(() => histories.get(team)?.flush())
     closing.add(task)
     void task.finally(() => closing.delete(task))
     ctx.logger.info('teamwork closed %s', parent.id)
@@ -85,7 +88,7 @@ export function nativeSessions(ctx: Context) {
             role.id +
             ' requires a local DSH spawn provider for bound Playbook tools',
         )
-      if (role.config.model && !spawn.capabilities.agentOptions)
+      if (role.config.models && !spawn.capabilities.agentOptions)
         throw new Error(role.id + ' requires native model selection')
       if (!reusable)
         playbook.warnings.push(
@@ -102,6 +105,7 @@ export function nativeSessions(ctx: Context) {
     async function runNative(
       { spec: { role }, metadata: { id: memberId } }: Member,
       { input, signal, batchId }: RunInput,
+      preferences: ModelPreferences,
       attach: (child: Child) => void,
     ) {
       signal.throwIfAborted()
@@ -121,7 +125,8 @@ export function nativeSessions(ctx: Context) {
               .sendMessage(parent, previous, [{ type: 'text', text: input }], { signal })
               .then(() => {
                 signal.throwIfAborted()
-                if (restoring) run.bound(memberId, 'dsh', previous)
+                if (restoring)
+                  run.bound(memberId, 'dsh', previous, ctx.agents.get(previous)?.model.current()?.model)
                 attach(child)
                 run.received(memberId, batchId)
               }),
@@ -129,6 +134,8 @@ export function nativeSessions(ctx: Context) {
           ])
           if (result.stopReason !== 'completed')
             throw new Error(memberId + ' stopped: ' + result.stopReason)
+          preferences.lastSuccessful =
+            ctx.agents.get(previous)?.model.current()?.model ?? preferences.lastSuccessful
           return (result.lastAssistantMessage ?? [])
             .filter((b) => b.type === 'text')
             .map((b) => b.text)
@@ -157,6 +164,14 @@ export function nativeSessions(ctx: Context) {
           child.pending = undefined
         }
       }
+      let model: string | undefined
+      if (role.config.models) {
+        const provider = parent.model.current()?.provider
+        if (!provider) throw new Error(memberId + ' has no DSH model provider')
+        const available = await ctx.llm.listModels(provider)
+        signal.throwIfAborted()
+        model = preferences.select(available.map((entry) => entry.id))
+      }
       const childId = SessionId(randomUUID())
       bind(childId, memberId)
       try {
@@ -165,7 +180,7 @@ export function nativeSessions(ctx: Context) {
           childId,
           parent,
           provider: 'spawn',
-          agentOptions: role.config.model ? { model: role.config.model } : undefined,
+          agentOptions: model ? { model } : undefined,
           label: playbook.name + ' / ' + memberId,
           signal,
           prompt: [{ type: 'text', text }],
@@ -173,12 +188,14 @@ export function nativeSessions(ctx: Context) {
           maxDepth: ctx.subagents.resolveMaxDepth(),
         })
         signal.throwIfAborted()
-        run.bound(memberId, 'dsh', childId)
+        const selected = ctx.agents.get(childId)?.model.current()?.model
+        run.bound(memberId, 'dsh', childId, selected)
         attach(children.get(childId)!)
         run.received(memberId, batchId)
         const result = await activation.result
         if (result.stopReason !== 'completed')
           throw new Error(memberId + ' stopped: ' + result.stopReason)
+        preferences.lastSuccessful = selected ?? model
         return result.output
           .filter((b) => b.type === 'text')
           .map((b) => b.text)
@@ -189,11 +206,12 @@ export function nativeSessions(ctx: Context) {
       }
     }
     const createClient: ClientFactory = (member) => {
+      const preferences = new ModelPreferences(member.spec.role.config.models)
       let current: Child | undefined
       return {
         async run(turn) {
           try {
-            return await runNative(member, turn, (child) => {
+            return await runNative(member, turn, preferences, (child) => {
               current = child
             })
           } finally {
@@ -226,6 +244,7 @@ export function nativeSessions(ctx: Context) {
     const run = team.open(playbook, {
       cwd: ctx.workingDirectory.get(parent.session),
       nativeModel: parent.model.current()?.model,
+      observe: histories.get(team)?.record,
       log(event, detail) {
         if (event.includes('failed')) ctx.logger.warn('teamwork %s %s %s', run.id, event, detail)
         else ctx.logger.info('teamwork %s %s %s', run.id, event, detail)
