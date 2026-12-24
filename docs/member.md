@@ -90,6 +90,6 @@ Controller 等待每次 `steer` 的决定。某个任务的直接消息已经排
 
 ## Leader 也是 Member
 
-每块 Board 的 `main` 有独立的 Controller，接收直接消息、订阅消息和内部通知。所有团队的 Leader Controller 通过同一个 [MainClient](harness.md#mainclient-与宿主通知) 串行向主会话投递。用户对话由宿主驱动。
+每块 Board 的 `main` 有独立的 Controller，接收直接消息、订阅消息和内部通知。所有团队的 Leader Controller 通过同一个 [MainClient](harness.md#mainclient-与宿主通知) 串行向主会话投递。用户对话由宿主驱动。Leader 调用 `wait_updates` 等待所有团队的进展，等待期间各成员仍可独立运行和投递通知。
 
 团队忙闲只统计委派工作。这样投递“团队已空闲”的通知不会再次触发空闲通知。Leader 要结合目标、成员结果和 Board 上的证据决定交付、补派、亲自补位或请求用户决策。

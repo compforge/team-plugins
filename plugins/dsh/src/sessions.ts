@@ -10,13 +10,13 @@ import {
   Teamwork,
   type ClientFactory,
   ClientRegistry,
-  MainClient,
   type Member,
   type RunInput,
   type Playbook,
   type Seat,
 } from '@compforge/teamwork'
 
+import { DshMainClient } from './main.js'
 import { acpProvider } from './acp.js'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -49,19 +49,7 @@ export function nativeSessions(ctx: Context) {
     if (!team) {
       team = new Teamwork(
         new ClientRegistry(),
-        new MainClient(async ({ playbook, input, heartbeat, signal }) => {
-          // DSH parks steering while an empty initial step settles.
-          if (settling.has(agent)) await agent.whenIdle()
-          signal.throwIfAborted()
-          const run = leaders.get(agent)?.boards.get(playbook)
-          if (!run || (heartbeat && !run.mainReminderDue)) return
-          agent.steer(
-            createUserMessage({
-              content: [{ type: 'text', text: 'Teamwork [' + playbook + '] ' + input }],
-              source: { kind: 'teamwork', activation: run.id, heartbeat },
-            }),
-          )
-        }),
+        new DshMainClient(agent, settling, (name) => leaders.get(agent)?.boards.get(name)),
         { harness: 'dsh', session: agent.id },
       )
       leaders.set(agent, team)

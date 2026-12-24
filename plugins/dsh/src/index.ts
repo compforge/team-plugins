@@ -108,9 +108,9 @@ export function apply(ctx: Context) {
           exec.signal.throwIfAborted()
           if (exec.agent !== agent || seat(agent)?.run !== s?.run || bindings.get(agent) !== tools)
             throw new Error('Inactive Playbook binding')
-          return JSON.stringify(
-            s ? tool.call(s, args) : await manager(agent).call(tool.name, args, exec.signal),
-          )
+          if (!s) return JSON.stringify(await manager(agent).call(tool.name, args, exec.signal))
+          if (!('call' in tool)) throw new Error('Leader tool unavailable to members')
+          return JSON.stringify(tool.call(s, args))
         },
       }),
     )

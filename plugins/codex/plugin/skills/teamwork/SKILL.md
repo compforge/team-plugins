@@ -43,9 +43,11 @@ satisfy an independent check.
 
 ## Verify and deliver
 
-- Use codex_wait without arguments while required work is pending. Repeat
-  after a timeout while busy. Avoid short polls and parallel waits. A finished
-  Codex turn needs new input before you can collect more notices.
+- Continue independent work. When only required feedback remains, call
+  wait_updates without arguments. Process updated notices by playbook.
+  Reassess on timeout and wait again if needed. On idle, verify results.
+  On yield, end the turn and let the host notify you. Avoid short polls
+  and parallel waits. Ending a Codex turn requires new input to resume.
 - Check read_members for results, failures and pending work. Use read_messages
   for missing context or full evidence by ID. On a heartbeat, review progress.
   On a loop warning, inspect the cited post. Check prior effects before any
@@ -53,7 +55,7 @@ satisfy an independent check.
   before assigning overlapping work.
 - On resume, use playbook_list with cwd, then read_goals and read_members.
   Both reads cover all teams by default. Pass playbook to focus on one.
-  Collect pending notices with codex_wait({seconds:0}) on a new turn.
+  Collect pending notices with wait_updates({seconds:0}) on a new turn.
   Recheck the Board after an interrupted wait. Never replay work blindly.
 - Verify evidence against the goal and revision. Complete a goal by copying
   playbook, text and createdAt from read_goals into write_goal with action

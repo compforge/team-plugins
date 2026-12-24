@@ -29,6 +29,20 @@ export interface Client {
   close(): Promise<void>
 }
 
+export interface WaitInput {
+  signal: AbortSignal
+  seconds: number
+  busy(): boolean
+}
+
+export interface Notice {
+  playbook: string
+  text: string
+}
+
+export type WaitResult =
+  { status: 'updated'; notices: Notice[] } | { status: 'idle' | 'timeout' | 'yield' }
+
 /** @spec Serialize admission to the existing Main Session across all its Boards.
  * @case id=shared-main,desc=one Board closes during another delivery,expect=skip cancelled input and preserve the session
  * @link docs/harness.md#mainclient-与宿主通知
@@ -44,6 +58,14 @@ export class MainClient implements Client {
     this.tail = delivery.catch(() => {})
     await delivery
     return { delivered: true }
+  }
+  /** @spec Push hosts can wake Main after it yields. Waiting must never join the delivery queue.
+   * @link docs/harness.md#mainclient-与宿主通知
+   */
+  async wait({ signal, seconds, busy }: WaitInput): Promise<WaitResult> {
+    signal.throwIfAborted()
+    if (!busy()) return { status: 'idle' }
+    return { status: seconds === 0 ? 'timeout' : 'yield' }
   }
   // Each Board cancels its own signal. Only the harness can close the user's thread.
   async close() {}

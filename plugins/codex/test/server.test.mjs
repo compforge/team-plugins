@@ -1,5 +1,6 @@
 import test from 'node:test'
 import { execSync } from 'node:child_process'
+import { CodexMainClient } from '../dist/main.js'
 import { summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
 import {
@@ -18,10 +19,35 @@ import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 
-async function drain(call) {
+test('Main keeps only the latest due heartbeat per team and drains before idle', async () => {
+  const due = new Set(['a', 'b'])
+  const main = new CodexMainClient((name) => due.has(name))
+  const signal = new AbortController().signal
+  for (const [playbook, input] of [
+    ['a', 'old'],
+    ['b', 'obsolete'],
+    ['a', 'latest'],
+  ])
+    await main.run({ playbook, input, signal, heartbeat: true, batchId: input })
+  due.delete('b')
+  const check = { seconds: 0, signal, busy: () => true }
+  assert.deepEqual(await main.wait(check), {
+    status: 'updated',
+    notices: [{ playbook: 'a', text: 'latest' }],
+  })
+  assert.deepEqual(await main.wait(check), { status: 'timeout' })
+  await main.run({ playbook: 'a', input: 'complete', signal, heartbeat: false, batchId: 'done' })
+  assert.deepEqual(await main.wait({ ...check, busy: () => false }), {
+    status: 'updated',
+    notices: [{ playbook: 'a', text: 'complete' }],
+  })
+})
+
+async function drain(call, notices = []) {
   for (let i = 0; i < 12; i++) {
-    const status = await call('codex_wait', { seconds: 3 })
-    if (!status.busy) return call('read_members')
+    const result = await call('wait_updates', { seconds: 3 })
+    if (result.status === 'idle') return call('read_members')
+    if (result.status === 'updated') notices.push(...result.notices)
   }
   throw new Error('Member turns did not settle')
 }
@@ -156,7 +182,7 @@ test(
     const first = await call('write_goal', initialGoal)
     assert.equal(first.playbook, initialGoal.playbook)
     assert.equal((await call('read_members')).playbook, initialGoal.playbook)
-    assert.match(first.instructions, /codex_wait/)
+    assert.match(first.instructions, /wait_updates/)
     await assert.rejects(call('read_members', {}, 'other'), /No Teamwork session/)
     const second = await call('write_goal', initialGoal, 'other')
     assert.notEqual(first.activation, second.activation)
@@ -174,7 +200,7 @@ test(
       (await call('read_goals', {}, 'other')).goals.map((g) => g.text),
       [initialGoal.text],
     )
-    assert.deepEqual((await call('codex_wait', { seconds: 0 })).notices, [])
+    assert.deepEqual((await call('wait_updates', { seconds: 0 })).status, 'idle')
     const assignment = await call('post_message', { receivers: ['developer'], content: 'Fix export' })
     assert.equal('native' in assignment, false)
     assert.equal((await drain(call)).members[1].lastResult, 'Verified')
@@ -187,7 +213,7 @@ test(
     await assert.rejects(call('post_message', { sender: 'developer', content: 'forged' }))
     assert.equal((await call('read_members')).activation, first.activation)
     assert.equal((await call('read_members', {}, 'other')).activation, second.activation)
-    assert.deepEqual((await call('codex_wait', {}, 'other')).notices, [])
+    assert.deepEqual((await call('wait_updates', {}, 'other')).status, 'idle')
   },
 )
 
@@ -201,7 +227,10 @@ for (const correction of ['use UTC', 'decline', 'uncertain', 'missing outcome'])
       const direct = (content) =>
         call('post_message', { task: 'csv', receivers: ['developer'], content })
       await direct('await correction')
-      assert.match((await call('codex_wait', { seconds: 5 })).notices.join(' '), /ready for steer/)
+      assert.match(
+        (await call('wait_updates', { seconds: 5 })).notices.map((n) => n.text).join(' '),
+        /ready for steer/,
+      )
       const { message } = await direct(correction)
       const idle = await drain(call)
       assert.equal(idle.members[1].failure, undefined)
@@ -236,7 +265,7 @@ test(
     const { call, initialGoal } = await connect(t, 'first', true)
     await call('write_goal', initialGoal)
     await call('post_message', { receivers: ['developer'], content: 'Add export' })
-    const blocked = await call('codex_wait')
+    const blocked = await call('wait_updates')
     const [q] = (await call('read_messages', { receiver: 'main' })).messages
     assert.equal(q.preview, 'Which format?', JSON.stringify(blocked))
     const questionId = q.id
@@ -266,12 +295,14 @@ test(
     const { call, initialGoal } = await connect(t, 'first', true)
     const first = await call('write_goal', initialGoal)
     await call('post_message', { receivers: ['developer'], content: 'wait for interruption' })
-    const pending = await call('codex_wait', { seconds: 1 })
-    assert.deepEqual(pending, { busy: true, notices: [] })
-    assert.deepEqual(await call('codex_wait', { seconds: 1 }), pending)
+    await assert.rejects(call('wait_updates', { seconds: 46 }))
+    await assert.rejects(call('wait_updates', { playbook: initialGoal.playbook }))
+    const pending = await call('wait_updates', { seconds: 1 })
+    assert.deepEqual(pending, { status: 'timeout' })
+    assert.deepEqual(await call('wait_updates', { seconds: 1 }), pending)
     assert.equal((await call('read_members')).members[1].phase, 'running')
     assert.equal((await call('read_members')).activation, first.activation)
-    const interrupted = assert.rejects(call('codex_wait'), /closed|not connected/i)
+    const interrupted = assert.rejects(call('wait_updates'), /closed|not connected/i)
     await call.close()
     await interrupted
   },
@@ -285,15 +316,17 @@ test(
     await call('write_goal', initialGoal)
     await call('post_message', { receivers: ['developer'], content: 'hold' })
     const controller = new AbortController()
-    const waiting = assert.rejects(call('codex_wait', {}, undefined, controller.signal), /abort/i)
-    await assert.rejects(call('codex_wait', { seconds: 0 }), /already pending/)
+    const waiting = assert.rejects(call('wait_updates', {}, undefined, controller.signal), /abort/i)
+    await assert.rejects(call('wait_updates', { seconds: 0 }), /already pending/)
     controller.abort()
     await waiting
     await call('read_members')
     await call('post_message', { receivers: ['reviewer'], content: 'review' })
-    const notice = await call('codex_wait')
-    assert.match(notice.notices.join(' '), /Evidence/)
-    assert.deepEqual((await call('codex_wait', { seconds: 0 })).notices, [])
+    const notice = await call('wait_updates')
+    assert.equal(notice.status, 'updated')
+    assert.equal(notice.notices[0].playbook, initialGoal.playbook)
+    assert.match(notice.notices.map((n) => n.text).join(' '), /Evidence/)
+    assert.equal((await call('wait_updates', { seconds: 0 })).status, 'timeout')
     await call.close()
   },
 )
@@ -364,8 +397,8 @@ test('Zero slots keep role work, evidence and notifications in the Leader thread
   )
   const { message: post } = await call('post_message', { topic: 'changes.ready', content: 'candidate' })
   assert.equal(post.sender, 'main')
-  const status = await call('codex_wait', { seconds: 0 })
-  assert.match(status.notices.join(' '), /reviewer/)
+  const status = await call('wait_updates', { seconds: 0 })
+  assert.match(status.notices.map((n) => n.text).join(' '), /reviewer/)
   const details = await call('read_members')
   assert.equal(details.maxMembers, 0)
   assert.ok(!('remaining' in details) && !('paused' in details))
@@ -384,8 +417,11 @@ test('a full Playbook forwards an unmatched subscription without changing roles'
   writeFileSync(join(initialGoal.cwd, '.agents/playbooks/patch-review/config.json'), '{"maxMembers":1}')
   await call('write_goal', initialGoal)
   await call('post_message', { receivers: ['developer@api'], content: 'publish patch' })
-  const status = await call('codex_wait')
-  assert.match(status.notices.join(' '), /MEMBER_QUOTA_EXCEEDED.*Playbook maxMembers=1/)
+  const status = await call('wait_updates')
+  assert.match(
+    status.notices.map((n) => n.text).join(' '),
+    /MEMBER_QUOTA_EXCEEDED.*Playbook maxMembers=1/,
+  )
   await assert.rejects(
     call('post_message', { receivers: ['developer@ui'], content: 'Fix UI' }),
     /MEMBER_QUOTA_EXCEEDED.*Playbook maxMembers=1.*developer@api.*read_members/,
@@ -395,7 +431,7 @@ test('a full Playbook forwards an unmatched subscription without changing roles'
     restored.members.map((m) => m.id),
     ['main', 'developer@api'],
   )
-  assert.match(status.notices.join(' '), /reviewer/)
+  assert.match(status.notices.map((n) => n.text).join(' '), /reviewer/)
   await call.close()
 })
 
@@ -458,7 +494,7 @@ test(
     await call('write_goal', { action: 'add', text: 'Export API' })
     const job = await call('post_message', { receivers: ['developer@api'], content: 'Add export' })
     assert.equal(job.message.receivers[0], 'developer@api')
-    const blocked = await call('codex_wait')
+    const blocked = await call('wait_updates')
     const [q] = (await call('read_messages', { receiver: 'main' })).messages
     const questionId = q.id
     assert.equal(q.sender, job.message.receivers[0], JSON.stringify(blocked))
@@ -479,12 +515,12 @@ test(
     await call('write_goal', initialGoal)
     const delegate = (task) => call('post_message', { receivers: ['developer@api'], content: task })
     await delegate('fail this turn')
-    const failed = await call('codex_wait')
-    assert.match(failed.notices.join(' '), /developer@api failed.*Check side effects/)
+    const failed = await call('wait_updates')
+    assert.match(failed.notices.map((n) => n.text).join(' '), /developer@api failed.*Check side effects/)
     assert.deepEqual((await call('read_messages', { receiver: 'main' })).messages, [])
     const before = (await call('read_members')).members
     await delegate('new assignment')
-    const next = await call('codex_wait')
+    const next = await call('wait_updates')
     assert.equal(
       (await call('read_messages', { receiver: 'main' })).messages[0].sender,
       'developer@api',
@@ -506,8 +542,8 @@ test('an unavailable ACP model fails the assignment before a prompt', { timeout:
   )
   await call('write_goal', initialGoal)
   await call('post_message', { receivers: ['developer'], content: 'Do not run with another model' })
-  const result = await call('codex_wait')
-  assert.match(result.notices.join(' '), /could not select ACP model unavailable/)
+  const result = await call('wait_updates')
+  assert.match(result.notices.map((n) => n.text).join(' '), /could not select ACP model unavailable/)
   assert.match((await call('read_members')).members[1].failure, /could not select ACP model unavailable/)
   assert.deepEqual((await call('read_messages', { receiver: 'main' })).messages, [])
   await call.close()
@@ -605,7 +641,7 @@ for (const unavailable of [false, true])
       const job = { receivers: ['developer@api'], content: 'Inspect' }
       await first.call('write_goal', initialGoal)
       await first.call('post_message', job)
-      const status = await first.call('codex_wait')
+      const status = await first.call('wait_updates')
       assert.equal(
         (await first.call('read_messages', { receiver: 'main' })).messages[0].sender,
         'developer@api',
@@ -621,8 +657,7 @@ for (const unavailable of [false, true])
       }
       await call('write_goal', initialGoal)
       await call('post_message', { ...job, content: 'Verify resume' })
-      const result = await call('codex_wait')
-      const settled = result.busy ? await call('codex_wait') : result
+      const settled = await drain(call)
       assert.equal(
         (await call('read_messages', { receiver: 'main' })).messages.at(-1).preview,
         unavailable ? 'fresh' : 'restored',
@@ -640,7 +675,7 @@ test('Codex 0.4 connects a message-only ACP seat', { timeout: 20000 }, async (t)
   writeFileSync(config, JSON.stringify(host))
   await call('write_goal', initialGoal)
   await call('post_message', { receivers: ['developer'], kind: 'question', content: 'inspect' })
-  const result = await call('codex_wait')
+  const result = await call('wait_updates')
   const { messages } = await call('read_messages', { receiver: 'main', kind: 'answer' })
   assert.equal(messages[0]?.preview, 'checked', JSON.stringify(result))
   await call.close()
@@ -707,8 +742,9 @@ test('one Codex Leader directs two teams with identical roles and watches across
     content: 'Inspect B',
   })
 
-  await drain(call)
-  const roster = await call('read_members')
+  const notices = []
+  const roster = await drain(call, notices)
+  assert.deepEqual([...new Set(notices.map((n) => n.playbook))].sort(), [playbook, other])
   assert.deepEqual(roster.members.map((m) => m.identity).sort(), [
     playbook + '/developer/api',
     playbook + '/leader/main',
@@ -874,12 +910,12 @@ test('a member cannot start a turn with Leader tools in its effective MCP invent
 test('the Leader posts once and watched handoffs finish without native actions', async (t) => {
   const { call, initialGoal, listTools } = await connect(t)
   assert.deepEqual((await listTools()).tools.map((tool) => tool.name).sort(), [
-    'codex_wait',
     'playbook_list',
     'post_message',
     'read_goals',
     'read_members',
     'read_messages',
+    'wait_updates',
     'write_goal',
   ])
   await call('write_goal', initialGoal)

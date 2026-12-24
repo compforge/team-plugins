@@ -16,7 +16,7 @@ import {
 } from '@compforge/teamwork'
 import { messageTools } from './messages.js'
 
-export const leaderTools = messageTools.map((tool) => ({
+const boardTools = messageTools.map((tool) => ({
   ...tool,
   description:
     tool.description +
@@ -32,6 +32,15 @@ export const leaderTools = messageTools.map((tool) => ({
     ...(tool.name === 'read_members' ? { includeInstructions: z.boolean().optional() } : {}),
   }),
 }))
+
+const waitTool = {
+  name: 'wait_updates',
+  description:
+    'Wait for updates across all teams in this Main Session. Call without arguments when only required work remains. Process updated notices, reassess on timeout, verify results on idle or end this turn on yield. Use seconds: 0 for an immediate check.',
+  inputSchema: z.strictObject({ seconds: z.number().int().min(0).max(45).optional() }),
+}
+
+export const leaderTools = [...boardTools, waitTool]
 
 /** @spec A Leader can inspect all teams without acquiring a writer. Only writes bind a Board.
  * @case id=mixed-post,desc=receivers on different Boards,expect=no publication or member launch
@@ -113,7 +122,11 @@ export class LeaderBoards {
   }
   async call(name: string, raw: unknown, signal: AbortSignal): Promise<object> {
     signal.throwIfAborted()
-    const tool = leaderTools.find((t) => t.name === name)!
+    if (name === waitTool.name) {
+      const { seconds = 45 } = waitTool.inputSchema.parse(raw)
+      return this.team.wait(signal, seconds)
+    }
+    const tool = boardTools.find((t) => t.name === name)!
     const { playbook, includeInstructions, ...input } = tool.inputSchema.parse(raw) as {
       playbook?: string
       includeInstructions?: boolean
