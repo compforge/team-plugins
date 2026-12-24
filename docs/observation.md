@@ -58,9 +58,15 @@ teamwork board <session> --playbook patch-review --history --format json
 
 **Timeline** 按时间合并 Board 操作和观测事件。**Activity** 和 **Context usage** 分别设置时间范围。`15m`、`1h`、`6h` 相对当前范围内最新观测时间滚动。选本地时间 **From**、**To** 后点 **Apply** 固定范围。**All time** 只重置所在面板。切换会话或团队会重置两者。
 
-**Activity** 每位成员一行。从 `member.busy` 开始，到 `member.idle` 或 `member.faulted` 结束。点击条形放大这段时间并查看该成员的事件。**Longest busy interval** 定位最长忙碌时段。多个成员可能同时工作。
+**Activity** 按成员分行，按时间展示 [Member Status](member.md#状态与失败处理) 的变化。
 
-未结束的区间只延伸到所属绑定的最后一条记录。`member.activity` 是插件上报的活动样本，`member.silent` 表示最近缺少活动证据。每项探测首次返回或状态、原因变化时记录 `member.probed`。Timeline 同时展示请求的 `kind` 和写入的 Condition，例如 `health · Healthy=True · ThreadActive`。重复结果会刷新成员状态中的 `lastProbeTime`，不会追加相同的事件。要核对最近一次检查时间，查看运行中 Board 的 `read_members`。**Progress report** 来自 Board 共享进展，**Reminder** 表示产生提醒。
+- **Phase** 横条表示状态持续的时间。灰色 Queued 表示等待投递，绿色 Running 表示正在工作，红色 Faulted 表示投递受阻。Idle 留白。工作中收到更多输入仍显示 Running。发生故障时，红条从故障发生的时刻开始。虚线标记没有结束记录的区间，最长画到所属绑定的最后一次观测。
+- **Condition** 黄色斜纹标记 Silent 持续的区间。悬浮查看该时段的 Ready、Responsive 和沉默状态。探测点表示检查结论，点击可查看 `kind`、Condition 和原因。后端能响应健康检查时，成员仍可能处于沉默状态。
+- **Event** 区分消息发布与投递、进展汇报、失败、心跳、循环协作和沉默提醒。单次失败会留下事件点。勾选 **Show Board reads** 或选中 `board.read` 事件类型可显示默认隐藏的读取记录。
+
+点击横条或从下拉框选择区间可放大并查看该成员的事件。**Longest running interval** 定位最长的运行时段。不同成员的重叠活动会同时显示。历史区间依赖事件日志，只有 Board 操作时无法还原完整的成员状态。
+
+`member.activity` 是插件上报的活动样本，`member.silent` 表示最近缺少活动证据。每项探测首次返回或状态、原因变化时记录 `member.probed`。Timeline 同时展示请求的 `kind` 和写入的 Condition，例如 `health · Healthy=True · ThreadActive`。重复结果会刷新成员状态中的 `lastProbeTime`，不会追加相同的事件。要核对最近一次检查时间，查看运行中 Board 的 `read_members`。
 
 ### 系统消息
 

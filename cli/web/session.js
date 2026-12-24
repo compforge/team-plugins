@@ -133,7 +133,9 @@ function group(playbook, board, runs, recorded) {
     posts,
     saved,
     deliveries,
-    busyIntervals: runs.flatMap((run) => run.busyIntervals.map((b) => ({ ...b, updated: run.updated }))),
+    phaseIntervals: runs.flatMap((run) =>
+      run.phaseIntervals.map((b) => ({ ...b, updated: run.updated })),
+    ),
     active,
   }
 }
@@ -182,10 +184,10 @@ export function project({ boards, runs, events }, filter = '') {
   const deliveries = groups
     .flatMap((g) => g.deliveries.map((b) => ({ ...b, role: label(g, b.role) })))
     .sort((a, b) => a.queued.localeCompare(b.queued))
-  const busyIntervals = groups
-    .flatMap((g) => g.busyIntervals.map((b) => ({ ...b, role: label(g, b.role) })))
+  const phaseIntervals = groups
+    .flatMap((g) => g.phaseIntervals.map((b) => ({ ...b, role: label(g, b.role) })))
     .sort((a, b) => a.started.localeCompare(b.started))
-  return { groups, label, events: timeline, deliveries, busyIntervals, delegation: delegation(groups) }
+  return { groups, label, events: timeline, deliveries, phaseIntervals, delegation: delegation(groups) }
 }
 
 // @spec Merge only the visible message window. Each Board owns its own SQL cursor.

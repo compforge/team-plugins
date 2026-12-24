@@ -9,6 +9,7 @@ import {
   initialStatus,
   identity,
   type MemberStatus,
+  type MemberCondition,
   type MemberBinding,
 } from '../runtime/member.js'
 import type { FaultReason, PlaybookEvent, Trigger } from './events.js'
@@ -24,12 +25,69 @@ interface Delivery {
   steering?: 'accepted' | 'declined' | 'unknown'
   waitMs?: number
 }
-interface BusyInterval {
+interface PhaseInterval {
+  phase: Exclude<MemberStatus['phase'], 'idle'>
+  states: {
+    time: string
+    silent: boolean
+    ready?: MemberCondition['status']
+    responsive?: MemberCondition['status']
+  }[]
   role: string
   id: string
   started: string
   finished?: string
   fault?: FaultReason
+}
+
+/** @spec Keep phase transitions separate from changes to the conditions shown on each interval.
+ * @case id=late-fault,desc=a running member faults,expect=only the time after the fault is faulted
+ * @link docs/observation.md#阅读时间线
+ */
+function projectPhase(
+  intervals: PhaseInterval[],
+  active: Map<string, PhaseInterval>,
+  e: PlaybookEvent & { role: string },
+  member?: MemberStatus,
+) {
+  // An incomplete journal may still have the backend's start and end signals.
+  const phase =
+    member?.phase ??
+    (e.type === 'member.busy'
+      ? 'running'
+      : e.type === 'member.idle'
+        ? 'idle'
+        : e.type === 'member.faulted'
+          ? 'faulted'
+          : undefined)
+  if (!phase) return
+  let current = active.get(e.role)
+  if (current && current.phase !== phase) {
+    current.finished = e.time
+    if (e.type === 'member.faulted' && current.phase === 'running') current.fault = e.reason
+    active.delete(e.role)
+    current = undefined
+  }
+  if (phase === 'idle') return
+  if (!current) {
+    current = {
+      role: e.role,
+      phase,
+      started: e.time,
+      states: [],
+      id: phase === 'running' ? e.id : 'phase/' + e.id,
+    }
+    if (e.type === 'member.faulted') current.fault = e.reason
+    intervals.push(current)
+    active.set(e.role, current)
+  }
+  const value = (type: string) => member?.conditions.find((c) => c.type === type)?.status
+  const silent = value('Silent') === 'True'
+  const ready = value('Ready')
+  const responsive = value('Responsive')
+  const last = current.states.at(-1)
+  if (!last || silent !== last.silent || ready !== last.ready || responsive !== last.responsive)
+    current.states.push({ time: e.time, silent, ready, responsive })
 }
 
 /** @spec Delivery acknowledges admission. Only backend signals delimit a busy interval.
@@ -61,8 +119,8 @@ export function summarize(events: PlaybookEvent[]) {
     if (hasMain) membership.set('main', initialStatus(activation.time, activation.time))
     const goals: { playbook?: string; text?: string; createdAt: string }[] = []
     const byId = new Map<string, Delivery>()
-    const busyIntervals: BusyInterval[] = []
-    const active = new Map<string, BusyInterval>()
+    const phaseIntervals: PhaseInterval[] = []
+    const active = new Map<string, PhaseInterval>()
     const failures = new Map<string, number>()
     const faults = new Map<string, FaultReason>()
     const bindings = new Map<string, MemberBinding & { session?: string }>()
@@ -118,24 +176,16 @@ export function summarize(events: PlaybookEvent[]) {
             if (member) clearProbes(member)
           }
           break
-        case 'member.busy': {
+        case 'member.busy':
           if (member) busy(member, e.time)
-          const interval = { role: e.role, id: e.id, started: e.time }
-          busyIntervals.push(interval)
-          active.set(e.role, interval)
           break
-        }
         case 'member.failed':
           failures.set(e.role, (failures.get(e.role) ?? 0) + 1)
           break
         case 'member.idle':
         case 'member.faulted': {
-          const interval = active.get(e.role)
-          if (interval) interval.finished = e.time
-          active.delete(e.role)
           if (e.type === 'member.faulted') {
             faults.set(e.role, e.reason)
-            if (interval) interval.fault = e.reason
             if (member) block(member, e.reason, e.time)
           } else if (member) idle(member, e.time)
           break
@@ -207,6 +257,7 @@ export function summarize(events: PlaybookEvent[]) {
           closed = e.reason
           break
       }
+      if ('role' in e && e.type.startsWith('member.')) projectPhase(phaseIntervals, active, e, member)
     }
     // Host deliveries have a separate lifecycle from delegated turns.
     const all = [...byId.values()]
@@ -244,7 +295,7 @@ export function summarize(events: PlaybookEvent[]) {
         queued: queue.length,
         delivered: jobs.filter((d) => d.outcome === 'delivered').length,
         failed: failures.get(role.id) ?? 0,
-        busy: active.has(role.id),
+        busy: active.get(role.id)?.phase === 'running',
       }
     })
     const first = group[0]!
@@ -270,7 +321,10 @@ export function summarize(events: PlaybookEvent[]) {
       queued: deliveries.filter((d) => !d.outcome).length,
       roles,
       deliveries,
-      busyIntervals,
+      phaseIntervals,
+      busyIntervals: phaseIntervals
+        .filter((i) => i.phase === 'running')
+        .map(({ id, role, started, finished, fault }) => ({ id, role, started, finished, fault })),
       bySource: Object.fromEntries(
         Object.entries(Object.groupBy(deliveries, (d) => d.trigger.kind)).map(([k, v]) => [k, v.length]),
       ),

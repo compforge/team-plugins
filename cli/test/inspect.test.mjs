@@ -153,7 +153,7 @@ test('Timeline clips interval zoom to the selection, including partial overlap a
   const view = (focus) =>
     timelineWindows(0, 300, { activity: range, usage: { minutes: 0 } }, work, focus)
   assert.deepEqual(
-    view().busyIntervals.map(({ b }) => b.id),
+    view().phaseIntervals.map(({ b }) => b.id),
     ['left', 'queue'],
   )
   assert.equal(view('left').start, 100)
@@ -165,7 +165,7 @@ test('Timeline clips interval zoom to the selection, including partial overlap a
   assert.deepEqual([view().start, view().end], [100, 200])
   assert.deepEqual(
     timelineWindows(0, 300, { activity: { start: 140, end: 150 }, usage: { minutes: 0 } }, work)
-      .busyIntervals,
+      .phaseIntervals,
     [],
   )
 })
@@ -747,8 +747,8 @@ test('An unfinished interval stops at its own last observation across activation
       activationId: 'b',
     },
   ].map((e, i) => ({ id: String(i), activationId: 'a', time: start, playbook: 'patch-review', ...e }))
-  const { busyIntervals } = project({ events, boards: [], runs: summarize(events) })
-  assert.equal(timing(busyIntervals[0], busyIntervals[0].updated).work, 2000)
+  const { phaseIntervals } = project({ events, boards: [], runs: summarize(events) })
+  assert.equal(timing(phaseIntervals[0], phaseIntervals[0].updated).work, 2000)
 })
 
 test('session feed merges uneven Board pages, including ties, without skipping older posts', async () => {
@@ -857,7 +857,7 @@ test('Inspector distinguishes loop advisories from controller faults and reminde
     who: () => 'main',
     start: 0,
     end: 200,
-    busyIntervals: [],
+    phaseIntervals: [],
   })
   assert.deepEqual(
     lanes.points.map((p) => p.marker),
@@ -870,18 +870,103 @@ test('Inspector only counts published progress, even if a probe has the same kin
   const lanes = activityLanes({
     participants: ['writer'],
     events: [
-      { type: 'member.probed', kind: 'health', time },
-      { type: 'member.probed', kind: 'progress', time },
+      { type: 'member.probed', kind: 'health', condition: { status: 'True' }, time },
+      { type: 'member.probed', kind: 'progress', condition: { status: 'Unknown' }, time },
       { type: 'board.published', kind: 'progress', time },
     ],
     visible: () => true,
     who: () => 'writer',
     start: 0,
     end: 200,
-    busyIntervals: [],
+    phaseIntervals: [],
   })
   assert.deepEqual(
     lanes.points.map((p) => p.marker),
-    ['point', 'point', 'progress'],
+    ['probe-True', 'probe-Unknown', 'progress'],
+  )
+})
+
+test('Activity follows the projected phase across deliveries, silence, recovery and faults', () => {
+  const role = 'worker'
+  const time = (i) => new Date(i * 1000).toISOString()
+  const events = [
+    { type: 'member.created', definition: role, name: role },
+    { type: 'member.queued', deliveryId: 'a', trigger: { kind: 'direct' } },
+    { type: 'member.busy' },
+    { type: 'member.delivered', deliveryId: 'a', method: 'run' },
+    { type: 'member.activity', activity: { kind: 'tool', startedAt: time(4) } },
+    { type: 'member.activity', activity: { kind: 'tool', startedAt: time(4) } },
+    { type: 'member.silent' },
+    {
+      type: 'member.probed',
+      kind: 'health',
+      condition: { type: 'Healthy', status: 'True', lastProbeTime: time(7) },
+    },
+    { type: 'member.queued', deliveryId: 'b', trigger: { kind: 'direct' } },
+    { type: 'member.activity', activity: { kind: 'model', startedAt: time(9) } },
+    { type: 'member.failed' },
+    { type: 'member.idle' },
+    { type: 'member.busy' },
+    { type: 'member.delivered', deliveryId: 'b', method: 'run' },
+    { type: 'member.faulted', reason: 'disconnected', faultId: 'fault' },
+    { type: 'member.queued', deliveryId: 'blocked', trigger: { kind: 'direct' } },
+    { type: 'playbook.closed', reason: 'shutdown' },
+  ].map((e, i) => ({ ...e, role, id: 'ev' + i, activationId: 'one', time: time(i) }))
+  const [run] = summarize(events)
+  const { phaseIntervals } = project({ events, runs: [run], boards: [] })
+  assert.deepEqual(
+    phaseIntervals.map((b) => [b.phase, b.started, b.finished]),
+    [
+      ['queued', time(1), time(2)],
+      ['running', time(2), time(11)],
+      ['queued', time(11), time(12)],
+      ['running', time(12), time(14)],
+      ['faulted', time(14), undefined],
+    ],
+  )
+  assert.deepEqual(
+    phaseIntervals[1].states.map((s) => [s.time, s.silent, s.responsive]),
+    [
+      [time(2), false, 'Unknown'],
+      [time(4), false, 'True'],
+      [time(6), true, 'Unknown'],
+      [time(9), false, 'True'],
+    ],
+  )
+  assert.equal(phaseIntervals[4].states[0].ready, 'False')
+  assert.equal(phaseIntervals[4].fault, 'disconnected')
+  assert.equal(phaseIntervals[4].updated, time(16))
+  assert.equal(run.roles[0].busy, false)
+  assert.deepEqual(
+    run.busyIntervals.map((b) => b.id),
+    ['ev2', 'ev12'],
+  )
+  assert.equal(run.busyIntervals[1].fault, 'disconnected')
+})
+
+test('Inspector marks messages, checks and system advisories separately', () => {
+  const events = [
+    { type: 'board.published', kind: 'message', operation: {} },
+    { type: 'member.delivered', operation: {} },
+    { type: 'member.failed' },
+    { type: 'member.faulted' },
+    { type: 'member.probed', kind: 'health', condition: { status: 'False' } },
+    { type: 'member.reminder' },
+    { type: 'controller.triggered', source: 'leader-heartbeat' },
+    { type: 'controller.triggered', source: 'silence' },
+    { type: 'controller.triggered', source: 'loop' },
+  ].map((e) => ({ ...e, time: new Date(100).toISOString() }))
+  const { points } = activityLanes({
+    participants: ['main'],
+    events,
+    visible: () => true,
+    who: () => 'main',
+    start: 0,
+    end: 200,
+    phaseIntervals: [],
+  })
+  assert.deepEqual(
+    points.map((p) => p.marker),
+    ['message', 'message', 'error', 'error', 'probe-False', 'heartbeat', 'heartbeat', 'silence', 'loop'],
   )
 })

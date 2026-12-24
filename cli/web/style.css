@@ -687,27 +687,70 @@ pre {
   border-left: 4px solid var(--tone, var(--line));
   padding-left: 8px;
 }
+.activity-heading {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.activity-heading h2 {
+  margin: 0;
+}
+.activity-heading label {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.activity-heading input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--green);
+}
+.activity-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding: 12px 16px;
+  margin: 16px 0;
+  background: #f6f8f6;
+  border-radius: 9px;
+  border: 1px solid #e8ede9;
+}
 .legend {
   font-size: 12px;
-  color: var(--muted);
-  gap: 18px;
-  margin: 14px 0;
+  color: #52645b;
+  gap: 6px 16px;
+}
+.legend strong {
+  color: #263d33;
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .legend span:before {
   content: '';
-  display: inline-block;
-  width: 12px;
-  height: 10px;
-  margin-right: 5px;
-  border-radius: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
   background: var(--tone);
 }
-.legend .point:before,
-.legend .progress:before,
-.legend .heartbeat:before,
-.legend .loop:before {
-  border-radius: 50%;
-  width: 10px;
+.legend :is(.running, .queued, .faulted, .silent):before {
+  width: 16px;
+  height: 10px;
+  border-radius: 2px;
+}
+.legend .silent:before {
+  background: repeating-linear-gradient(125deg, #ffda70 0 3px, #25875f 3px 8px);
+}
+.legend .open:before {
+  width: 14px;
+  height: 11px;
+  border-radius: 0;
+  background: #dde6df;
+  border-right: 2px dashed #30473e;
 }
 .context polyline {
   stroke: var(--green);
@@ -727,46 +770,77 @@ pre {
   fill: var(--tone);
   stroke: none;
 }
-.work {
+.running {
   --tone: #25875f;
 }
-.failed,
+.faulted {
+  --tone: #c14c35;
+}
+.queued {
+  --tone: #899996;
+}
+.lanes rect.stripe {
+  fill: #ffda70;
+}
+.lanes rect.silent {
+  fill: url(#silent-stripes);
+}
+.lanes .open-end {
+  stroke: #193f32;
+  stroke-width: 2;
+  stroke-dasharray: 3 2;
+  pointer-events: none;
+}
+.point {
+  --tone: #82908c;
+}
+.message {
+  --tone: #6350a3;
+}
+.progress {
+  --tone: #1678aa;
+}
+.heartbeat {
+  --tone: #a97010;
+}
+.loop {
+  --tone: #aa3972;
+}
+.silence {
+  --tone: #d07724;
+}
 .error {
   --tone: #c14c35;
 }
-.pending {
-  --tone: #879594;
+.probe-True {
+  --tone: #075835;
 }
-.point,
-.lanes circle {
-  --tone: #6050a0;
+.probe-False {
+  --tone: #d52d24;
+}
+.probe-Unknown {
+  --tone: #65727b;
+}
+.legend [class^='probe-']:before {
+  box-shadow:
+    0 0 0 1.5px white,
+    0 0 0 2.5px var(--tone);
 }
 .lanes circle {
   stroke: white;
   stroke-width: 1.5;
 }
+.lanes circle[class^='probe-'] {
+  stroke-width: 2;
+}
 .lanes rect.hit {
   fill: transparent;
 }
 .lanes g.focused rect.hit,
-.lanes g:hover rect.hit {
+.lanes g:hover rect.hit,
+.lanes g:focus-visible rect.hit {
   stroke: #184639;
   stroke-width: 1;
-}
-.progress,
-.lanes circle.progress {
-  --tone: #1678aa;
-}
-.heartbeat,
-.lanes circle.heartbeat {
-  --tone: #a97010;
-}
-.loop,
-.lanes circle.loop {
-  --tone: #aa3972;
-}
-.lanes circle.error {
-  fill: #c14c35;
 }
 @media (max-width: 800px) {
   .pick {
