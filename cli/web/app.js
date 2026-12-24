@@ -38,7 +38,7 @@ function rangePicker(section, onApply) {
   const form = $('#time-range').content.firstElementChild.cloneNode(true)
   const heading = section.querySelector('h2')
   form.setAttribute('aria-label', heading.textContent + ' time range')
-  heading.after(form)
+  section.querySelector('.plot').before(form)
   const from = form.elements.namedItem('from')
   const to = form.elements.namedItem('to')
   const presets = form.querySelectorAll('[data-minutes]')
@@ -88,7 +88,7 @@ function rangePicker(section, onApply) {
 }
 
 const activity = rangePicker($('#activity'), () => {
-  if (detail.view.busyIntervals.some((b) => b.id === search.value)) search.value = ''
+  if (detail.view.phaseIntervals.some((b) => b.id === search.value)) search.value = ''
   render()
 })
 const usage = rangePicker($('#usage'), render)
@@ -109,7 +109,7 @@ function go(tab, text = '', filters) {
   mode = 0
   pending = filters
   linkedInterval =
-    tab === 'Timeline' && text && detail?.view?.busyIntervals.some((b) => b.id === text)
+    tab === 'Timeline' && text && detail?.view?.phaseIntervals.some((b) => b.id === text)
       ? text
       : undefined
   search.value = text
@@ -393,6 +393,7 @@ async function refresh(navigate = false, filtering = false) {
 }
 
 window.onresize = () => conversation?.resize()
+$('#show-reads').onchange = render
 scope.onchange = () => {
   filter = scope.value
   go(page)

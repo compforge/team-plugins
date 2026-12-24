@@ -71,7 +71,7 @@ export function overview({
   const rows = groups.flatMap((g) =>
     g.roles.map((p) => {
       const leader = p.id === g.main
-      const work = g.busyIntervals.filter((b) => b.role === p.id && b.finished)
+      const work = g.phaseIntervals.filter((b) => b.role === p.id && b.phase === 'running' && b.finished)
       const written = g.posts.filter((e) => e.role === p.id).length
       const name = button(label(g, p.id), () => openTime(g, '', p.id))
       name.title = p.session ?? 'No member session recorded'
@@ -462,34 +462,35 @@ export function timing(b, updated) {
   return { start, end, work: end - start }
 }
 
-function intervalControls(busyIntervals, selected, openTime) {
+const phaseLabel = { running: 'Running', queued: 'Queued', faulted: 'Faulted' }
+
+function intervalControls(phaseIntervals, selected, openTime) {
   const picker = el('select', '')
   picker.setAttribute('aria-label', 'Focus interval')
-  picker.add(new Option('All busy intervals · ' + busyIntervals.length, ''))
-  for (const { b } of busyIntervals) {
-    picker.add(
-      new Option(
-        [clock(b.started), b.role, short(b.id), b.fault ?? (b.finished ? 'Idle' : 'Unfinished')].join(
-          ' · ',
-        ),
-        b.id,
-      ),
-    )
+  picker.add(new Option('All phase intervals · ' + phaseIntervals.length, ''))
+  for (const { b, work } of phaseIntervals) {
+    const title = [clock(b.started), b.role, phaseLabel[b.phase], duration(work)]
+    if (b.phase === 'faulted') title.push(b.fault)
+    if (!b.finished) title.push('Open')
+    picker.add(new Option(title.join(' · '), b.id))
   }
   picker.value = selected?.b.id ?? ''
   picker.onchange = () => openTime(null, picker.value)
   const row = el('div', 'row timing', picker)
   if (selected) row.append(button('Show all', () => openTime(null, ''), 'secondary'))
-  const longest = selected ?? busyIntervals.reduce((a, b) => (a.work > b.work ? a : b))
-  if (selected) row.append(small('Busy · ' + duration(selected.work)))
-  else
-    row.append(
-      button(
-        'Longest busy interval · ' + duration(longest.work),
-        () => openTime(null, longest.b.id),
-        'secondary work',
-      ),
-    )
+  else {
+    const longest = phaseIntervals
+      .filter(({ b }) => b.phase === 'running')
+      .sort((a, b) => b.work - a.work)[0]
+    if (longest)
+      row.append(
+        button(
+          'Longest running interval · ' + duration(longest.work),
+          () => openTime(null, longest.b.id),
+          'secondary running',
+        ),
+      )
+  }
   return row
 }
 
@@ -625,36 +626,54 @@ function bounds(first, last, range) {
 // @link docs/observation.md#阅读时间线
 export function timelineWindows(first, last, ranges, work, id) {
   const { from, to } = bounds(first, last, ranges.activity)
-  const busyIntervals = work
+  const phaseIntervals = work
     .map((b) => ({ b, ...timing(b, b.updated) }))
     .filter((item) => item.end >= from && item.start <= to)
-  const focus = busyIntervals.find(({ b }) => b.id === id)
+  const focus = phaseIntervals.find(({ b }) => b.id === id)
   const start = focus ? Math.max(from, focus.start) : from
   const end = focus ? Math.min(to, focus.end) : to
-  return { from, to, start, end, busyIntervals, focus, usage: bounds(first, last, ranges.usage) }
+  return { from, to, start, end, phaseIntervals, focus, usage: bounds(first, last, ranges.usage) }
+}
+
+const eventMarkers = {
+  'user.input': 'point',
+  'leader.action': 'point',
+  'playbook.activated': 'point',
+  'playbook.closed': 'point',
+  'member.failed': 'error',
+  'member.delivery_failed': 'error',
+  'member.faulted': 'error',
+  'member.reminder': 'heartbeat',
+  'controller.failed': 'error',
+  'system_message.expired': 'point',
+  'system_message.delivered': 'point',
+}
+
+function activityMarker(e) {
+  if (e.type === 'member.probed') return 'probe-' + e.condition.status
+  if (e.type === 'controller.triggered') {
+    if (e.source === 'loop' || e.source === 'silence') return e.source
+    if (e.source === 'heartbeat' || e.source === 'leader-heartbeat') return 'heartbeat'
+    return 'point'
+  }
+  if (e.type === 'board.published') return e.kind === 'progress' ? 'progress' : 'message'
+  if (e.type === 'member.delivered') return 'message'
+  return eventMarkers[e.type] ?? (e.operation || e.type === 'board.read' ? 'point' : undefined)
 }
 
 // @spec Only plotted intervals and markers create lanes. The participant picker keeps the full roster.
 // @link docs/observation.md#阅读时间线
-export function activityLanes({ participants, events, visible, who, start, end, busyIntervals, focus }) {
-  const markers = new Map([
-    ['user.input', 'point'],
-    ['leader.action', 'point'],
-    ['board.published', 'point'],
-    ['playbook.activated', 'point'],
-    ['playbook.closed', 'point'],
-    ['member.failed', 'error'],
-    ['member.delivered', 'point'],
-    ['member.delivery_failed', 'error'],
-    ['member.reminder', 'heartbeat'],
-    ['member.probed', 'point'],
-    ['controller.failed', 'error'],
-    ['controller.triggered', 'point'],
-    ['system_message.expired', 'point'],
-    ['system_message.delivered', 'point'],
-    ['member.faulted', 'error'],
-  ])
-  const intervals = busyIntervals.filter(
+export function activityLanes({
+  participants,
+  events,
+  visible,
+  who,
+  start,
+  end,
+  phaseIntervals,
+  focus,
+}) {
+  const intervals = phaseIntervals.filter(
     (item) =>
       participants.includes(item.b.role) &&
       (!focus || item === focus || (item.end > start && item.start < end)),
@@ -663,14 +682,7 @@ export function activityLanes({ participants, events, visible, who, start, end, 
   const points = []
   for (const e of events) {
     if (!visible(e)) continue
-    const marker =
-      e.type === 'controller.triggered' && e.source === 'loop'
-        ? 'loop'
-        : e.type === 'board.published' && e.kind === 'progress'
-          ? 'progress'
-          : e.operation
-            ? 'point'
-            : markers.get(e.type)
+    const marker = activityMarker(e)
     if (!marker) continue
     const time = Date.parse(e.time)
     if (time < start || time > end) continue
@@ -690,7 +702,7 @@ export function timeline({
   groups,
   label,
   events,
-  busyIntervals: work,
+  phaseIntervals: work,
   controls,
   openTime,
   openBoard,
@@ -721,7 +733,7 @@ export function timeline({
     to,
     start,
     end,
-    busyIntervals,
+    phaseIntervals,
     focus,
     usage: usageRange,
   } = timelineWindows(
@@ -740,9 +752,11 @@ export function timeline({
     'All event types',
   )
   const zone = $('#zone').value
+  const showReads = $('#show-reads').checked || kind === 'board.read'
   const visible = (e) => {
     const g = byName.get(e.playbook)
     return (
+      (e.type !== 'board.read' || showReads || search.value === e.id) &&
       (!zone || e.operation?.zone === zone) &&
       (!kind || e.type === kind) &&
       (!person ||
@@ -754,8 +768,8 @@ export function timeline({
   usage.show(usageRange.from, usageRange.to)
   const lines = person ? contextSeries(groups, label, main, context, person) : allLines
   contextChart(lines, usageRange)
-  const lanes = activityLanes({ participants, events, visible, who, start, end, busyIntervals, focus })
-  activityChart(lanes, { start, end, busyIntervals, focus, openTime, byName, label })
+  const lanes = activityLanes({ participants, events, visible, who, start, end, phaseIntervals, focus })
+  activityChart(lanes, { start, end, phaseIntervals, focus, openTime })
   const box = panel('Event timeline')
   const selected = events.filter(
     (e) =>
@@ -780,17 +794,14 @@ export function timeline({
   }
 }
 
-function activityChart(
-  { names, intervals, points },
-  { start, end, busyIntervals, focus, openTime, byName, label },
-) {
+function activityChart({ names, intervals, points }, { start, end, phaseIntervals, focus, openTime }) {
   if (!names.length) {
     $('#activity .plot').replaceChildren(small('No activity in this range.'))
     return
   }
-  const { svg, draw } = chart(names.length * 45 + 48)
+  const { svg, draw } = chart(names.length * 52 + 52)
   svg.classList.add('lanes')
-  const y = (id) => 50 + names.indexOf(id) * 45
+  const y = (id) => 58 + names.indexOf(id) * 52
   const { scale, axis, tick } = timeAxis(start, end)
   axis(draw, y(names.at(-1)) + 17)
   for (const name of names) {
@@ -802,73 +813,99 @@ function activityChart(
     }
     draw('line', { x1: 155, x2: 880, y1: y(name), y2: y(name), stroke: '#dbe3de' })
   }
-  const phases = [
-    ['work', 'Busy'],
-    ['failed', 'Failed'],
-    ['pending', 'Pending'],
-    ['point', 'Event'],
-    ['progress', 'Progress report'],
-    ['heartbeat', 'Reminder'],
-    ['loop', 'Loop advisory'],
-  ]
-  const legend = el('div', 'row legend', ...phases.map(([cls, label]) => el('span', cls, label)))
+  const stripe = draw('pattern', {
+    id: 'silent-stripes',
+    width: 8,
+    height: 8,
+    patternUnits: 'userSpaceOnUse',
+    patternTransform: 'rotate(35)',
+  })
+  stripe.append(draw('rect', { width: 3, height: 8, class: 'stripe' }))
+  const legend = el(
+    'div',
+    'activity-legend',
+    legendRow('Phase', [
+      ['queued', 'Queued'],
+      ['running', 'Running'],
+      ['faulted', 'Faulted'],
+      ['open', 'Open end'],
+    ]),
+    legendRow('Condition', [
+      ['silent', 'Silent'],
+      ['probe-True', 'Probe true'],
+      ['probe-False', 'Probe false'],
+      ['probe-Unknown', 'Probe unknown'],
+    ]),
+    legendRow('Event', [
+      ['message', 'Message'],
+      ['progress', 'Progress'],
+      ['error', 'Failure'],
+      ['heartbeat', 'Heartbeat'],
+      ['loop', 'Loop advisory'],
+      ['silence', 'Silence advisory'],
+      ['point', 'Other'],
+    ]),
+  )
   $('#activity .plot').replaceChildren(
-    ...(busyIntervals.length ? [intervalControls(busyIntervals, focus, openTime)] : []),
+    ...(phaseIntervals.length ? [intervalControls(phaseIntervals, focus, openTime)] : []),
     legend,
     svg,
     small(
-      'Select an interval to zoom or a marker to inspect events. Unfinished intervals stop at the last observation.',
+      'Select a phase to zoom or a marker to inspect an event. Open intervals stop at the last observation.',
     ),
   )
   for (const item of intervals) {
     const { b } = item
-    const x = scale(item.start),
-      stop = scale(item.end)
-    const bars = draw('g', { class: focus === item ? 'focused' : '' })
-    bars.append(
-      draw('rect', {
-        x,
-        y: y(b.role) - 9,
-        width: Math.max(3, stop - x),
-        height: 18,
-        class: b.fault ? 'failed' : b.finished ? 'work' : 'pending',
-      }),
-    )
-    // Short intervals must remain selectable at the scale of a long activation.
-    bars.append(
-      draw('rect', {
-        x,
-        y: y(b.role) - 10,
-        width: Math.max(5, stop - x),
-        height: 20,
-        class: 'hit',
-      }),
-    )
-    interactive(
-      bars,
-      [
+    const top = y(b.role) - 5
+    for (const [i, state] of b.states.entries()) {
+      const from = Math.max(start, Date.parse(state.time))
+      const to = Math.min(end, b.states[i + 1] ? Date.parse(b.states[i + 1].time) : item.end)
+      if (to < from || (to === from && b.states[i + 1])) continue
+      const x = scale(from)
+      const width = Math.max(2, scale(to) - x)
+      const bars = draw('g', { class: focus === item ? 'focused' : '' })
+      const rect = { x, y: top, width, height: 15 }
+      bars.append(draw('rect', { ...rect, class: b.phase }))
+      if (state.silent) bars.append(draw('rect', { ...rect, class: 'silent' }))
+      bars.append(draw('rect', { ...rect, width: Math.max(width, 4), class: 'hit' }))
+      const title = [
         b.role,
-        short(b.id),
-        'Busy ' + duration(item.work),
-        b.fault ?? (b.finished ? 'Idle' : 'Unfinished'),
-      ].join(' · '),
-      () => openTime(null, b.id),
-    )
+        phaseLabel[b.phase],
+        duration(item.work),
+        b.phase === 'faulted' && b.fault,
+        !b.finished && 'Open at last observation',
+        state.ready && 'Ready=' + state.ready,
+        state.responsive && 'Responsive=' + state.responsive,
+        state.silent && 'Silent=True',
+        tick(from) + ' – ' + tick(to),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      interactive(bars, title, () => openTime(null, b.id))
+    }
+    if (!b.finished && item.end <= end) {
+      const x = scale(item.end)
+      draw('line', { x1: x, x2: x, y1: top - 2, y2: top + 17, class: 'open-end' })
+    }
   }
   for (const { e, name, time, marker } of points) {
-    const g = byName.get(e.playbook)
+    const probe = e.type === 'member.probed'
     const dot = draw('circle', {
       cx: scale(time),
-      cy: y(name) - (name === label(g, g.main) || name === 'Human' ? 0 : 11),
-      r: 6,
+      cy: probe ? y(name) + 2.5 : y(name) - 14,
+      r: probe ? 5.2 : 4.6,
       class: marker,
     })
-    const title =
-      e.type === 'user.input'
-        ? humanPreview(e)
-        : e.systemId
-          ? e.type + ' · ' + e.source
-          : (e.action ?? e.topic ?? e.reason ?? e.type)
-    interactive(dot, tick(time) + ' · ' + title, () => openTime(null, e.faultId ?? e.id))
+    const title = [tick(time), name, e.type, eventSummary(e)].filter(Boolean).join(' · ')
+    interactive(dot, title, () => openTime(null, e.id))
   }
+}
+
+function legendRow(label, items) {
+  return el(
+    'div',
+    'row legend',
+    el('strong', '', label),
+    ...items.map(([cls, text]) => el('span', cls, text)),
+  )
 }
