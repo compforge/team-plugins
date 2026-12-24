@@ -443,3 +443,38 @@ test('a reserved member is visible immediately but never restored before joining
     next.close()
   }
 })
+
+test('reopening a Board retains posts but starts a fresh loop window', async () => {
+  const events = []
+  const runtime = {
+    ...host,
+    observe: (event) => events.push(event),
+    clients: new ScriptedClients(() => ({
+      async close() {},
+      async run() {
+        return 'ok'
+      },
+    })),
+  }
+  let run = new BoardBinding(playbook, 'release', runtime, scope)
+  const peers = ['developer', 'reviewer']
+  const post = (i) =>
+    run.sendMessage(peers[i % 2], { content: 'review', task: 'x', receivers: [peers[1 - (i % 2)]] })
+  try {
+    run.sendMessage('main', { receivers: peers, content: 'begin' })
+    await tick()
+    for (let i = 0; i < 7; i++) post(i)
+    await tick()
+    await run.close()
+    run = new BoardBinding(playbook, undefined, runtime, scope)
+    post(7)
+    await tick()
+    assert.equal(run.board.list('main').messages.length, 9)
+    assert.equal(
+      events.filter((e) => e.type === 'controller.triggered' && e.source === 'loop').length,
+      0,
+    )
+  } finally {
+    await run.close()
+  }
+})

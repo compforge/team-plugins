@@ -1,5 +1,4 @@
 import type { FaultReason } from '../observation/events.js'
-import type { Trace } from './loop-guard.js'
 import type { Member, MemberActivity } from './member.js'
 
 export interface ClientInput {
@@ -8,7 +7,6 @@ export interface ClientInput {
   readonly deliveryId: string
   readonly postId?: string
   readonly task?: string
-  readonly trace?: Trace
   readonly input: string
   readonly signal: AbortSignal
 }

@@ -140,9 +140,9 @@ export function overview({
     panel(
       'Delivery sources',
       table(
-        ['Direct messages', 'Watches', 'Heartbeats', 'Notices'],
+        ['Direct messages', 'Watches', 'Heartbeats', 'Notices', 'System'],
         [
-          ['direct', 'subscription', 'heartbeat', 'notice'].map(
+          ['direct', 'subscription', 'heartbeat', 'notice', 'system'].map(
             (k) => deliveries.filter((b) => b.trigger.kind === k).length,
           ),
         ],
@@ -159,7 +159,7 @@ export function overview({
           .map((d) => [
             button(short(d.deliveryId), () => openTime(null, d.deliveryId)),
             role(d.role),
-            d.trigger.kind,
+            d.trigger.source ?? d.trigger.kind,
             d.method ?? '—',
             duration(d.waitMs),
             d.outcome ?? 'Pending',
@@ -260,7 +260,11 @@ function routes(r, events, posts, board) {
     for (const b of r.deliveries) {
       const t = b.trigger
       add(
-        t.kind === 'heartbeat' ? 'Heartbeat' : (t.by ?? main),
+        t.kind === 'system'
+          ? 'System · ' + t.source
+          : t.kind === 'heartbeat'
+            ? 'Heartbeat'
+            : (t.by ?? main),
         b.role,
         t.kind,
         { ...t, deliveryId: b.deliveryId, time: b.queued },
@@ -415,10 +419,13 @@ export function graph({ groups, label, events, controls, openTime, openBoard }) 
   })
 }
 function eventSummary(e) {
+  if (e.type?.startsWith('controller.') || e.type?.startsWith('system_message.'))
+    return [e.source, e.receivers?.join(', '), e.reason, short(e.systemId)].filter(Boolean).join(' · ')
   if (e.type === 'member.activity') return [e.activity.kind, e.activity.name].filter(Boolean).join(' · ')
   if (e.type === 'member.delivered') return e.method + ' · ' + short(e.deliveryId)
   if (e.type === 'member.steered') return e.outcome
-  if (e.type === 'member.queued') return [e.trigger?.kind, e.trigger?.topic].filter(Boolean).join(' · ')
+  if (e.type === 'member.queued')
+    return [e.trigger?.kind, e.trigger?.source, e.trigger?.topic].filter(Boolean).join(' · ')
   if (e.operation) {
     const { zone, action, detail } = e.operation
     return [
@@ -430,13 +437,6 @@ function eventSummary(e) {
       .join(' · ')
   }
   if (e.type === 'user.input') return humanPreview(e)
-  if (e.loopId)
-    return [
-      e.from + ' → ' + e.to,
-      e.topic ?? 'direct',
-      e.repetitions + ' repetitions',
-      'depth ' + e.depth,
-    ].join(' · ')
   if (e.action) return '→ ' + e.role + ' · ' + e.action
   return e.topic ?? e.reason ?? short(e.deliveryId) ?? ''
 }
@@ -450,7 +450,7 @@ function humanPreview(e) {
 function actor(e, main) {
   if (e.type === 'user.input') return 'Human'
   if (e.type === 'leader.action') return main
-  return e.operation?.member ?? e.role ?? e.from ?? main
+  return e.operation?.member ?? e.role ?? e.receivers?.[0] ?? e.from ?? main
 }
 // @spec An unfinished phase ends at the last observation, even after the process exits.
 // @link docs/observation.md#阅读时间线
@@ -645,8 +645,10 @@ export function activityLanes({ participants, events, visible, who, start, end, 
     ['member.delivered', 'point'],
     ['member.delivery_failed', 'error'],
     ['member.reminder', 'heartbeat'],
-    ['loop.warning', 'loop'],
-    ['loop.stopped', 'loop'],
+    ['controller.failed', 'error'],
+    ['controller.triggered', 'point'],
+    ['system_message.expired', 'point'],
+    ['system_message.delivered', 'point'],
     ['member.faulted', 'error'],
   ])
   const intervals = busyIntervals.filter(
@@ -658,7 +660,14 @@ export function activityLanes({ participants, events, visible, who, start, end, 
   const points = []
   for (const e of events) {
     if (!visible(e)) continue
-    const marker = e.kind === 'progress' ? 'progress' : e.operation ? 'point' : markers.get(e.type)
+    const marker =
+      e.type === 'controller.triggered' && e.source === 'loop'
+        ? 'loop'
+        : e.kind === 'progress'
+          ? 'progress'
+          : e.operation
+            ? 'point'
+            : markers.get(e.type)
     if (!marker) continue
     const time = Date.parse(e.time)
     if (time < start || time > end) continue
@@ -797,7 +806,7 @@ function activityChart(
     ['point', 'Event'],
     ['progress', 'Progress report'],
     ['heartbeat', 'Reminder'],
-    ['loop', 'Loop guard'],
+    ['loop', 'Loop advisory'],
   ]
   const legend = el('div', 'row legend', ...phases.map(([cls, label]) => el('span', cls, label)))
   $('#activity .plot').replaceChildren(
@@ -854,9 +863,9 @@ function activityChart(
     const title =
       e.type === 'user.input'
         ? humanPreview(e)
-        : e.loopId
-          ? e.type + ' · ' + (e.topic ?? e.kind)
+        : e.systemId
+          ? e.type + ' · ' + e.source
           : (e.action ?? e.topic ?? e.reason ?? e.type)
-    interactive(dot, tick(time) + ' · ' + title, () => openTime(null, e.faultId ?? e.loopId ?? e.id))
+    interactive(dot, tick(time) + ' · ' + title, () => openTime(null, e.faultId ?? e.id))
   }
 }

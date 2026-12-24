@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { BoardMember } from '../board/index.js'
-import type { Message } from '../board/message.js'
-import type { Role } from '../loader/index.js'
-import type { Observation } from '../observation/events.js'
-import { Heartbeat, progressReminder, reviewReminder } from './heartbeat.js'
-import { ancestry, type Trace } from './loop-guard.js'
+import type { BoardMember } from '../../../board/index.js'
+import type { Message } from '../../../board/message.js'
+import type { Role } from '../../../loader/index.js'
+import type { Observation } from '../../../observation/events.js'
+import type { Envelope } from '../system.js'
 import {
   activity,
   block,
@@ -16,10 +15,15 @@ import {
   type MemberMetadata,
   type MemberBinding,
   type MemberStatus,
-} from './member.js'
-import { ExecutionUnconfirmed, type Client, type MemberObserver, type ClientFactory } from './client.js'
-import { MessageSource } from './source.js'
-import type { Host } from './index.js'
+} from '../../member.js'
+import {
+  ExecutionUnconfirmed,
+  type Client,
+  type MemberObserver,
+  type ClientFactory,
+} from '../../client.js'
+import { MessageSource } from '../source.js'
+import type { Host } from '../../index.js'
 
 export interface ControllerContext {
   host: Host
@@ -30,7 +34,7 @@ export interface ControllerContext {
   record(event: Observation, time?: string): void
   save(): void
   membership(
-    member: Controller,
+    member: MemberController,
     action: 'join' | 'deliver',
     time: string,
     detail?: { deliveryId: string; method: 'run' | 'steer'; postId?: string },
@@ -39,16 +43,17 @@ export interface ControllerContext {
   changed(): void
 }
 
-/** One serial inbox per identity. The host drives Main's turns. */
-export class Controller {
+// A Member Controller advances one member's work in FIFO order. The host drives Main's turns.
+export class MemberController {
   readonly member: Member
-  private readonly clock = new Heartbeat()
+  private reviewedAt?: string
+  private reminder?: Envelope
+  private reminderDeliveredAt?: number
   readonly source: MessageSource
   private readonly state: MemberStatus
   private client?: Client
   private draining = false
   private task?: string
-  private chain?: Trace
   private latestProgress?: string
   private latestMessage?: string
   private lastResult?: string
@@ -96,9 +101,6 @@ export class Controller {
   get role() {
     return this.member.spec.role
   }
-  get trace() {
-    return this.chain
-  }
   get joined() {
     return !!this.state.joinedAt
   }
@@ -112,6 +114,7 @@ export class Controller {
     return this.task
   }
   async close() {
+    this.expireReminder()
     try {
       await this.client?.close()
     } catch (error) {
@@ -145,20 +148,20 @@ export class Controller {
       lastProgressAt,
       lastReminderAt,
     })
-    if (this.ctx.review) this.clock.reviewedAt = now
+    if (this.ctx.review) this.reviewedAt = now
   }
   remember(post: Pick<Message, 'kind' | 'id'>) {
     if (post.kind === 'progress') this.latestProgress = post.id
     else this.latestMessage = post.id
   }
   onBoard(event: Extract<Observation, { type: `board.${string}` }>, time: string) {
-    if (event.type === 'board.read' && this.ctx.review && event.via !== 'read')
-      this.clock.reviewedAt = time
+    if (event.type === 'board.read' && this.ctx.review && event.via !== 'read') this.reviewedAt = time
     if (event.type !== 'board.published') return
     this.remember({ id: event.postId, kind: event.kind })
     if (event.kind === 'progress') {
       this.state.lastProgressAt = time
-      this.clock.pending = false
+      this.ctx.changed()
+      this.expireReminder()
     }
   }
   newSessionPrompt(input: string) {
@@ -181,6 +184,7 @@ export class Controller {
       delete this.state.backend
       delete this.state.model
     }
+    this.ctx.changed()
   }
   join(time: string) {
     if (this.joined) return false
@@ -190,37 +194,67 @@ export class Controller {
   }
   get reviewDue() {
     const { lastReminderAt } = this.state
-    return !!lastReminderAt && (!this.clock.reviewedAt || this.clock.reviewedAt < lastReminderAt)
+    return !!lastReminderAt && (!this.reviewedAt || this.reviewedAt < lastReminderAt)
+  }
+  observation() {
+    return {
+      ...this.snapshot(),
+      reviewedAt: this.reviewedAt,
+      reminderPending: !!this.reminder,
+      reminderDeliveredAt: this.reminderDeliveredAt,
+    }
+  }
+  system(envelope: Envelope) {
+    if (envelope.delivery === 'reminder') {
+      const time = new Date().toISOString()
+      this.state.lastReminderAt = time
+      this.ctx.save()
+      this.ctx.record({ type: 'member.reminder', role: this.id }, time)
+      if (!this.ctx.review) {
+        this.reminder = envelope
+        return
+      }
+    }
+    this.source.system(envelope)
+  }
+  private expireReminder() {
+    if (!this.reminder) return
+    const { source, message } = this.reminder
+    this.reminder = undefined
+    this.ctx.record({
+      type: 'system_message.expired',
+      role: this.id,
+      source,
+      systemId: message.systemId,
+    })
   }
   takeReminder() {
-    if (!this.state.busySince || this.faulted || !this.clock.pending) return
-    this.clock.pending = false
-    this.clock.deliveredAt = Date.now()
-    return progressReminder
+    if (!this.state.busySince || this.faulted || !this.reminder) return
+    const { source, message } = this.reminder
+    this.reminder = undefined
+    this.reminderDeliveredAt = Date.now()
+    this.ctx.record({
+      type: 'system_message.delivered',
+      role: this.id,
+      source,
+      systemId: message.systemId,
+    })
+    return JSON.stringify(message)
   }
-  heartbeat(now: number) {
-    const main = !!this.ctx.review
-    const since = main ? this.state.joinedAt : this.state.busySince
-    if (!since || this.faulted) return
-    const time = new Date(now).toISOString()
-    const { lastActivityAt, lastProgressAt, lastReminderAt } = this.state
+  checkActivity(now: number) {
+    const { busySince, lastActivityAt, conditions } = this.state
     if (
-      !main &&
-      lastActivityAt &&
-      now - Date.parse(lastActivityAt) >= 600_000 &&
-      this.state.conditions.some((c) => c.type === 'Responsive' && c.status === 'True')
-    ) {
-      condition(this.state, 'Responsive', 'Unknown', 'NoRecentActivity', time)
-      this.ctx.record({ type: 'member.silent', role: this.id }, time)
-      this.ctx.save()
-    }
-    if (!this.clock.due(since, now, main ? this.clock.reviewedAt : lastProgressAt, lastReminderAt))
+      !busySince ||
+      this.faulted ||
+      now - Math.max(Date.parse(busySince), Date.parse(lastActivityAt ?? busySince)) < 600_000
+    )
       return
-    this.state.lastReminderAt = time
+    if (conditions.some((c) => c.type === 'Responsive' && c.reason === 'NoRecentActivity')) return
+    const time = new Date(now).toISOString()
+    condition(this.state, 'Responsive', 'Unknown', 'NoRecentActivity', time)
+    this.ctx.record({ type: 'member.silent', role: this.id }, time)
     this.ctx.save()
-    this.ctx.record({ type: 'member.reminder', role: this.id }, time)
-    if (main) this.source.notice(reviewReminder, 'heartbeat')
-    else this.clock.pending = true
+    this.ctx.changed()
   }
 
   private syncQueue() {
@@ -238,7 +272,6 @@ export class Controller {
       if (this.stopped) return
       this.priorWork ||= !!this.state.busySince
       this.task = input.task
-      this.chain = input.trace
       this.failure = this.lastResult = undefined
       if (this.state.busySince) return
       const time = new Date().toISOString()
@@ -259,15 +292,13 @@ export class Controller {
       if (same && now - this.lastSample < 5000) return
       this.lastSample = now
       this.ctx.record({ type: 'member.activity', role: this.id, activity: value }, time)
+      this.ctx.changed()
       this.ctx.save()
     },
     onSteer: (input) => {
       if (this.stopped) return () => {}
-      const prior = this.chain
-      this.chain = ancestry([{ trace: prior }, input])
       return (outcome) => {
         if (this.stopped) return
-        if (outcome === 'declined') this.chain = prior
         this.ctx.record({ type: 'member.steered', role: this.id, deliveryId: input.deliveryId, outcome })
         if (outcome === 'unknown')
           this.ctx.notice(
@@ -294,6 +325,7 @@ export class Controller {
         const faultId = randomUUID()
         const { reason } = error
         this.state.fault = { id: faultId, reason, detectedAt: time }
+        this.expireReminder()
         block(this.state, reason, time)
         this.ctx.record({ type: 'member.faulted', role: this.id, faultId, reason }, time)
       }
@@ -307,8 +339,7 @@ export class Controller {
       if (this.stopped || !this.state.busySince) return
       this.priorWork = true
       this.task = undefined
-      this.chain = undefined
-      this.clock.pending = false
+      this.expireReminder()
       const time = new Date().toISOString()
       idle(this.state, time)
       this.ctx.record({ type: 'member.idle', role: this.id }, time)
@@ -325,7 +356,7 @@ export class Controller {
     const { playbook, signal } = this.ctx
     const queue = this.source.queue
     while (!this.stopped && queue.length) {
-      const { id: deliveryId, trigger, task, text: input, trace } = queue[0]!
+      const { id: deliveryId, trigger, task, text: input } = queue.head!
       const postId = 'postId' in trigger ? trigger.postId : undefined
       const method = trigger.kind === 'direct' && task && task === this.task ? 'steer' : 'run'
       const role = this.id
@@ -337,8 +368,7 @@ export class Controller {
           postId,
           task,
           input,
-          trace,
-          heartbeat: trigger.kind === 'heartbeat',
+          heartbeat: trigger.kind === 'system' && trigger.reminder,
           signal,
         })
       } catch (error) {
@@ -362,6 +392,17 @@ export class Controller {
       this.state.lastDeliveryAt = time
       this.join(time)
       this.ctx.record({ type: 'member.delivered', role, deliveryId, method }, time)
+      if (trigger.kind === 'system')
+        this.ctx.record(
+          {
+            type: 'system_message.delivered',
+            source: trigger.source,
+            systemId: trigger.systemId,
+            role,
+            deliveryId,
+          },
+          time,
+        )
       this.ctx.membership(this, 'deliver', time, { deliveryId, method, postId })
       this.ctx.host.log('delivered', role + ' ' + method + ' delivery=' + deliveryId)
     }

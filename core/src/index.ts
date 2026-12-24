@@ -32,7 +32,14 @@ export {
 } from './board/message.js'
 export type { BoardMember } from './board/index.js'
 export { PlaybookError } from './errors.js'
-export { Teamwork, BoardManager, resolveAddress, resolvePost } from './runtime/teamwork.js'
+export { BoardManager } from './runtime/board-manager.js'
+export type {
+  BoardController,
+  ControllerRegistration,
+  ReadonlyBoard,
+  Recommendation,
+} from './runtime/controllers/board/types.js'
+export { Teamwork, resolveAddress, resolvePost } from './runtime/teamwork.js'
 export { MemberManager } from './runtime/manager.js'
 export { BoardBinding, type Host } from './runtime/index.js'
 export { delegationDisabled } from './runtime/manager.js'
@@ -80,3 +87,4 @@ export {
   type BoardSnapshot,
   type BoardOperation,
 } from './board/store.js'
+export type { SystemMessage } from './runtime/controllers/system.js'

@@ -1,6 +1,8 @@
 import { activationEvent, type Observation, type PlaybookEvent } from '../observation/events.js'
-import type { Controller } from './controller.js'
+import type { MemberController } from './controllers/member/index.js'
 import type { ClientRegistry, MainClient } from './client.js'
+import { BoardManager } from './board-manager.js'
+import { BoardControllers } from './controllers/board/index.js'
 import { MemberManager, Roster } from './manager.js'
 import type { MessageInput } from '../board/message.js'
 import { PlaybookError } from '../errors.js'
@@ -34,6 +36,7 @@ export class BoardBinding {
   readonly board: Board
 
   private readonly roster: Roster
+  private readonly controllers: BoardControllers
   private get main() {
     return this.roster.main
   }
@@ -59,11 +62,28 @@ export class BoardBinding {
     private host: Host,
     scope?: BoardScope,
     directory = new MemberManager(),
+    private readonly boards = new BoardManager(),
   ) {
     if (goal !== undefined) required(goal, 'goal')
     const joinedAt = new Date().toISOString()
 
     this.store = new BoardStore(scope, playbook.name, this.id)
+    this.controllers = new BoardControllers(
+      boards.controllers(),
+      (published) => ({
+        name: playbook.name,
+        goals: this.board.goalSnapshot(),
+        members: this.roster.observations(),
+        messages: {
+          published,
+          list: (options) => this.store.list(options),
+          read: (id) => this.store.read(id),
+        },
+      }),
+      (envelope, receiver) => this.roster.get(receiver).system(envelope),
+      (event) => this.record(event),
+      (event, detail) => host.log(event, playbook.name + ' ' + detail),
+    )
     directory.register(playbook)
     this.roster = new Roster(
       directory,
@@ -71,6 +91,7 @@ export class BoardBinding {
       joinedAt,
       this.store,
       host,
+      this.controllers,
       (event, time) => this.record(event, time),
       () => this.store.save(this.roster.list()),
       (m, action, time, detail) => this.operation(m, 'members', action, detail, time),
@@ -111,6 +132,13 @@ export class BoardBinding {
             )
           }
         }
+        if (event.type === 'board.published' && event.input) {
+          this.controllers.change('message.published', {
+            message: event.input,
+            subscribers: Object.freeze([...event.subscribers]),
+          })
+        } else if (event.type === 'board.goal_added' || event.type === 'board.goal_completed')
+          this.controllers.change('goal.changed')
         this.record(event, time)
       },
     )
@@ -127,14 +155,24 @@ export class BoardBinding {
         } else this.board.addGoal('main', goal)
       }
     } catch (error) {
+      this.controllers.close()
       void this.roster.close()
       this.store.close()
       throw error
     }
-    this.roster.start()
+    boards.add(this)
+  }
+  tick() {
+    if (this.closed) return
+    try {
+      this.roster.checkActivity(Date.now())
+      this.controllers.tick()
+    } catch (error) {
+      this.host.log('board tick failed', this.playbook.name + ' ' + String(error))
+    }
   }
   private operation(
-    m: Controller,
+    m: MemberController,
     zone: BoardOperation['zone'],
     action: string,
     detail?: unknown,
@@ -184,7 +222,7 @@ export class BoardBinding {
   newSessionPrompt(id: string, input: string) {
     return this.roster.get(id).newSessionPrompt(input)
   }
-  private sessionTarget(m: Controller, backend: string) {
+  private sessionTarget(m: MemberController, backend: string) {
     const { harness, models } = m.member.spec.role.config
     const resolved = this.host.harnesses?.get(m.role.id)
     return {
@@ -326,8 +364,10 @@ export class BoardBinding {
   private closing?: Promise<void>
   close(reason = 'exit') {
     if (this.closing) return this.closing
-    this.record({ type: 'playbook.closed', reason })
+    this.boards.remove(this)
+    this.controllers.close()
     this.closing = this.roster.close()
+    this.record({ type: 'playbook.closed', reason })
     this.store.close()
     return this.closing
   }

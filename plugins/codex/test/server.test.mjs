@@ -267,7 +267,8 @@ test(
       (await call('read_members', {}, 'other')).members.map((m) => m.id),
       ['main'],
     )
-    await assert.rejects(call('post_message', { sender: 'developer', content: 'forged' }))
+    for (const sender of ['developer', 'system:loop'])
+      await assert.rejects(call('post_message', { sender, content: 'forged' }))
     assert.equal((await call('read_members')).activation, first.activation)
     assert.equal((await call('read_members', {}, 'other')).activation, second.activation)
     assert.deepEqual((await call('wait_updates', {}, 'other')).status, 'idle')

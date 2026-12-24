@@ -9,7 +9,10 @@ export interface MessageTrigger {
   by: string
   topic?: string
 }
-export type Trigger = MessageTrigger | { kind: 'heartbeat' | 'notice'; postIds: string[] }
+export type Trigger =
+  | MessageTrigger
+  | { kind: 'heartbeat' | 'notice'; postIds: string[] }
+  | { kind: 'system'; source: string; systemId: string; postIds: readonly string[]; reminder: boolean }
 
 export interface Participant extends RoleConfig {
   id: string
@@ -76,14 +79,26 @@ export type Observation =
     }
   | { type: 'member.completed' | 'member.failed'; role: string; detail?: string }
   | {
-      type: 'loop.warning' | 'loop.stopped'
-      loopId: string
-      from: string
-      to: string
-      topic?: string
-      postId: string
-      repetitions: number
-      depth: number
+      type: 'controller.triggered'
+      source: string
+      receivers: readonly string[]
+      systemId: string
+      postIds?: readonly string[]
+    }
+  | {
+      type: 'controller.suppressed'
+      source: string
+      receivers: readonly string[]
+      reason: string
+      postIds?: readonly string[]
+    }
+  | { type: 'controller.failed'; source: string; reason: string }
+  | {
+      type: 'system_message.delivered' | 'system_message.expired'
+      role: string
+      source: string
+      systemId: string
+      deliveryId?: string
     }
 
 export type PlaybookEvent = Observation & {

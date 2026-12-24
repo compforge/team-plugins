@@ -1,8 +1,8 @@
-# Member 如何持续工作
+# Member 如何按需参与协作
 
 在 [patch-review](../examples/patch-review/PLAYBOOK.md) 中，开发者发布补丁后可以结束本轮工作。评审者稍后发出修改意见，原开发者又能带着之前的上下文继续。这里需要同时解决两个问题。谁应该接手这条意见？如果成员正忙或已经休息，何时把工作交给它？
 
-[Board 的路由规则](board.md#消息路由)确定收件人。每个收件人的 Controller 逐条投递，Backend 安排实际处理时机。
+[Board 的路由规则](board.md#消息路由)确定收件人。每位成员的 Member Controller 逐条投递，Backend 安排实际处理时机。[Board Controller](board.md#board-controller) 观察整个团队的协作，向相关成员发送系统消息。
 
 ## Role 与 Member
 
@@ -39,33 +39,17 @@ stateDiagram-v2
 
 ## Member Controller
 
-每个 [Controller](../core/src/runtime/controller.ts) 维护一位成员的 FIFO、Client 和状态。Backend 可以跨多条消息持续忙碌，原生会话和轮次由插件管理。
+每个 [Member Controller](../core/src/runtime/controllers/member/index.ts) 维护一位成员的 FIFO、Client 和状态。Backend 可以跨多条消息持续忙碌，原生会话和轮次由插件管理。
 
 ### Source 与 Queue
 
-[MessageSource](../core/src/runtime/source.ts) 保存路由后的消息快照和触发原因，严格按入队顺序追加。时间戳相同或时钟回拨都不会改变顺序。共享消息的 `postId` 可以对应多个收件人，每次投递都有独立的 `deliveryId`。读取 Board 不改变队列。内部通知也经队列交付。
+[MessageSource](../core/src/runtime/controllers/source.ts) 保存路由后的消息快照和触发原因，严格按入队顺序追加。时间戳相同或时钟回拨都不会改变顺序。共享消息的 `postId` 可以对应多个收件人，每次投递都有独立的 `deliveryId`。读取 Board 不改变队列。内部通知也经队列交付。
 
 ### Reconcile
 
 Controller 只看队首。直接消息有非空 `task` 且命中插件报告的当前任务时调用 `client.steer`。其余输入，包括仅因订阅命中的消息，调用 `client.run`。Client 确认接收或报告投递失败后立即处理下一条。不同成员独立推进。
 
 例如开发者正在处理 `csv`，依次收到同任务直接纠正、另一个任务和订阅消息。Controller 依次调用 `steer`、`run`、`run`，无需等待开发者结束工作。插件负责原生补充输入、排队和明确拒绝后的处理。见 [Client 契约](harness.md#client-契约)。
-
-### Heartbeat
-
-每次打开 Board 启动一个计时器，每 30 秒检查一次。检查本身不调用模型。提醒间隔为 10 分钟。
-
-- 普通成员持续忙碌时，长时间未报告进展才需要提醒。通过 `kind: "progress"` 报告进度。读取 Board、连接保活不会推迟提醒。
-- 同一个待发提醒会合并。收到进展或成员空闲会清理待发提醒，延迟送达后重新计时。Codex 和 ACP 借下一次 Teamwork 工具响应带回提醒，DSH 可在下一步前交付。
-- 有成员正在工作或排队时，Main 长时间没有检查团队会收到复查提醒。查看成员、目标或列举和搜索消息算复查。普通聊天和等待不算。只有未完成目标时不会触发提醒。
-
-空闲或故障成员不会被计时器启动。事件 `member.reminder` 只能证明已产生提醒。
-
-### Loop Guard
-
-[Loop Guard](../core/src/runtime/loop-guard.ts) 沿消息继续触发的直接投递和订阅路径追踪发送者、主题与收件人。同一条边第 3 次出现时提醒 Leader，第 5 次出现或路径达到 20 跳时停止相应唤醒。补充输入继承原路径，取每条边的最大重复数和路径最大深度，避免把并行请求累加为循环。
-
-原消息仍可读取，其他收件人和独立任务继续。Leader 核对被拦截的消息和已产生的效果后，可以显式发起新工作。
 
 ## 状态与失败处理
 
@@ -91,10 +75,12 @@ Controller 只看队首。直接消息有非空 `task` 且命中插件报告的�
 
 ## MemberManager
 
-[MemberManager](../core/src/runtime/manager.ts) 在一个 Main Session 内按完整身份索引角色和 Controller。同文件中的 Roster 管理一个团队的本地地址、订阅、名额和提醒。各团队可以使用相同的岗位名称。关闭绑定时，Roster 取消执行并从目录移除相应 Controller。
+[MemberManager](../core/src/runtime/manager.ts) 在一个 Main Session 内按完整身份索引角色和 Controller。同文件中的 Roster 管理一个团队的本地地址、订阅和名额。各团队可以使用相同的岗位名称。关闭绑定时，Roster 取消执行并从目录移除相应 Controller。
 
 ## Leader 也是 Member
 
-每块 Board 的 `main` 有独立的 Controller，接收直接消息、订阅消息和内部通知。所有团队的 Leader Controller 通过同一个 [MainClient](harness.md#mainclient-与宿主通知) 串行向主会话投递。用户对话由宿主驱动。Leader 调用 `wait_updates` 等待所有团队的进展，等待期间各成员仍可独立运行和投递通知。
+Leader 以 `main` 的身份参与团队，和其他成员一样，可以直接收件、订阅主题、接收系统消息。例如在 [patch-review](../examples/patch-review/PLAYBOOK.md) 中，开发者和评审者可以直接往来。Leader 订阅 `reviews.approved`，收到通过通知后验收。如果双方反复往来，Leader 也可能提前收到[循环提醒](board.md#loopcontroller)，判断是否需要裁决。
+
+每块 Board 的 `main` 都有独立的 Member Controller。它们通过同一个 [MainClient](harness.md#mainclient-与宿主通知) 串行向主会话投递。Leader 可以用 `wait_updates` 等待各队进展。宿主决定何时启动主会话的下一轮，收到通知不保证立即开始处理。
 
 团队忙闲只统计委派工作。这样投递“团队已空闲”的通知不会再次触发空闲通知。Leader 要结合目标、成员结果和 Board 上的证据决定交付、补派、亲自补位或请求用户决策。

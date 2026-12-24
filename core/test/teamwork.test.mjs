@@ -973,54 +973,29 @@ test('progress is shared without wakeups, liveness and Board reads never replace
   assert.throws(() => run.sendMessage(id, { kind: 'progress', content: 'late' }), /busy member/)
 })
 
-test('the loop guard skips one automatic wakeup, retaining evidence and allowing new work', async (t) => {
-  t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+test('topic-only exchanges notify the Leader once without vetoing any wakeup', async (t) => {
+  let remaining = 24
   const { run, notices, events, calls } = await setup(t, (role) => {
-    run.sendMessage(role.id, {
-      topic: role.id === 'developer' ? 'changes.ready' : 'reviews.changes_requested',
-      content: 'check',
-    })
+    if (remaining-- > 0)
+      run.sendMessage(role.id, {
+        topic: role.id === 'developer' ? 'changes.ready' : 'reviews.changes_requested',
+        content: 'check',
+        task: 'review',
+      })
     return 'done'
   })
-  run.sendMessage('main', { content: 'begin', receivers: ['developer'] })
+  run.sendMessage('main', { receivers: ['developer'], content: 'begin' })
   await tick()
-  assert.equal(calls.length, 9)
-  assert.equal(events.filter((e) => e.type === 'loop.warning').length, 2)
-  assert.ok(notices.some((n) => n.includes('SUSPECTED_LOOP')))
-  const stopped = events.find((e) => e.type === 'loop.stopped')
-  assert.equal(stopped.repetitions, 5)
-  assert.equal(stopped.to, 'reviewer')
-  assert.equal(run.board.read('main', stopped.postId).kind, 'message')
-  assert.ok(notices.some((n) => n.includes(stopped.postId) && n.includes('skipped')))
+  assert.equal(calls.length, 25)
+  const alert = notices.map(JSON.parse).find((m) => m.sender === 'system:loop')
+  assert.equal(alert.kind, 'message')
+  assert.equal('source' in alert, false)
+  assert.equal(alert.task, 'review')
+  assert.equal(alert.references.length, 8)
+  assert.equal(run.board.read('main', alert.references[0]).content, 'check')
+  assert.equal(events.filter((e) => e.type === 'board.published').length, 25)
+  assert.equal(events.filter((e) => e.type === 'controller.triggered' && e.source === 'loop').length, 1)
+  assert.equal(events.filter((e) => e.type === 'controller.suppressed' && e.source === 'loop').length, 2)
+  assert.equal(events.filter((e) => e.type === 'controller.triggered' && e.source === 'idle').length, 1)
   assert.equal(run.busy, false)
-  t.mock.timers.tick(600_000)
-  assert.equal(run.mainReminderDue, false)
-  const fresh = run.sendMessage('main', { content: 'another task', receivers: ['reviewer'] })
-  await tick()
-  assert.ok(calls[9].input.includes(fresh.id))
-  assert.equal(calls.length, 18)
-  assert.equal(events.filter((e) => e.type === 'loop.stopped').length, 2)
-  assert.ok(!calls.some((c) => c.input.includes(stopped.postId)))
-})
-
-test('fan-in never sums sibling edges, and a path of 20 distinct hops stops', async (t) => {
-  const { LoopGuard, ancestry } = await import('../dist/runtime/loop-guard.js')
-  const events = []
-  const guard = new LoopGuard((action, loop) => events.push({ action, ...loop }))
-  let trace
-  for (let i = 1; i <= 20; i++) {
-    const next = () =>
-      guard.follow(trace, 'worker' + i, {
-        kind: 'subscription',
-        postId: 'p' + i,
-        by: 'worker' + (i - 1),
-        topic: 'next',
-      })
-    const peers = Array.from({ length: 6 }, () => ({ trace: next() }))
-    if (i === 20) break
-    trace = ancestry(peers)
-    assert.equal(trace.depth, i)
-    assert.equal(Math.max(...trace.counts.values()), 1)
-  }
-  assert.ok(events.length > 0 && events.every((e) => e.action === 'stopped' && e.depth === 20))
 })

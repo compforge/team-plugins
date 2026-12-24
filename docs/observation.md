@@ -50,7 +50,7 @@ teamwork board <session> --playbook patch-review --history --format json
 以开发者发了 `changes.ready`、评审者却没有动作为例，依次检查以下位置。
 
 1. 在 Board 核对 Playbook、主题拼写、直接收件人和任务标识。对照实际加载的 `watch` 配置。
-2. 检查名额、故障、循环保护和 Leader 通知。消息保留在 Board 时，某次唤醒仍可能被拦截。
+2. 检查名额、故障和 Leader 通知。[循环提醒](board.md#loopcontroller)只提供消息引用，正常投递继续。
 3. 通过 `member.queued` 的 `deliveryId` 查找 `member.delivered` 或 `member.delivery_failed`。方法字段显示 Controller 选择的 run 或 steer。
 4. 如有原生补充尝试，同一个 ID 能查到 `member.steered`。用成员地址和时间查看相邻活动。仅凭投递确认无法推断处理结果。
 
@@ -61,6 +61,12 @@ teamwork board <session> --playbook patch-review --history --format json
 **Activity** 每位成员一行。从 `member.busy` 开始，到 `member.idle` 或 `member.faulted` 结束。点击条形放大这段时间并查看该成员的事件。**Longest busy interval** 定位最长忙碌时段。多个成员可能同时工作。
 
 未结束的区间只延伸到所属绑定的最后一条记录。`member.activity` 是插件上报的活动样本，`member.silent` 表示最近缺少活动证据。**Progress report** 来自 Board 共享进展，**Reminder** 表示产生提醒。
+
+### 系统消息
+
+在 Timeline 按事件的 `source` 定位 Board Controller。例如，`source` 为 `loop` 的提醒在成员收到的消息中显示为 `sender: "system:loop"`。规则产生提醒时记录 `controller.triggered`，用 `systemId` 关联系统消息，`postIds` 可以回查触发告警的共享帖子。冷却或同轮已有告警时可见 `controller.suppressed`，规则异常记录为 `controller.failed`。未命中的时钟检查不产生告警事件。
+
+`system_message.delivered` 表示 Client 接收主动通知或插件取走成员提醒。成员已报告进展、结束工作或关闭绑定时，未取走的进展提醒记录为 `system_message.expired`。交付确认不代表 Agent 已采取行动。系统消息不计入共享帖子或直接委派次数。
 
 ### 委派与投递统计
 
