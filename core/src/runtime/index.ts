@@ -69,7 +69,7 @@ export class BoardBinding {
       host,
       (event, time) => this.record(event, time),
       () => this.store.save(this.roster.list()),
-      (m, action, time) => this.operation(m, 'members', action, undefined, time),
+      (m, action, time, detail) => this.operation(m, 'members', action, detail, time),
     )
     this.board = new Board(
       playbook,
@@ -107,12 +107,7 @@ export class BoardBinding {
             )
           }
         }
-        this.record(
-          event.type === 'board.read' || event.type === 'board.published'
-            ? { ...event, batchId: m.batchId }
-            : event,
-          time,
-        )
+        this.record(event, time)
       },
     )
     try {
@@ -256,21 +251,6 @@ export class BoardBinding {
   userInput(input?: string) {
     if (!this.closed) this.record({ type: 'user.input', input })
   }
-  received(role: string, batchId?: string) {
-    if (!this.closed) this.roster.find(role)?.received(batchId)
-  }
-  progress(id: string, batchId: string | undefined, text?: string) {
-    const member = this.roster.get(id)
-    if (member === this.main) {
-      if (batchId !== undefined) throw new Error('Main member has no dispatched batch')
-      return this.board.report(id, required(text, 'text'))
-    }
-    return member.report(
-      this.board,
-      batchId,
-      text === undefined ? undefined : { kind: 'progress', content: text },
-    )
-  }
   get closed() {
     return this.roster.closed
   }
@@ -284,8 +264,8 @@ export class BoardBinding {
    */
   sendMessage(id: string, input: MessageInput) {
     const sender = this.roster.get(id)
-    if (input.kind === 'progress' && sender !== this.main)
-      return sender.report(this.board, sender.batchId, input)!
+    if (input.kind === 'progress' && sender !== this.main && sender.member.status.phase !== 'running')
+      throw new Error('Progress requires a busy member')
     return this.board.publish(id, input, sender.activeTask)
   }
   readMessage(id: string, message: string) {

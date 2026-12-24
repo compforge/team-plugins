@@ -1,3 +1,4 @@
+import { ScriptedClients } from './clients.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
@@ -7,7 +8,6 @@ import { setImmediate as tick } from 'node:timers/promises'
 import {
   MainClient,
   loadPlaybook,
-  ClientRegistry,
   BoardBinding,
   journal,
   summarize,
@@ -66,10 +66,9 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   const log = journal('codex', 'session', 'full')
   const run = new BoardBinding(playbook, 'Goal', {
     observe: log.record,
-    clients: new ClientRegistry(({ spec: { role } }) => ({
+    clients: new ScriptedClients(({ spec: { role } }) => ({
       async close() {},
       async run() {
-        run.received(role.id)
         return 'done'
       },
     })),
@@ -97,13 +96,13 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   assert.equal(stats.playbook, 'patch-review')
   assert.equal(stats.closed, 'exit')
   assert.equal(stats.posts, 4)
-  assert.equal(stats.dispatches, 3)
-  assert.equal(stats.bySource.subscription, 1)
+  assert.equal(stats.deliveries.length, 4)
+  assert.equal(stats.bySource.subscription, 2)
   assert.equal(stats.delegation.assignments, 2)
   assert.equal(stats.delegation.subscriptions, 2)
   assert.equal(stats.queued, 0)
   assert.deepEqual(
-    stats.batches[1].triggers.map((t) => t.postId),
+    stats.deliveries.slice(1, 3).map((d) => d.trigger.postId),
     posts.map((p) => p.id),
   )
   assert.deepEqual(
@@ -124,7 +123,7 @@ test('live and recorded rosters follow actual membership across receipts and lat
   let turn = Promise.withResolvers()
   const run = new BoardBinding(playbook, 'Goal', {
     observe: (e) => events.push(e),
-    clients: new ClientRegistry(() => ({ async close() {}, run: () => turn.promise })),
+    clients: new ScriptedClients(() => ({ async close() {}, run: () => turn.promise })),
     main: new MainClient(() => {}),
     log() {},
   })
@@ -138,47 +137,21 @@ test('live and recorded rosters follow actual membership across receipts and lat
   const api = run.sendMessage('main', { content: 'test', receivers: ['developer@api'] }).receivers[0]
   run.sendMessage('main', { content: 'review', receivers: ['developer@ui'] }).receivers[0]
   await tick()
-  assert.deepEqual(
-    check().map((m) => [m.id, m.phase, m.current.phase, m.joinedAt]),
-    [
-      [api, 'running', 'dispatched', undefined],
-      ['developer@ui', 'running', 'dispatched', undefined],
-    ],
-  )
-  run.bound(api, 'test', 'first', 'selected')
-  assert.equal(summarize(events)[0].roles.find((r) => r.id === api).model, 'selected')
-  assert.equal('model' in run.board.members('main')[1], false)
-  const [joined] = check()
-  assert.equal(joined.id, api)
-  assert.equal(joined.role, 'developer')
-  assert.equal(joined.current.phase, 'dispatched')
-  assert.equal(joined.lastWakeAt, undefined)
-  t.mock.timers.tick(10)
-  run.received(api)
-  run.received('developer@ui')
-  const [apiMember, developer] = check()
-  assert.equal(developer.id, 'developer@ui')
-  assert.equal(developer.lastWakeAt, developer.joinedAt)
-  assert.equal(apiMember.current.phase, 'working')
-  assert.ok(apiMember.lastWakeAt > joined.joinedAt)
-  t.mock.timers.tick(10)
-  run.received(api)
+  const [first, second] = check()
+  assert.equal(first.phase, 'running')
+  assert.equal(first.joinedAt, first.lastDeliveryAt)
+  assert.equal(second.phase, 'running')
   turn.resolve('done')
   await tick()
-  const { current, ...prior } = apiMember
-  assert.deepEqual(check()[0], { ...prior, phase: 'idle', lastActiveAt: new Date().toISOString() })
+  assert.equal(check()[0].phase, 'idle')
+  t.mock.timers.tick(1000)
   turn = Promise.withResolvers()
-  run.sendMessage('main', { content: 'follow-up', receivers: ['developer@api'] }).receivers[0]
-  assert.equal(check()[0].phase, 'queued')
+  run.sendMessage('main', { receivers: [api], content: 'more' })
   await tick()
-  assert.equal(check()[0].lastWakeAt, apiMember.lastWakeAt)
-  run.received(api)
+  assert.ok(check()[0].lastDeliveryAt > first.lastDeliveryAt)
+  assert.equal(check()[0].joinedAt, first.joinedAt)
   turn.resolve('done')
   await tick()
-  const final = check()[0]
-  assert.equal(final.joinedAt, joined.joinedAt)
-  assert.ok(final.lastWakeAt > apiMember.lastWakeAt)
-  assert.equal(final.phase, 'idle')
   assert.deepEqual(run.board.members(api).slice(1), check())
 })
 
@@ -190,33 +163,62 @@ test('activity, published progress and reminders have independent clocks', async
   })
   t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   const events = []
+  let activity
   const turn = Promise.withResolvers()
   const run = new BoardBinding(playbook, 'Goal', {
     observe: (event) => events.push(event),
-    clients: new ClientRegistry(() => ({ async close() {}, run: () => turn.promise })),
+    clients: new ScriptedClients(() => ({
+      async close() {},
+      run: (input) => {
+        activity = input.activity
+        return turn.promise
+      },
+    })),
     main: new MainClient(() => {}),
     log() {},
   })
   t.after(() => run.close())
   const id = run.sendMessage('main', { content: 'test', receivers: ['developer@api'] }).receivers[0]
   await tick()
-  run.received(id)
-  const batch = run.status().members[1].current.batchId
-  const report = run.progress(id, batch, 'Running tests')
+  const report = run.sendMessage(id, { kind: 'progress', content: 'Running tests' })
   t.mock.timers.tick(1000)
-  run.progress(id, batch)
+  activity('tool', 'read')
   const signal = new Date().toISOString()
-  t.mock.timers.tick(600_000)
+  const state = () => run.status().members[1]
+  const responsive = () => state().conditions.find((c) => c.type === 'Responsive')
+  const initial = responsive()
+  assert.equal(initial.status, 'True')
+  assert.equal(initial.lastTransitionTime, signal)
+  assert.ok(state().busySince)
+  t.mock.timers.tick(1000)
+  activity('tool', 'read')
+  assert.equal(state().activity.startedAt, signal)
+  assert.equal(state().lastActivityAt, new Date().toISOString())
+  assert.deepEqual(responsive(), initial)
+  assert.equal(events.filter((e) => e.type === 'member.activity').length, 1)
+  t.mock.timers.tick(630_000)
+  assert.equal(responsive().status, 'Unknown')
+  assert.equal(responsive().reason, 'NoRecentActivity')
+  assert.equal(state().phase, 'running')
   const [stats] = summarize(events)
   assert.equal(stats.posts, 2)
-  assert.equal(stats.dispatches, 1)
-  assert.equal(stats.roster[1].lastActiveAt, signal)
+  assert.equal(stats.deliveries.length, 1)
+  assert.equal(stats.roster[1].lastActivityAt, signal)
   assert.equal(stats.roster[1].latestProgress, 'Running tests')
   assert.equal(stats.roster[1].lastProgressAt, report.createdAt)
-  assert.ok(stats.roster[1].lastHeartbeatAt > signal)
-  assert.equal(stats.roster[0].lastHeartbeatAt, stats.roster[1].lastHeartbeatAt)
+  assert.ok(stats.roster[1].lastReminderAt > signal)
+  assert.equal(stats.roster[0].lastReminderAt, stats.roster[1].lastReminderAt)
+  assert.deepEqual(stats.roster[1].conditions, state().conditions)
+  activity('model')
+  assert.equal(responsive().status, 'True')
+  assert.equal(state().activity.kind, 'model')
+  assert.equal(state().lastProgressAt, report.createdAt)
   turn.resolve('done')
   await tick()
+  assert.equal(state().activity, undefined)
+  assert.equal(state().busySince, undefined)
+  assert.equal(responsive().reason, 'Idle')
+  assert.deepEqual(state().conditions, summarize(events)[0].roster[1].conditions)
 })
 
 test('delegation counts pending work without counting heartbeat reminders', () => {
@@ -224,12 +226,12 @@ test('delegation counts pending work without counting heartbeat reminders', () =
     [
       {
         type: 'member.queued',
-        queueId: 'q',
+        deliveryId: 'q',
         trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
       },
       {
         type: 'member.queued',
-        queueId: 'a',
+        deliveryId: 'a',
         trigger: { kind: 'heartbeat', postIds: ['request'] },
         activationId: 'second',
       },
@@ -261,13 +263,13 @@ test('goal history replays creation times and completion without disclosing omit
       full.record(e)
       metadata.record(e)
     },
-    clients: new ClientRegistry(() => ({ async close() {}, run: async () => 'done' })),
+    clients: new ScriptedClients(() => ({ async close() {}, run: async () => 'done' })),
     main: new MainClient(() => {}),
     log() {},
   })
   const entry = run.board.addGoal('main', 'updated goal')
   run.board.completeGoal('main', run.board.goals('main')[0])
-  const post = run.progress('main', undefined, 'shared progress')
+  const post = run.sendMessage('main', { kind: 'progress', content: 'shared progress' })
   run.close()
   await Promise.all([full.flush(), metadata.flush()])
   const { events } = await readEvents('codex', 'full')
@@ -288,7 +290,7 @@ test('goal history replays creation times and completion without disclosing omit
   assert.equal(summary.posts, 1)
   assert.equal(summary.roster[0].latestProgress, undefined)
   assert.equal(summary.roster[0].lastProgressAt, post.createdAt)
-  assert.equal(summary.dispatches, 0)
+  assert.equal(summary.deliveries.length, 0)
   assert.deepEqual(summarize([events[0]])[0].goals, [])
 })
 
@@ -385,7 +387,7 @@ test('recording is private, tolerates an incomplete UTF-8 tail and isolates sess
   await assert.rejects(readEvents('codex', '../other'), /Invalid session/)
 })
 
-test('an unavailable observer cannot stop a member or hide a failed batch', async (t) => {
+test('an unavailable observer cannot stop a member or hide a failed message', async (t) => {
   await fixture(t)
   const playbook = await loadPlaybook({
     source: 'project',
@@ -398,7 +400,7 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
       if (e.type === 'member.queued') throw new Error('write failed')
       events.push(e)
     },
-    clients: new ClientRegistry(() => ({
+    clients: new ScriptedClients(() => ({
       async close() {},
       async run() {
         throw new Error('member failed')
@@ -411,7 +413,6 @@ test('an unavailable observer cannot stop a member or hide a failed batch', asyn
   await tick()
   run.close()
   const [stats] = summarize(events)
-  assert.equal(stats.batches[0].outcome, 'failed')
-  assert.equal(stats.bySource.unknown, 1)
+  assert.equal(stats.roles.find((r) => r.id === 'developer').failed, 1)
   assert.match(run.status().members[1].failure, /member failed/)
 })

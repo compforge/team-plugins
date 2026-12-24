@@ -1,10 +1,11 @@
+import { ClientRegistry } from '../dist/index.js'
+import { ScriptedClients } from './clients.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
   MainClient,
   loadPlaybook,
-  ClientRegistry,
   BoardBinding,
   guidance,
   summarize,
@@ -22,12 +23,11 @@ async function team(t, work = async () => 'ok', configure = () => {}, steer) {
     notices = [],
     events = []
   const run = new BoardBinding(playbook, 'ship', {
-    clients: new ClientRegistry(({ metadata: { id } }) => ({
+    clients: new ScriptedClients(({ metadata: { id } }) => ({
       async close() {},
       steer,
       async run({ input }) {
         calls.push({ id, input })
-        run.received(id)
         return work(id, input)
       },
     })),
@@ -120,9 +120,10 @@ test('busy members keep every new message despite a concurrent read, then return
   assert.equal(calls.length, 1)
   gate.resolve('done')
   await tick()
-  assert.equal(calls.length, 2)
-  assert.ok(calls[0].input.includes(first.id))
-  for (const m of [second, third]) assert.ok(calls[1].input.includes(m.id))
+  assert.deepEqual(
+    calls.map((c) => JSON.parse(c.input)),
+    [first, second, third],
+  )
   assert.equal(run.board.members('main')[1].phase, 'idle')
 })
 
@@ -179,9 +180,12 @@ test('a peer can staff a role directly, but cannot expand it or partially reserv
   assert.equal(run.status().members.length, 3)
   assert.deepEqual(
     calls.map((c) => c.id),
-    [author, 'reviewer'],
+    [author, 'reviewer', 'reviewer'],
   )
-  assert.deepEqual(calls[1].input.split('\n').map(JSON.parse), [first, next])
+  assert.deepEqual(
+    calls.slice(1).map((c) => JSON.parse(c.input)),
+    [first, next],
+  )
   assert.throws(() => ask('reviewer@extra'), /UNKNOWN_MEMBER/)
 })
 
@@ -243,56 +247,65 @@ test('heartbeat never wakes idle members merely because they skipped read_messag
   assert.equal(calls.length, 3)
 })
 
-test('only direct messages with a matching task enter an active batch, even with multiple tasks', async (t) => {
+test('FIFO waits for admission only, even while a backend stays busy', async (t) => {
+  const playbook = await loadPlaybook({
+    name: 'patch-review',
+    source: 'project',
+    directory: 'examples/patch-review',
+  })
+  const calls = [],
+    events = []
   const gate = Promise.withResolvers()
-  const steered = []
-  const { run, calls, events } = await team(
-    t,
-    () => gate.promise,
-    undefined,
-    async (input) => {
-      steered.push(JSON.parse(input))
-      return true
-    },
-  )
-  const direct = (task, content, topic) =>
-    run.sendMessage('main', { receivers: ['reviewer'], content, task, topic })
+  const run = new BoardBinding(playbook, 'Goal', {
+    main: new MainClient(() => {}),
+    log() {},
+    observe: (e) => events.push(e),
+    clients: new ClientRegistry((member, observer) => ({
+      async close() {},
+      async run(input) {
+        calls.push(['run', JSON.parse(input.input)])
+        if (calls.length === 1) {
+          observer.onBusy(input)
+          await gate.promise
+        }
+      },
+      async steer(input) {
+        calls.push(['steer', JSON.parse(input.input)])
+      },
+    })),
+  })
+  t.after(() => run.close())
+  const direct = (task, content) => run.sendMessage('main', { task, content, receivers: ['reviewer'] })
   const a = direct('a', 'first')
-  const b = direct('b', 'second')
-  await tick()
-  const current = run.status().members[1].current.batchId
-  const update = direct('a', 'correct\n' + '图'.repeat(10000), 'changes.ready')
-  const other = direct('other', 'other')
+  const update = direct('a', 'correction')
+  const other = direct('b', 'another task')
   const watch = run.sendMessage('main', { topic: 'changes.ready', task: 'a', content: 'watch only' })
   const missing = direct(undefined, 'no task')
-  const more = direct('b', 'second update')
+  const more = direct('a', 'more')
   await tick()
-  assert.deepEqual(steered, [update, more])
-  assert.equal(run.status().members[1].pending, 3)
-  assert.deepEqual(
-    events.filter((e) => e.type === 'member.steered').map((e) => e.batchId),
-    [current, current],
-  )
-  assert.equal(calls.length, 1)
-  gate.resolve('ok')
+  assert.deepEqual(calls, [['run', a]])
+  assert.equal(run.status().members[1].pending, 6)
+  gate.resolve()
   await tick()
-  assert.deepEqual(
-    calls.map((c) => c.input.split('\n').map(JSON.parse)),
-    [
-      [a, b],
-      [other, watch, missing],
-    ],
-  )
+  assert.deepEqual(calls, [
+    ['run', a],
+    ['steer', update],
+    ['run', other],
+    ['run', watch],
+    ['run', missing],
+    ['steer', more],
+  ])
   const [stats] = summarize(events)
-  assert.equal(stats.batches.length, 2)
   assert.deepEqual(
-    stats.batches[0].triggers.map((t) => t.postId),
-    [a.id, b.id, update.id, more.id],
+    stats.deliveries.map((d) => d.trigger.postId),
+    calls.map(([, m]) => m.id),
   )
-  assert.equal(stats.roles.find((r) => r.id === 'reviewer').queued, 0)
+  assert.equal(stats.busyIntervals.length, 1)
+  assert.equal(run.status().members[1].pending, 0)
+  assert.equal(run.busy, true)
 })
 
-test('queue consumption orders Board messages by createdAt before dispatch', async (t) => {
+test('queue consumption preserves arrival order across clock changes', async (t) => {
   const now = Date.now()
   t.mock.timers.enable({ apis: ['Date'], now })
   const { run, calls } = await team(t)
@@ -305,7 +318,10 @@ test('queue consumption orders Board messages by createdAt before dispatch', asy
     earlier.content = 'modified by caller'
   }, TypeError)
   await tick()
-  assert.deepEqual(calls[0].input.split('\n').map(JSON.parse), [snapshot, later])
+  assert.deepEqual(
+    calls.map((c) => JSON.parse(c.input)),
+    [later, snapshot],
+  )
 })
 
 test('single timestamp keeps queue order across a pending offer, declined task and unrelated work', async (t) => {
@@ -324,32 +340,27 @@ test('single timestamp keeps queue order across a pending offer, declined task a
     },
   )
   const direct = (task, content) => run.sendMessage('main', { receivers: ['developer'], task, content })
-  direct('a', 'first')
-  direct('b', 'second')
+  const a = direct('a', 'first')
   await tick()
-  const unrelated = direct('c', 'new task')
   const first = direct('a', 'first correction')
-  await tick()
+  const unrelated = direct('c', 'new task')
   const second = direct('a', 'second correction')
-  const other = direct('b', 'independent correction')
-  assert.equal(first.createdAt, other.createdAt)
+  assert.equal(first.createdAt, second.createdAt)
   await tick()
   assert.deepEqual(attempts, [first])
+  assert.equal(run.status().members[1].pending, 0)
   offer.resolve(false)
   await tick()
-  assert.deepEqual(attempts, [first, other])
-  direct('a', 'third correction')
-  await tick()
-  assert.deepEqual(attempts, [first, other])
+  assert.deepEqual(attempts, [first])
   work.resolve('ok')
   await tick()
-  assert.equal(calls.length, 2)
-  const followup = calls[1].input.split('\n').map(JSON.parse)
-  assert.deepEqual(followup.slice(0, 3), [unrelated, first, second])
-  assert.equal(followup[3].content, 'third correction')
+  assert.deepEqual(
+    calls.map((c) => JSON.parse(c.input)),
+    [a, first, unrelated, second],
+  )
 })
 
-test('steered replies keep loop ancestry within the same pair of running batches', async (t) => {
+test('steered replies keep loop ancestry between two busy members', async (t) => {
   const work = Promise.withResolvers()
   const { run, calls, events } = await team(
     t,
@@ -431,16 +442,16 @@ for (const outcome of ['accepted', 'declined', 'unknown', 'unconfirmed']) {
     if (outcome === 'unknown' || outcome === 'unconfirmed') offer.reject(Error('sensitive'))
     else offer.resolve(outcome === 'accepted')
     await tick()
-    assert.equal(attempts, 1)
+    assert.equal(attempts, outcome === 'declined' ? 2 : 1)
     if (outcome === 'unconfirmed') {
       assert.equal(run.status().members[1].phase, 'faulted')
-      assert.equal(run.status().members[1].pending, 1)
+      assert.equal(run.status().members[1].pending, 0)
+      assert.ok(notices.some((n) => n.includes(second.id)))
       assert.equal(calls.length, 1)
       return
     }
-    assert.equal(calls.length, 2)
     assert.deepEqual(
-      calls[1].input.split('\n').map(JSON.parse),
+      calls.slice(1).map((c) => JSON.parse(c.input)),
       outcome === 'declined' ? [first, second] : [second],
     )
     if (outcome === 'unknown') {
@@ -555,7 +566,7 @@ test('message kinds describe shared content and answers reference a stored messa
     )
 })
 
-test('one member reuses a client across batches and closes it once', async (t) => {
+test('one member reuses a client across messages and closes it once', async (t) => {
   const playbook = await loadPlaybook({
     name: 'patch-review',
     source: 'project',
@@ -568,7 +579,7 @@ test('one member reuses a client across batches and closes it once', async (t) =
   const executions = []
   const closed = []
   const release = Promise.withResolvers()
-  const clients = new ClientRegistry(() => ({
+  const clients = new ScriptedClients(() => ({
     async close() {},
     run: async () => {
       executions.push('native')
@@ -584,8 +595,7 @@ test('one member reuses a client across batches and closes it once', async (t) =
       },
       async run(turn) {
         turns.push(turn)
-        executions.push(turn.batchId)
-        run.received(member.metadata.id, turn.batchId)
+        executions.push(turn.deliveryId)
         if (turn === turns[0]) await gate.promise
         return 'ok'
       },
@@ -618,11 +628,11 @@ test('one member reuses a client across batches and closes it once', async (t) =
   assert.ok(a.signal instanceof AbortSignal)
   assert.equal(b.signal.aborted, false)
   assert.ok(!('member' in a))
-  assert.notEqual(a.batchId, b.batchId)
+  assert.notEqual(a.deliveryId, b.deliveryId)
   assert.ok(b.input.includes(second.id))
   run.sendMessage('main', { receivers: ['reviewer'], content: 'review' })
   await tick()
-  assert.deepEqual(executions, [a.batchId, b.batchId, 'native'])
+  assert.deepEqual(executions, [a.deliveryId, b.deliveryId, 'native'])
   assert.equal(run.busy, false)
   assert.deepEqual(closed, [])
   const closing = run.close()
@@ -641,7 +651,7 @@ test('exit aborts each live client before closing it and isolates cleanup failur
   })
   const closed = []
   const failures = []
-  const clients = new ClientRegistry(({ metadata: { id } }) => {
+  const clients = new ScriptedClients(({ metadata: { id } }) => {
     const work = Promise.withResolvers()
     let signal
     return {
@@ -760,7 +770,7 @@ test('a member can discover a watched topic before assignment and then address t
   )
 })
 
-test('late receipts cannot move the next execution to working', async (t) => {
+test('late plugin activity cannot overwrite a new input', async (t) => {
   const p = await loadPlaybook({
     name: 'patch-review',
     source: 'project',
@@ -770,7 +780,7 @@ test('late receipts cannot move the next execution to working', async (t) => {
   const run = new BoardBinding(p, 'receipts', {
     log() {},
     main: new MainClient(() => {}),
-    clients: new ClientRegistry((member) => ({
+    clients: new ScriptedClients((member) => ({
       async close() {},
       run(input) {
         const gate = Promise.withResolvers()
@@ -788,12 +798,11 @@ test('late receipts cannot move the next execution to working', async (t) => {
   turns[0].gate.resolve('done')
   await tick()
   const { member, input, gate } = turns[1]
-  run.received('developer', turns[0].input.batchId)
-  assert.equal(member.status.current.phase, 'dispatched')
-  assert.equal(member.status.joinedAt, undefined)
-  run.received('developer', input.batchId)
+  turns[0].input.activity('tool', 'late')
+  assert.equal(member.status.activity, undefined)
+  input.activity('tool', 'read')
   const snapshot = member.status
-  assert.equal(snapshot.current.phase, 'working')
+  assert.equal(snapshot.activity.name, 'read')
   assert.equal(snapshot.phase, 'running')
   gate.resolve('done')
   await tick()

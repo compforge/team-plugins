@@ -1,5 +1,6 @@
 import test from 'node:test'
 import { execSync } from 'node:child_process'
+import { CodexClient } from '../dist/client.js'
 import { CodexMainClient } from '../dist/main.js'
 import { summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
@@ -19,6 +20,53 @@ import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 
+test('Codex counts quiet checks, ignoring sleep and activity from other turns', async (t) => {
+  const updates = []
+  const started = Promise.withResolvers()
+  const run = { role: () => ({ config: {} }), released: t.mock.fn() }
+  const client = new CodexClient({ run, id: 'developer' }, '/project')
+  // Exercise the driver with a bound App Server and manually advance its periodic checks.
+  client.threadId = 'thread'
+  client.server = {
+    async request(method) {
+      if (method === 'mcpServerStatus/list') return { data: [] }
+      if (method === 'turn/start') return { turn: { id: 'turn', status: 'inProgress' } }
+      assert.equal(method, 'turn/interrupt')
+    },
+    async close() {},
+  }
+  let check
+  t.mock.method(globalThis, 'setInterval', (callback, ms) => {
+    assert.equal(ms, 30_000)
+    check = callback
+  })
+  t.mock.timers.enable({ apis: ['Date'] })
+  const result = client.run({
+    input: 'work',
+    signal: new AbortController().signal,
+    ready: started.resolve,
+    activity: (...args) => updates.push(args),
+  })
+  await started.promise
+  const event = { threadId: 'thread', turnId: 'turn' }
+  t.mock.timers.tick(8 * 3600_000)
+  check()
+  client.receive('item/started', { ...event, item: { type: 'commandExecution', command: 'private' } })
+  for (let i = 0; i < 59; i++) check()
+  client.receive('item/agentMessage/delta', { ...event, delta: 'private' })
+  for (let i = 0; i < 59; i++) check()
+  client.receive('item/started', { ...event, turnId: 'other', item: { type: 'webSearch' } })
+  client.receive('item/agentMessage/delta', { ...event, threadId: 'other' })
+  assert.deepEqual(updates, [
+    ['tool', 'commandExecution'],
+    ['model', undefined],
+  ])
+  await Promise.resolve()
+  assert.equal(run.released.mock.callCount(), 0)
+  check()
+  await assert.rejects(result, { reason: 'stalled' })
+})
+
 test('Main keeps only the latest due heartbeat per team and drains before idle', async () => {
   const due = new Set(['a', 'b'])
   const main = new CodexMainClient((name) => due.has(name))
@@ -28,7 +76,7 @@ test('Main keeps only the latest due heartbeat per team and drains before idle',
     ['b', 'obsolete'],
     ['a', 'latest'],
   ])
-    await main.run({ playbook, input, signal, heartbeat: true, batchId: input })
+    await main.run({ playbook, input, signal, heartbeat: true, deliveryId: input })
   due.delete('b')
   const check = { seconds: 0, signal, busy: () => true }
   assert.deepEqual(await main.wait(check), {
@@ -36,7 +84,7 @@ test('Main keeps only the latest due heartbeat per team and drains before idle',
     notices: [{ playbook: 'a', text: 'latest' }],
   })
   assert.deepEqual(await main.wait(check), { status: 'timeout' })
-  await main.run({ playbook: 'a', input: 'complete', signal, heartbeat: false, batchId: 'done' })
+  await main.run({ playbook: 'a', input: 'complete', signal, heartbeat: false, deliveryId: 'done' })
   assert.deepEqual(await main.wait({ ...check, busy: () => false }), {
     status: 'updated',
     notices: [{ playbook: 'a', text: 'complete' }],
@@ -255,7 +303,7 @@ for (const correction of ['use UTC', 'decline', 'uncertain', 'missing outcome'])
         .trim()
         .split('\n')
         .map(JSON.parse)
-      assert.equal(events.filter((e) => e.type === 'member.dispatched' && e.role !== 'main').length, 1)
+      assert.equal(events.filter((e) => e.type === 'member.delivered' && e.role !== 'main').length, 2)
       assert.equal(
         events.find((e) => e.type === 'member.steered')?.outcome,
         correction === 'use UTC' ? 'accepted' : 'unknown',
@@ -521,7 +569,7 @@ test(
 )
 
 test(
-  'After a failed ACP turn only a new batch reconnects to the original session',
+  'After a failed ACP turn only a new message reconnects to the original session',
   { timeout: 20000 },
   async (t) => {
     const { call, initialGoal } = await connect(t, 'leader', true)
@@ -542,7 +590,7 @@ test(
     const after = (await call('read_members')).members
     assert.equal(after.length, 2)
     assert.equal(after[1].joinedAt, before[1].joinedAt)
-    assert.ok(after[1].lastWakeAt > before[1].lastWakeAt)
+    assert.ok(after[1].lastDeliveryAt > before[1].lastDeliveryAt)
     await call.close()
   },
 )
@@ -615,7 +663,7 @@ test('human text stays in the active local journal, including idle follow-ups', 
   )
   const [run] = summarize(events)
   assert.equal(run.coordination.inputs, 4)
-  assert.equal(run.dispatches, 0)
+  assert.equal(run.deliveries.length, 0)
   assert.equal(run.posts, 0)
 })
 
@@ -812,7 +860,7 @@ async function appFixture(t, models = ['new', 'example', 'fast']) {
     call('post_message', { receivers: ['developer@api'], task: 'verify', content })
   async function received() {
     for (let i = 0; i < 100; i++) {
-      if ((await call('read_members')).members[1]?.current?.receivedAt) return
+      if ((await call('read_members')).members[1]?.activity?.kind === 'tool') return
       await new Promise((r) => setTimeout(r, 20))
     }
     assert.fail('Member did not receive work')
@@ -996,12 +1044,13 @@ test('named members in one role run concurrently and retain separate threads', a
   const receivers = ['developer@api', 'developer@ui']
   await call('post_message', { receivers, content: 'hold', task: 'parallel' })
   for (let i = 0; i < 100; i++) {
-    const active = (await call('read_members')).members.filter((m) => m.current?.receivedAt)
+    const active = (await call('read_members')).members.filter((m) => m.phase === 'running')
     if (active.length === 2) break
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
-  const before = (await call('read_members')).members.filter((m) => m.current?.receivedAt)
+  const before = (await call('read_members')).members.filter((m) => m.phase === 'running')
   assert.equal(before.length, 2)
+  assert.ok(before.every((m) => m.busySince && m.pending === 0))
   await call('post_message', { receivers, task: 'parallel', content: 'steer' })
   await drain(call)
   await call('post_message', { receivers, content: 'check' })

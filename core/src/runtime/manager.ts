@@ -70,7 +70,7 @@ export class Roster implements MessageRouter {
     this.context = {
       host,
       playbook: playbook.name,
-      createClient: (member) => host.clients.create(member),
+      createClient: (member, observer) => host.clients.create(member, observer),
       signal: this.signal,
       record,
       save,
@@ -195,11 +195,12 @@ export class Roster implements MessageRouter {
     const sender = this.get(post.sender)
     const trace = this.loops.follow(sender === this.main ? undefined : sender.trace, id, trigger)
     if (!trace) return
-    recipient.source.receive(post, trigger, trace)
-    if (recipient === this.main) {
-      const blocked = roles.filter((role) => role !== this.playbook.leader.id)
-      if (blocked.length) this.notice(`Matching roles: ${roles.join(', ')}. ${this.quota(blocked)}`)
-    }
+    const blocked =
+      recipient === this.main ? roles.filter((role) => role !== this.playbook.leader.id) : []
+    const note = blocked.length
+      ? `Matching roles: ${roles.join(', ')}. ${this.quota(blocked)}`
+      : undefined
+    recipient.source.receive(post, trigger, trace, note)
   }
   get mainReminderDue() {
     return !this.closed && this.main.reviewDue && this.busy
@@ -292,14 +293,18 @@ export class Roster implements MessageRouter {
       )
     assigned.push(id)
     this.assigned.set(role, assigned)
-    this.register(new Controller(member, role, this.context))
-    this.record({
-      type: 'member.created',
-      role: id,
-      name,
-      definition: role.id,
-      first: assigned.length === 1,
-    })
+    const time = new Date().toISOString()
+    this.register(new Controller(member, role, this.context, undefined, time))
+    this.record(
+      {
+        type: 'member.created',
+        role: id,
+        name,
+        definition: role.id,
+        first: assigned.length === 1,
+      },
+      time,
+    )
     return id
   }
   /** @spec A bare role selects its task owner or default member. Only Main can add a named peer.

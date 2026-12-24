@@ -70,7 +70,13 @@ for await (const frame of createInterface({ input: process.stdin })) {
       send({ method: 'turn/started', params: { threadId, turn } })
       const input = params.input[0].text
       if (input.includes('"content":"disconnect"')) process.exit(1)
-      if (input.includes('"content":"hold"')) break
+      if (input.includes('"content":"hold"')) {
+        send({
+          method: 'item/started',
+          params: { threadId, turnId, item: { type: 'commandExecution', command: 'private' } },
+        })
+        break
+      }
       if (input.includes('"content":"fail"')) {
         finish('failed')
         break

@@ -21,7 +21,7 @@ export function totals(row) {
 const operationTypes = {
   join: 'member.joined',
   resume: 'board.resumed',
-  wake: 'member.received',
+  deliver: 'member.delivered',
   add: 'board.goal_added',
   complete: 'board.goal_completed',
   publish: 'board.published',
@@ -31,7 +31,7 @@ const operationTypes = {
 }
 
 // @spec Keep one timeline entry for a Board operation also captured by the optional event journal.
-// @case id=two-reads,desc=two identical reads within a millisecond,expect=two entries with their original batch IDs
+// @case id=two-reads,desc=two identical reads within a millisecond,expect=two entries with their original event IDs
 // @link docs/observation.md#阅读时间线
 function timelineEvents(events, board) {
   if (!board) return events
@@ -48,6 +48,7 @@ function timelineEvents(events, board) {
       time: op.time,
       type,
       role: op.member,
+      ...(op.action === 'deliver' && { deliveryId: op.detail.deliveryId, method: op.detail.method }),
       ...(type === 'board.read' && {
         via: op.zone === 'messages' ? op.action : op.zone,
         postIds: op.detail?.postIds ?? [],
@@ -65,28 +66,29 @@ function timelineEvents(events, board) {
 }
 
 // IDs for durable messages belong to a Board. Journal-only references remain local to the run.
-function linkPosts(events, batches, saved) {
+function linkPosts(events, deliveries, saved) {
   const posts = new Map()
   const key = (e, id) => (saved.has(id) ? id : e.activationId + '/' + id)
   for (const e of events) {
-    if (e.type === 'board.published') posts.set(key(e, e.postId), { ...e, readers: [], batches: [] })
+    if (e.type === 'board.published') posts.set(key(e, e.postId), { ...e, readers: [], deliveries: [] })
     if (e.type === 'board.read')
       for (const id of e.postIds) {
         const p = posts.get(key(e, id))
         if (p && !p.readers.includes(e.role)) p.readers.push(e.role)
       }
   }
-  for (const b of batches)
-    for (const t of b.triggers)
-      if (t.kind === 'subscription' || t.kind === 'direct')
-        posts.get(key(b, t.postId))?.batches.push({ role: b.role, batchId: b.batchId })
+  for (const b of deliveries) {
+    const t = b.trigger
+    if (t.kind === 'subscription' || t.kind === 'direct')
+      posts.get(key(b, t.postId))?.deliveries.push({ role: b.role, deliveryId: b.deliveryId })
+  }
   return [...posts.values()]
 }
 
 function group(playbook, board, runs, recorded) {
   const events = timelineEvents(recorded, board)
-  const batches = runs.flatMap((run) =>
-    run.batches.map((b) => ({
+  const deliveries = runs.flatMap((run) =>
+    run.deliveries.map((b) => ({
       ...b,
       activationId: run.activationId,
       updated: run.updated,
@@ -94,7 +96,7 @@ function group(playbook, board, runs, recorded) {
     })),
   )
   const saved = new Set(board?.history.filter((op) => op.action === 'publish').map((op) => op.detail.id))
-  const posts = linkPosts(events, batches, saved)
+  const posts = linkPosts(events, deliveries, saved)
   const roles = new Map()
   const joined = new Set((board?.members ?? runs.flatMap((r) => r.roster)).map((m) => m.id))
   for (const run of runs)
@@ -103,12 +105,12 @@ function group(playbook, board, runs, recorded) {
       roles.set(r.id, {
         ...prior,
         ...r,
-        dispatched: (prior?.dispatched ?? 0) + r.dispatched,
+        delivered: (prior?.delivered ?? 0) + r.delivered,
         failed: (prior?.failed ?? 0) + r.failed,
       })
     }
   for (const m of board?.members ?? []) {
-    const role = roles.get(m.id) ?? { id: m.id, watch: [], dispatched: 0, failed: 0 }
+    const role = roles.get(m.id) ?? { id: m.id, watch: [], delivered: 0, failed: 0 }
     roles.set(m.id, { ...role, phase: m.phase })
   }
   const main = roles.has('leader') && !roles.has('main') ? 'leader' : 'main'
@@ -118,7 +120,7 @@ function group(playbook, board, runs, recorded) {
   // The definition may use a placeholder before the first named assignment.
   // Only actual members get a lane. Show subscriptions from the latest recorded definition.
   const participants = [...roles.values()].filter(
-    (p) => joined.has(p.id) || p.dispatched || p.queued || p.id === main,
+    (p) => joined.has(p.id) || p.delivered || p.queued || p.id === main,
   )
   return {
     playbook,
@@ -130,7 +132,8 @@ function group(playbook, board, runs, recorded) {
     events,
     posts,
     saved,
-    batches,
+    deliveries,
+    busyIntervals: runs.flatMap((run) => run.busyIntervals.map((b) => ({ ...b, updated: run.updated }))),
     active,
   }
 }
@@ -176,10 +179,13 @@ export function project({ boards, runs, events }, filter = '') {
     .flatMap((g) => g.events.map((e) => ({ ...e, playbook: g.playbook })))
     .filter((e) => Number.isFinite(Date.parse(e.time)))
     .sort((a, b) => a.time.localeCompare(b.time))
-  const batches = groups
-    .flatMap((g) => g.batches.map((b) => ({ ...b, role: label(g, b.role) })))
+  const deliveries = groups
+    .flatMap((g) => g.deliveries.map((b) => ({ ...b, role: label(g, b.role) })))
+    .sort((a, b) => a.queued.localeCompare(b.queued))
+  const busyIntervals = groups
+    .flatMap((g) => g.busyIntervals.map((b) => ({ ...b, role: label(g, b.role) })))
     .sort((a, b) => a.started.localeCompare(b.started))
-  return { groups, label, events: timeline, batches, delegation: delegation(groups) }
+  return { groups, label, events: timeline, deliveries, busyIntervals, delegation: delegation(groups) }
 }
 
 // @spec Merge only the visible message window. Each Board owns its own SQL cursor.

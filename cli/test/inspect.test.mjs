@@ -18,30 +18,30 @@ import {
 import { project, totals, playbooks, sessionFeed } from '../web/session.js'
 import { activityLanes, timelineWindows, timing } from '../web/views.js'
 
-test('a message arriving during a turn links to the next batch', () => {
+test('a message arriving during a turn retains its own delivery link', () => {
   const role = 'editor'
   const time = '2026-01-01T00:00:00Z'
   const trigger = { kind: 'subscription', topic: 'exhibit.ready', postId: 'p', by: 'main' }
   const events = [
     {
       type: 'member.queued',
-      queueId: 'q1',
+      deliveryId: 'q1',
       trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
     },
-    { type: 'member.dispatched', batchId: 'b', queueIds: ['q1'] },
-    { type: 'member.received', batchId: 'b' },
+    { type: 'member.delivered', deliveryId: 'q1', method: 'run' },
+    { type: 'member.busy' },
     { type: 'board.published', postId: 'p', topic: trigger.topic, role: 'main', kind: 'message' },
-    { type: 'member.queued', queueId: 'q2', trigger },
-    { type: 'member.completed', batchId: 'b' },
-    { type: 'member.dispatched', batchId: 'next', queueIds: ['q2'] },
+    { type: 'member.queued', deliveryId: 'q2', trigger },
+    { type: 'member.idle' },
+    { type: 'member.delivered', deliveryId: 'q2', method: 'run' },
   ].map((e, id) => ({ id: String(id), role, activationId: 'a', time, ...e }))
   const runs = summarize(events)
   assert.equal(runs[0].queued, 0)
   assert.deepEqual(runs[0].bySource, { direct: 1, subscription: 1 })
   assert.equal(runs[0].delegation.assignments, 1)
   assert.equal(runs[0].delegation.subscriptions, 1)
-  assert.deepEqual(project({ events, runs, boards: [] }).groups[0].posts[0].batches, [
-    { role, batchId: 'next' },
+  assert.deepEqual(project({ events, runs, boards: [] }).groups[0].posts[0].deliveries, [
+    { role, deliveryId: 'q2' },
   ])
 })
 
@@ -51,23 +51,23 @@ test('Overview groups queued triggers by declared role', () => {
     {
       type: 'member.queued',
       role: 'writer@api',
-      queueId: 'a',
+      deliveryId: 'a',
       trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
     },
     {
       type: 'member.queued',
       role: 'writer@ui',
-      queueId: 'b',
+      deliveryId: 'b',
       trigger: { kind: 'direct', postId: 'request', by: 'main', topic: '' },
     },
-    { type: 'member.queued', role: 'editor', queueId: 'c', trigger: { kind: 'subscription' } },
+    { type: 'member.queued', role: 'editor', deliveryId: 'c', trigger: { kind: 'subscription' } },
     {
       type: 'member.queued',
       role: 'editor',
-      queueId: 'd',
+      deliveryId: 'd',
       trigger: { kind: 'heartbeat', postIds: ['request'] },
     },
-    { type: 'member.queued', role: 'editor', queueId: 'e' },
+    { type: 'member.queued', role: 'editor', deliveryId: 'e', trigger: { kind: 'notice', postIds: [] } },
   ].map((e, i) => ({ activationId: 'one', id: String(i), time: new Date(i * 1000).toISOString(), ...e }))
   const runs = summarize(events)
   const { delegation } = project({ events, runs, boards: [] })
@@ -84,17 +84,11 @@ test('Overview groups queued triggers by declared role', () => {
   )
 })
 
-test('Timeline separates time waiting for pickup from observed work', () => {
-  const started = '2026-01-01T00:00:00Z'
-  const updated = '2026-01-01T02:00:00Z'
-  const batch = { started, waitMs: 2500, finished: '2026-01-01T00:01:30Z' }
-  const lost = timing(batch, updated)
-  assert.equal(lost.start, Date.parse(started) - 2500)
-  assert.equal(lost.pickup, 90000)
-  assert.equal(lost.work, undefined)
-  const received = '2026-01-01T00:01:29.600Z'
-  assert.equal(timing({ ...batch, received }, updated).work, 400)
-  assert.equal(timing({ started, received }, updated).end, Date.parse(updated))
+test('Timeline bounds busy time by idle or last observation', () => {
+  const started = '2026-01-01T00:00:00Z',
+    updated = '2026-01-01T02:00:00Z'
+  assert.equal(timing({ started, finished: '2026-01-01T00:01:30Z' }, updated).work, 90000)
+  assert.equal(timing({ started }, updated).end, Date.parse(updated))
 })
 
 test('Timeline ignores invalid timestamps when determining chart bounds', () => {
@@ -126,12 +120,12 @@ test('Timeline presets track the latest observation and custom ranges stay fixed
 
 test('Activity zoom and event range stay fixed while only Context usage follows new samples', () => {
   const activity = { start: 1000, end: 3000 }
-  const batch = {
-    batchId: 'focus',
+  const interval = {
+    id: 'focus',
     started: new Date(1500).toISOString(),
     finished: new Date(2500).toISOString(),
   }
-  const view = (last, usage) => timelineWindows(0, last, { activity, usage }, [batch], 'focus')
+  const view = (last, usage) => timelineWindows(0, last, { activity, usage }, [interval], 'focus')
   const { usage, ...before } = view(1000000, { minutes: 15 })
   const { usage: next, ...after } = view(1100000, { minutes: 15 })
   assert.deepEqual(usage, { from: 100000, to: 1000000 })
@@ -143,24 +137,23 @@ test('Activity zoom and event range stay fixed while only Context usage follows 
   assert.deepEqual(custom, before)
 })
 
-test('Timeline clips batch zoom to the selection, including queue overlap and empty ranges', () => {
-  const batch = (batchId, start, end, waitMs) => ({
-    batchId,
+test('Timeline clips interval zoom to the selection, including partial overlap and empty ranges', () => {
+  const interval = (id, start, end) => ({
+    id,
     started: new Date(start).toISOString(),
     finished: new Date(end).toISOString(),
-    waitMs,
   })
   const work = [
-    batch('before', 0, 90),
-    batch('left', 80, 130),
-    batch('queue', 220, 240, 40),
-    batch('after', 230, 260),
+    interval('before', 0, 90),
+    interval('left', 80, 130),
+    interval('queue', 180, 240),
+    interval('after', 230, 260),
   ]
   const range = { start: 100, end: 200 }
   const view = (focus) =>
     timelineWindows(0, 300, { activity: range, usage: { minutes: 0 } }, work, focus)
   assert.deepEqual(
-    view().batches.map(({ b }) => b.batchId),
+    view().busyIntervals.map(({ b }) => b.id),
     ['left', 'queue'],
   )
   assert.equal(view('left').start, 100)
@@ -171,25 +164,26 @@ test('Timeline clips batch zoom to the selection, including queue overlap and em
   assert.equal(view('before').focus, undefined)
   assert.deepEqual([view().start, view().end], [100, 200])
   assert.deepEqual(
-    timelineWindows(0, 300, { activity: { start: 140, end: 150 }, usage: { minutes: 0 } }, work).batches,
+    timelineWindows(0, 300, { activity: { start: 140, end: 150 }, usage: { minutes: 0 } }, work)
+      .busyIntervals,
     [],
   )
 })
 
-test('Activity lanes follow visible markers and concurrent batches while zooming', () => {
+test('Activity lanes follow visible markers and concurrent busy intervals while zooming', () => {
   const time = (ms) => new Date(ms).toISOString()
-  const batch = (role, start, end) => ({
+  const interval = (role, start, end) => ({
     role,
-    batchId: role,
+    id: role,
     started: time(start),
     finished: time(end),
   })
-  const work = [batch('spanning', 0, 500), batch('short', 110, 111), batch('zoom', 120, 180)]
+  const work = [interval('spanning', 0, 500), interval('short', 110, 111), interval('zoom', 120, 180)]
   const events = [
     { role: 'main', type: 'leader.action', time: time(99) },
     { role: 'Human', type: 'user.input', time: time(201) },
     { role: 'queued', type: 'member.queued', time: time(150) },
-    { role: 'hidden', type: 'member.heartbeat', time: time(150) },
+    { role: 'hidden', type: 'member.reminder', time: time(150) },
     { role: 'writer', type: 'board.published', kind: 'progress', time: time(120) },
     { role: 'reader', type: 'board.read', operation: {}, time: time(180) },
   ]
@@ -342,16 +336,16 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       id: 'queued',
       type: 'member.queued',
       role: 'editor',
-      queueId: 'q',
+      deliveryId: 'q',
       trigger: { kind: 'subscription', postId: 'p', topic: post.topic, by: 'main' },
     })
     writer.record({
       ...second,
       id: 'sent',
-      type: 'member.dispatched',
+      type: 'member.delivered',
       role: 'editor',
-      batchId: 'b',
-      queueIds: ['q'],
+      deliveryId: 'q',
+      method: 'run',
     })
     await writer.flush()
   }
@@ -397,6 +391,10 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       phase: 'idle',
       pending: 0,
       joinedAt: second.time,
+      conditions: [
+        { type: 'Ready', status: 'True', reason: 'Available', lastTransitionTime: second.time },
+        { type: 'Responsive', status: 'Unknown', reason: 'Idle', lastTransitionTime: second.time },
+      ],
     })),
   )
   const snapshot = await current()
@@ -412,8 +410,8 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     [[], ['editor']],
   )
   assert.deepEqual(
-    posts.map((p) => p.batches),
-    [[], [{ role: 'editor', batchId: 'b' }]],
+    posts.map((p) => p.deliveries),
+    [[], [{ role: 'editor', deliveryId: 'q' }]],
   )
   assert.equal(posts[1].input, undefined)
   assert.equal(posts[1].activationId, 'second')
@@ -476,7 +474,7 @@ test(
     first.close()
     const second = new BoardBinding(playbook, 'Check lighting', host, scope)
     second.board.read('main', message.id)
-    const progress = second.progress('main', undefined, 'Lighting checked')
+    const progress = second.sendMessage('main', { kind: 'progress', content: 'Lighting checked' })
     second.close()
     new BoardBinding(playbook, 'Other harness', host, { ...scope, harness: 'dsh' }).close()
     const current = json('thread')
@@ -492,6 +490,8 @@ test(
     assert.equal(current.history, undefined)
     const md = run('thread').stdout
     assert.match(md, /main as leader/)
+    assert.match(md, /0 pending · Ready True .*Responsive Unknown/)
+    assert.match(md, /Last delivery .*Last activity .*Last progress .*Last reminder /)
     assert.match(md, /~~~~text\nSummer \*\*exhibit\*\*\n~~~\nsecond\n~~~~/)
     assert.doesNotMatch(md, /Original goal|Other harness/)
     assert.deepEqual(
@@ -715,7 +715,7 @@ test('Main Session joins Board actions to their journal entries once, even with 
   )
 })
 
-test('An unfinished batch stops at its own last observation across activations', () => {
+test('An unfinished interval stops at its own last observation across activations', () => {
   const role = 'developer'
   const start = '2026-01-01T00:00:00Z'
   const end = '2026-01-01T00:00:02Z'
@@ -727,9 +727,8 @@ test('An unfinished batch stops at its own last observation across activations',
         { id: role, watch: [] },
       ],
     },
-    { type: 'member.dispatched', role, batchId: 'first', queueIds: [] },
-    { type: 'member.received', role, batchId: 'first' },
-    { type: 'member.heartbeat', role, time: end },
+    { type: 'member.busy', role },
+    { type: 'member.reminder', role, time: end },
     {
       type: 'playbook.activated',
       roles: [{ id: 'main', watch: [] }],
@@ -737,8 +736,8 @@ test('An unfinished batch stops at its own last observation across activations',
       activationId: 'b',
     },
   ].map((e, i) => ({ id: String(i), activationId: 'a', time: start, playbook: 'patch-review', ...e }))
-  const { batches } = project({ events, boards: [], runs: summarize(events) })
-  assert.equal(timing(batches[0], batches[0].updated).work, 2000)
+  const { busyIntervals } = project({ events, boards: [], runs: summarize(events) })
+  assert.equal(timing(busyIntervals[0], busyIntervals[0].updated).work, 2000)
 })
 
 test('session feed merges uneven Board pages, including ties, without skipping older posts', async () => {

@@ -36,7 +36,7 @@ Playbook 根目录配置 `maxGoals` 限制同时打开的目标数，必须是�
 
 ## 消息模型
 
-[消息](../core/src/board/message.ts) 的正文 `content` 必填。发布时从绑定取得 `sender`。`sender` 和 `receivers` 使用 Board 内的成员地址，例如 `developer@api`、`reviewer` 和 `main`。地址已能确定岗位，消息无需另存角色。`receivers` 指定直接收件人，`topic` 供精确订阅。二者可同时使用。`task` 关联同一件工作。当前批次只有一个任务时可以沿用它，多任务时显式指定。
+[消息](../core/src/board/message.ts) 的正文 `content` 必填。发布时从绑定取得 `sender`。`sender` 和 `receivers` 使用 Board 内的成员地址，例如 `developer@api`、`reviewer` 和 `main`。地址已能确定岗位，消息无需另存角色。`receivers` 指定直接收件人，`topic` 供精确订阅。二者可同时使用。`task` 关联同一件工作。可继承当前任务或回复目标的任务。
 
 一次发布涉及三种数据。
 

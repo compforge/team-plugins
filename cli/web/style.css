@@ -727,12 +727,6 @@ pre {
   fill: var(--tone);
   stroke: none;
 }
-.queue {
-  --tone: #c2cfe1;
-}
-.pickup {
-  --tone: #e7b858;
-}
 .work {
   --tone: #25875f;
 }

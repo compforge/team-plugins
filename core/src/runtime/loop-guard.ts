@@ -21,9 +21,9 @@ interface Loop {
  * @case id=parallel-requests,desc=`independent work takes the same route`,expect=`no accumulated penalty`
  * @link docs/member.md#loop-guard
  */
-export function ancestry(batch: { trace?: Trace }[]): Trace | undefined {
+export function ancestry(inputs: { trace?: Trace }[]): Trace | undefined {
   let merged: Trace | undefined
-  for (const { trace } of batch) {
+  for (const { trace } of inputs) {
     if (!trace) continue
     merged ??= { depth: 0, counts: new Map() }
     merged.depth = Math.max(merged.depth, trace.depth)

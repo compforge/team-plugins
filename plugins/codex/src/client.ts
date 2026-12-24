@@ -1,12 +1,12 @@
 import { z } from 'zod'
+import { ExecutionUnconfirmed, guidance, type Seat } from '@compforge/teamwork'
 import {
-  ExecutionUnconfirmed,
-  guidance,
-  type Client,
-  type RunInput,
-  type Seat,
-} from '@compforge/teamwork'
-import { messageTools, memberOutput, ModelPreferences } from '@compforge/teamwork-acp'
+  type BackendInput,
+  type Backend,
+  messageTools,
+  memberOutput,
+  ModelPreferences,
+} from '@compforge/teamwork-acp'
 import { AppServer, RpcError } from './app-server.js'
 
 const tools = messageTools.filter((t) => t.name !== 'write_goal')
@@ -45,6 +45,11 @@ const turn = z.object({
 })
 const started = z.object({ turn })
 const event = z.object({ threadId: id, turn })
+const itemEvent = z.object({
+  threadId: id,
+  turnId: id,
+  item: z.object({ type: id, text: z.string().optional() }).optional(),
+})
 const toolCall = z.object({ threadId: id, turnId: id, tool: id, arguments: z.unknown() })
 const text = (value: string) => [{ type: 'text', text: value, text_elements: [] }]
 const backend = 'codex-app-server'
@@ -81,7 +86,8 @@ async function checkMemberTools(server: AppServer, threadId: string) {
 
 interface Active {
   id?: string
-  batchId: string
+  activity: BackendInput['activity']
+  quietTicks: number
   done: PromiseWithResolvers<z.infer<typeof turn>>
   output?: string
   ended?: boolean
@@ -91,7 +97,7 @@ interface Active {
  * @case id=lost-response,desc=connection lost after submission,expect=block the member without replay
  * @link docs/harness.md#codex-app-server
  */
-export class CodexClient implements Client {
+export class CodexClient implements Backend {
   private readonly preferences: ModelPreferences
   private model?: string
   private server?: AppServer
@@ -133,9 +139,14 @@ export class CodexClient implements Client {
         throw new Error('Inactive member turn')
       const tool = tools.find((t) => t.name === call.tool)
       if (!tool) throw new Error('Unknown member tool')
-      const output = memberOutput(this.seat, tool.call(this.seat, call.arguments))
-      value = output.content[0]!.text
-      success = true
+      this.active.activity('tool', tool.name)
+      try {
+        const output = memberOutput(this.seat, tool.call(this.seat, call.arguments))
+        value = output.content[0]!.text
+        success = true
+      } finally {
+        this.active.activity('waiting')
+      }
     } catch (error) {
       value = error instanceof Error ? error.message : 'Member tool failed'
     }
@@ -144,17 +155,24 @@ export class CodexClient implements Client {
 
   private receive(method: string, params: unknown) {
     const active = this.active
-    if (!active) return
-    if (method === 'item/completed') {
-      const item = z
-        .object({
-          threadId: id,
-          turnId: id,
-          item: z.object({ type: z.literal('agentMessage'), text: z.string() }),
-        })
-        .safeParse(params)
-      if (item.success && item.data.threadId === this.threadId && item.data.turnId === active.id)
-        active.output = item.data.item.text
+    if (!active || active.ended) return
+    if (method.startsWith('item/')) {
+      const e = itemEvent.safeParse(params)
+      if (!e.success || e.data.threadId !== this.threadId || e.data.turnId !== active.id) return
+      const { item } = e.data
+      if (method === 'item/completed' && item?.type === 'agentMessage' && item.text !== undefined)
+        active.output = item.text
+      if (
+        method === 'item/started' ||
+        method === 'item/completed' ||
+        method.endsWith('Delta') ||
+        method.endsWith('/delta')
+      ) {
+        const type = item?.type ?? method.split('/')[1]
+        if (type && /commandExecution|fileChange|ToolCall|webSearch/.test(type))
+          active.activity(method === 'item/completed' ? 'waiting' : 'tool', type)
+        else active.activity('model')
+      }
       return
     }
     if (method !== 'turn/started' && method !== 'turn/completed') return
@@ -165,7 +183,7 @@ export class CodexClient implements Client {
     if (method === 'turn/completed') {
       active.ended = true
       active.done.resolve(data.turn)
-    } else this.seat.run.received(this.seat.id, active.batchId)
+    }
   }
 
   private async connect(signal: AbortSignal) {
@@ -232,7 +250,7 @@ export class CodexClient implements Client {
     return fresh
   }
 
-  async run({ batchId, input, signal }: RunInput) {
+  async run({ input, signal, ready, activity }: BackendInput) {
     signal.throwIfAborted()
     const { run, id } = this.seat
     let submitted = false
@@ -243,7 +261,14 @@ export class CodexClient implements Client {
       signal.throwIfAborted()
       await checkMemberTools(this.server!, this.threadId!)
       signal.throwIfAborted()
-      const active: Active = { batchId, done: Promise.withResolvers() }
+      const active: Active = {
+        activity(kind, name) {
+          active.quietTicks = 0
+          activity(kind, name)
+        },
+        quietTicks: 0,
+        done: Promise.withResolvers(),
+      }
       this.active = active
       // A disconnect can precede the turn/start response.
       void active.done.promise.catch(() => {})
@@ -253,8 +278,11 @@ export class CodexClient implements Client {
       )
       if (active.id && active.id !== response.turn.id) throw new Error('Unexpected Codex turn')
       active.id = response.turn.id
-      run.received(id, batchId)
-      timer = setTimeout(() => active.done.reject(new ExecutionUnconfirmed('stalled')), 1800000)
+      ready()
+      // Count observed quiet intervals. A suspended laptop wakes with one overdue tick.
+      timer = setInterval(() => {
+        if (++active.quietTicks >= 60) active.done.reject(new ExecutionUnconfirmed('stalled'))
+      }, 30_000)
       const end = await active.done.promise
       confirmed = true
       this.active = undefined
@@ -272,7 +300,7 @@ export class CodexClient implements Client {
         throw new ExecutionUnconfirmed('disconnected')
       throw error
     } finally {
-      clearTimeout(timer)
+      clearInterval(timer)
       this.active = undefined
     }
   }

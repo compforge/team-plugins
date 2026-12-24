@@ -47,7 +47,14 @@ export function messagesMarkdown(
             m.role,
             m.phase,
             m.joinedAt ? 'Joined ' + m.joinedAt : 'Not joined yet',
-            'Last wake ' + (m.lastWakeAt ?? '—'),
+            m.pending + ' pending',
+            ...m.conditions.map((c) => c.type + ' ' + c.status + ' (' + c.reason + ')'),
+            ...(m.busySince ? ['Busy since ' + m.busySince] : []),
+            ...(m.activity ? ['Activity ' + m.activity.kind + ' since ' + m.activity.startedAt] : []),
+            'Last delivery ' + (m.lastDeliveryAt ?? '—'),
+            'Last activity ' + (m.lastActivityAt ?? '—'),
+            'Last progress ' + (m.lastProgressAt ?? '—'),
+            'Last reminder ' + (m.lastReminderAt ?? '—'),
           ].join(' · '),
       )
     lines.push('', '## Goals', '')

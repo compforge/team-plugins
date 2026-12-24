@@ -1,23 +1,24 @@
 import { randomUUID } from 'node:crypto'
-import type { BoardMember, Board } from '../board/index.js'
-import type { MessageInput, Message } from '../board/message.js'
+import type { BoardMember } from '../board/index.js'
+import type { Message } from '../board/message.js'
 import type { Role } from '../loader/index.js'
-import type { Observation, FaultReason } from '../observation/events.js'
+import type { Observation } from '../observation/events.js'
 import { Heartbeat, progressReminder, reviewReminder } from './heartbeat.js'
 import { ancestry, type Trace } from './loop-guard.js'
-import { memberActivity, type Member, type MemberMetadata, type MemberStatus } from './member.js'
-import { ExecutionUnconfirmed, type Client, type RunResult, type ClientFactory } from './client.js'
-import { MessageSource, type Delivery } from './source.js'
+import {
+  activity,
+  block,
+  busy,
+  condition,
+  idle,
+  initialStatus,
+  type Member,
+  type MemberMetadata,
+  type MemberStatus,
+} from './member.js'
+import { ExecutionUnconfirmed, type Client, type MemberObserver, type ClientFactory } from './client.js'
+import { MessageSource } from './source.js'
 import type { Host } from './index.js'
-
-interface Execution {
-  batchId: string
-  tasks: Set<string>
-  client?: Client
-  steering?: Promise<void>
-  receivedAt?: string
-  progressAt?: string
-}
 
 export interface ControllerContext {
   host: Host
@@ -27,7 +28,12 @@ export interface ControllerContext {
   signal: AbortSignal
   record(event: Observation, time?: string): void
   save(): void
-  membership(member: Controller, action: 'join' | 'wake', time: string): void
+  membership(
+    member: Controller,
+    action: 'join' | 'deliver',
+    time: string,
+    detail?: { deliveryId: string; method: 'run' | 'steer'; postId?: string },
+  ): void
   notice(text: string): void
   changed(): void
 }
@@ -37,37 +43,48 @@ export class Controller {
   readonly member: Member
   private readonly clock = new Heartbeat()
   readonly source: MessageSource
+  private readonly state: MemberStatus
   private client?: Client
-  private current?: Execution
-  private scheduled = false
-  private fault?: MemberStatus['fault']
-  private lastWakeAt?: string
+  private draining = false
+  private task?: string
+  private chain?: Trace
   private latestProgress?: string
   private latestMessage?: string
   private lastResult?: string
   private failure?: string
-  private joinedAt?: string
-  private chain?: Trace
+  private lastSample = 0
+  private priorWork = false
 
   constructor(
     metadata: MemberMetadata,
     role: Role,
     private readonly ctx: ControllerContext,
     joinedAt?: string,
+    time = joinedAt ?? new Date().toISOString(),
   ) {
-    this.source = new MessageSource((queueId, trigger) => {
+    this.state = initialStatus(time, joinedAt)
+    this.source = new MessageSource((deliveryId, trigger) => {
+      this.syncQueue()
       this.ctx.save()
-      this.ctx.record({ type: 'member.queued', role: this.id, queueId, trigger })
-      this.schedule()
+      this.ctx.record({ type: 'member.queued', role: this.id, deliveryId, trigger })
+      if (this.faulted) {
+        this.ctx.notice(
+          this.id +
+            ' is blocked. Delivery ' +
+            deliveryId +
+            ' remains pending. Check read_members before assigning more work.',
+        )
+      } else if (!this.draining) {
+        this.draining = true
+        queueMicrotask(() => void this.drain())
+      }
     })
-    this.joinedAt = joinedAt
-    this.clock.lastActiveAt = joinedAt
     const controller = this
     this.member = Object.freeze({
       metadata,
       spec: Object.freeze({ role }),
       get status() {
-        return controller.status()
+        return structuredClone(controller.state)
       },
     })
   }
@@ -81,11 +98,17 @@ export class Controller {
   get trace() {
     return this.chain
   }
-  get batchId() {
-    return this.current?.batchId
-  }
   get joined() {
-    return !!this.joinedAt
+    return !!this.state.joinedAt
+  }
+  get faulted() {
+    return !!this.state.fault
+  }
+  get busy() {
+    return this.state.phase === 'running' || this.state.phase === 'queued'
+  }
+  get activeTask() {
+    return this.task
   }
   async close() {
     try {
@@ -97,31 +120,10 @@ export class Controller {
       )
     }
   }
-  get faulted() {
-    return !!this.fault
-  }
-  get busy() {
-    return !!this.current || (!this.fault && this.pending.length > 0)
-  }
-  get activeTask() {
-    const tasks = this.current?.tasks
-    return tasks?.size === 1 ? tasks.values().next().value : undefined
-  }
-  private status(): MemberStatus {
-    return {
-      ...memberActivity(this.pending.length, !!this.fault, this.current),
-      fault: this.fault && { ...this.fault },
-      joinedAt: this.joinedAt,
-      lastWakeAt: this.lastWakeAt,
-      ...this.clock.times(),
-    }
-  }
-
   snapshot(): BoardMember {
     const { fault, ...status } = this.member.status
     return { ...this.member.metadata, role: this.role.id, ...status }
   }
-
   diagnostics() {
     return {
       ...this.member.metadata,
@@ -132,13 +134,16 @@ export class Controller {
       failure: this.failure,
     }
   }
-
   restore(previous: BoardMember, now: string) {
-    this.joinedAt = previous.joinedAt
-    this.lastWakeAt = previous.lastWakeAt
-    this.clock.lastActiveAt = this.ctx.review ? now : previous.lastActiveAt
-    this.clock.lastProgressAt = previous.lastProgressAt
-    this.clock.lastHeartbeatAt = previous.lastHeartbeatAt
+    const { joinedAt, lastDeliveryAt, lastActivityAt, lastProgressAt, lastReminderAt } = previous
+    this.priorWork = !!lastDeliveryAt
+    Object.assign(this.state, {
+      joinedAt,
+      lastDeliveryAt,
+      lastActivityAt,
+      lastProgressAt,
+      lastReminderAt,
+    })
     if (this.ctx.review) this.clock.reviewedAt = now
   }
   remember(post: Pick<Message, 'kind' | 'id'>) {
@@ -146,271 +151,210 @@ export class Controller {
     else this.latestMessage = post.id
   }
   onBoard(event: Extract<Observation, { type: `board.${string}` }>, time: string) {
-    if (event.type === 'board.read') {
-      if (this.ctx.review && event.via !== 'read') this.clock.reviewedAt = time
-      return
-    }
-    this.clock.lastActiveAt = time
+    if (event.type === 'board.read' && this.ctx.review && event.via !== 'read')
+      this.clock.reviewedAt = time
     if (event.type !== 'board.published') return
     this.remember({ id: event.postId, kind: event.kind })
     if (event.kind === 'progress') {
-      this.clock.lastProgressAt = time
+      this.state.lastProgressAt = time
       this.clock.pending = false
-      if (this.current) this.current.progressAt = time
-    } else if (event.input?.task) this.current?.tasks.add(event.input.task)
+    }
   }
   newSessionPrompt(input: string) {
-    const id = this.id
-    if (!this.lastWakeAt) return input
-    const { latestProgress, latestMessage } = this
+    if (!this.priorWork) return input
     return [
       'Fresh session for ' +
-        id +
+        this.id +
         '. Use read_goals and check prior effects before acting on current work.',
-      ...[latestProgress, latestMessage]
+      ...[this.latestProgress, this.latestMessage]
         .filter(Boolean)
         .map((message) => 'read_messages(' + JSON.stringify({ ids: [message] }) + ')'),
       input,
     ].join('\n')
   }
-
-  /** @spec Binding or receipt establishes join time. Only receipt advances lastWakeAt.
-   * @case id=rebind,desc=replace a session,expect=preserve original join time
-   * @link docs/member.md#状态与失败处理
-   */
   join(time: string) {
-    if (this.joinedAt) return false
-    this.joinedAt = time
+    if (this.joined) return false
+    this.state.joinedAt = time
     this.ctx.membership(this, 'join', time)
     return true
   }
-
-  received(batchId?: string) {
-    const active = this.current
-    if (
-      !active ||
-      this.fault ||
-      active.receivedAt ||
-      (batchId !== undefined && batchId !== active.batchId)
-    )
-      return
-    const time = new Date().toISOString()
-    active.receivedAt = time
-    this.join(time)
-    this.lastWakeAt = this.clock.lastActiveAt = time
-    this.ctx.membership(this, 'wake', time)
-    this.ctx.record({ type: 'member.received', role: this.id, batchId: active.batchId }, time)
-  }
-
-  report(board: Board, batchId: string | undefined, input?: MessageInput) {
-    if (!batchId || this.fault || this.current?.batchId !== batchId || !this.current.receivedAt)
-      throw new Error('Progress requires the current received batch')
-    const post = input ? board.publish(this.id, input, this.activeTask) : undefined
-    const time = post?.createdAt ?? new Date().toISOString()
-    this.current.progressAt = this.clock.lastActiveAt = time
-    if (!post) this.ctx.save()
-    this.ctx.record({ type: 'member.progress', role: this.id, batchId }, time)
-    return post
-  }
-
-  private block(reason: FaultReason, batchId: string) {
-    const faultId = randomUUID()
-    this.fault = { id: faultId, reason, batchId }
-    this.ctx.record({ type: 'member.faulted', role: this.id, faultId, reason, batchId })
-  }
-
   get reviewDue() {
-    const { lastHeartbeatAt, reviewedAt } = this.clock
-    return !!lastHeartbeatAt && (!reviewedAt || lastHeartbeatAt > reviewedAt)
+    const { lastReminderAt } = this.state
+    return !!lastReminderAt && (!this.clock.reviewedAt || this.clock.reviewedAt < lastReminderAt)
   }
   takeReminder() {
-    if (!this.current || this.fault || !this.clock.pending) return
+    if (!this.state.busySince || this.faulted || !this.clock.pending) return
     this.clock.pending = false
     this.clock.deliveredAt = Date.now()
     return progressReminder
   }
-
   heartbeat(now: number) {
     const main = !!this.ctx.review
-    const since = main ? this.joinedAt : this.current?.receivedAt
-    if (!since || this.fault || !this.clock.due(since, now, main)) return
+    const since = main ? this.state.joinedAt : this.state.busySince
+    if (!since || this.faulted) return
     const time = new Date(now).toISOString()
-    this.clock.lastHeartbeatAt = time
+    const { lastActivityAt, lastProgressAt, lastReminderAt } = this.state
+    if (
+      !main &&
+      lastActivityAt &&
+      now - Date.parse(lastActivityAt) >= 600_000 &&
+      this.state.conditions.some((c) => c.type === 'Responsive' && c.status === 'True')
+    ) {
+      condition(this.state, 'Responsive', 'Unknown', 'NoRecentActivity', time)
+      this.ctx.record({ type: 'member.silent', role: this.id }, time)
+      this.ctx.save()
+    }
+    if (!this.clock.due(since, now, main ? this.clock.reviewedAt : lastProgressAt, lastReminderAt))
+      return
+    this.state.lastReminderAt = time
     this.ctx.save()
-    this.ctx.record({ type: 'member.heartbeat', role: this.id, batchId: this.batchId }, time)
+    this.ctx.record({ type: 'member.reminder', role: this.id }, time)
     if (main) this.source.notice(reviewReminder, 'heartbeat')
     else this.clock.pending = true
   }
 
-  private get pending() {
-    return this.source.queue
-  }
-
-  private async consume(active: Execution) {
-    while (active.client && !this.ctx.signal.aborted) {
-      const item = this.pending.find((entry) => !entry.followup)
-      if (!item) return
-      const { task } = item
-      if (
-        item.trigger.kind === 'direct' &&
-        task &&
-        active.tasks.has(task) &&
-        active.receivedAt &&
-        active.client.steer &&
-        !this.pending.some(
-          (earlier) => earlier.followup && earlier.trigger.kind === 'direct' && earlier.task === task,
-        )
-      ) {
-        if (await this.steer(active, item)) continue
-      }
-      item.followup = true
-    }
-  }
-
-  /** @spec Only an explicit refusal permits a follow-up for a submitted steer.
-   * @case id=late-steer,desc=run settles during admission,expect=wait for the decision before starting another batch
-   * @link docs/member.md#reconcile
-   */
-  private async steer(active: Execution, item: Delivery) {
-    if (item.trigger.kind !== 'direct' || !active.client?.steer || this.ctx.signal.aborted) return false
-    // A member may publish a reply before the backend reports acceptance.
-    // Include this delivery in the loop trace while its outcome is pending.
-    const previousTrace = this.chain
-    this.chain = ancestry([{ trace: previousTrace }, item])
-    let outcome: 'accepted' | 'unknown' = 'accepted'
-    try {
-      const accepted = await active.client.steer(item.text)
-      if (accepted === false) {
-        this.chain = previousTrace
-        return false
-      }
-      if (accepted !== true) outcome = 'unknown'
-    } catch {
-      outcome = 'unknown'
-    }
-    if (this.ctx.signal.aborted) return false
-    this.pending.splice(this.pending.indexOf(item), 1)
-    this.ctx.record({
-      type: 'member.steered',
-      role: this.id,
-      batchId: active.batchId,
-      queueId: item.id,
-      outcome,
-    })
-    this.ctx.save()
-    this.ctx.host.log(
-      'steer ' + outcome,
-      this.id + ' batch=' + active.batchId + ' post=' + item.trigger.postId,
-    )
-    if (outcome === 'unknown')
-      this.ctx.notice(
-        `Delivery of post ${item.trigger.postId} to ${this.id} is uncertain. It will not be replayed. Check the Board and prior effects.`,
-      )
-    return true
-  }
-
-  private schedule() {
-    if (!this.scheduled && !this.fault && this.pending.length) {
-      this.scheduled = true
-      queueMicrotask(() => {
-        this.scheduled = false
-        void this.reconcile()
-      })
-    }
+  private syncQueue() {
+    this.state.pending = this.source.queue.length
+    if (!this.state.busySince && !this.faulted) this.state.phase = this.state.pending ? 'queued' : 'idle'
     this.ctx.changed()
   }
 
-  /** @spec Consume each batch once. Only a confirmed stop permits the next batch to run.
-   * @case id=unconfirmed,desc=disconnect after receipt,expect=block only this member without replay
-   * @case id=busy,desc=unrelated work arrives during a turn,expect=the same client receives it in the next batch
-   * @link docs/member.md#reconcile
-   */
-  private async reconcile() {
-    if (this.ctx.signal.aborted || this.fault || !this.pending.length) return
-    if (this.current) {
-      const active = this.current
-      if (!active.client || active.steering) return
-      active.steering = this.consume(active)
-      try {
-        await active.steering
-      } finally {
-        active.steering = undefined
-        if (active.client && this.pending.some((item) => !item.followup)) this.schedule()
-      }
-      return
-    }
-    const { member } = this
-    const batch = this.pending.splice(0)
-    const batchId = randomUUID()
-    const active: Execution = {
-      batchId,
-      tasks: new Set(batch.flatMap((item) => (item.task ? [item.task] : []))),
-    }
-    this.current = active
-    const { id } = member.metadata
-    // Only the messages that triggered this turn contribute to its wakeup path.
-    this.chain = ancestry(batch)
-    const input = batch.map((item) => item.text).join('\n')
-    this.failure = undefined
-    this.lastResult = undefined
-    try {
+  private get stopped() {
+    return this.ctx.signal.aborted || this.faulted
+  }
+
+  private readonly observer: MemberObserver = {
+    onBusy: (input) => {
+      if (this.stopped) return
+      this.priorWork ||= !!this.state.busySince
+      this.task = input.task
+      this.chain = input.trace
+      this.failure = this.lastResult = undefined
+      if (this.state.busySince) return
+      const time = new Date().toISOString()
+      busy(this.state, time)
+      this.ctx.record({ type: 'member.busy', role: this.id }, time)
       this.ctx.save()
-      this.ctx.record({
-        type: 'member.dispatched',
-        role: id,
-        batchId,
-        queueIds: batch.map((item) => item.id),
-      })
-      this.ctx.host.log('dispatch', id + ' batch=' + batchId)
-      this.client ??= this.ctx.createClient(member)
-      // Only a live batch accepts steering. Drain its last offer before reusing the client.
-      active.client = this.client
-      let result: RunResult
-      try {
-        result = await active.client.run({
-          playbook: this.ctx.playbook,
-          heartbeat: batch.every((item) => item.trigger.kind === 'heartbeat'),
-          batchId,
-          input,
-          signal: this.ctx.signal,
-        })
-      } finally {
-        active.client = undefined
-        await active.steering
+      this.ctx.changed()
+    },
+    onActivity: (kind, name) => {
+      if (this.stopped || !this.state.busySince) return
+      const now = Date.now()
+      const time = new Date(now).toISOString()
+      const previous = this.state.activity
+      const same = previous?.kind === kind && previous.name === name
+      const value = same ? previous : { kind, name, startedAt: time }
+      activity(this.state, value, time)
+      // Keep reads live without writing every model delta to SQLite and the journal.
+      if (same && now - this.lastSample < 5000) return
+      this.lastSample = now
+      this.ctx.record({ type: 'member.activity', role: this.id, activity: value }, time)
+      this.ctx.save()
+    },
+    onSteer: (input) => {
+      if (this.stopped) return () => {}
+      const prior = this.chain
+      this.chain = ancestry([{ trace: prior }, input])
+      return (outcome) => {
+        if (this.stopped) return
+        if (outcome === 'declined') this.chain = prior
+        this.ctx.record({ type: 'member.steered', role: this.id, deliveryId: input.deliveryId, outcome })
+        if (outcome === 'unknown')
+          this.ctx.notice(
+            'Delivery ' +
+              input.deliveryId +
+              ' (post ' +
+              input.postId +
+              ') to ' +
+              this.id +
+              ' is uncertain. It will not be replayed. Check the Board and prior effects.',
+          )
       }
-      if (!this.ctx.signal.aborted) {
-        if (typeof result !== 'string') {
-          this.received(batchId)
-          this.ctx.record({ type: 'member.delivered', role: id, batchId })
-          return
-        }
-        this.lastResult = result
-        this.clock.lastActiveAt = new Date().toISOString()
-        this.ctx.record(
-          { type: 'member.completed', role: id, batchId, detail: result },
-          this.clock.lastActiveAt,
-        )
-      }
-    } catch (error) {
-      if (this.ctx.signal.aborted) return
-      if (error instanceof ExecutionUnconfirmed) this.block(error.reason, batchId)
+    },
+    onResult: (result) => {
+      if (this.stopped) return
+      this.lastResult = result
+      this.ctx.record({ type: 'member.completed', role: this.id, detail: result })
+    },
+    onError: (error) => {
+      if (this.stopped) return
       this.failure = String(error)
-      this.clock.lastActiveAt = new Date().toISOString()
-      this.ctx.record(
-        { type: 'member.failed', role: id, batchId, detail: this.failure },
-        this.clock.lastActiveAt,
-      )
-      this.ctx.host.log('failed', id + ' ' + this.failure)
-      this.ctx.notice(`${id} failed: ${this.failure}. Inspect read_members before continuing.`)
-    } finally {
+      if (error instanceof ExecutionUnconfirmed) {
+        const time = new Date().toISOString()
+        const faultId = randomUUID()
+        const { reason } = error
+        this.state.fault = { id: faultId, reason, detectedAt: time }
+        block(this.state, reason, time)
+        this.ctx.record({ type: 'member.faulted', role: this.id, faultId, reason }, time)
+      }
+      this.ctx.record({ type: 'member.failed', role: this.id, detail: this.failure })
+      this.ctx.host.log('failed', this.id + ' ' + this.failure)
+      this.ctx.notice(this.id + ' failed: ' + this.failure + '. Inspect read_members before continuing.')
+      this.ctx.save()
+      this.ctx.changed()
+    },
+    onIdle: () => {
+      if (this.stopped || !this.state.busySince) return
+      this.priorWork = true
+      this.task = undefined
       this.chain = undefined
       this.clock.pending = false
-      this.current = undefined
-      if (!this.ctx.signal.aborted) {
-        this.ctx.save()
-        this.ctx.host.log('settled', id)
-        this.schedule()
+      const time = new Date().toISOString()
+      idle(this.state, time)
+      this.ctx.record({ type: 'member.idle', role: this.id }, time)
+      this.ctx.save()
+      this.ctx.changed()
+    },
+  }
+
+  /** @spec Submit in arrival order. Only admission gates the next delivery.
+   * @case id=busy,desc=another task arrives while a tool runs,expect=the plugin receives it before the tool finishes
+   * @link docs/member.md#reconcile
+   */
+  private async drain() {
+    const { playbook, signal } = this.ctx
+    const queue = this.source.queue
+    while (!this.stopped && queue.length) {
+      const { id: deliveryId, trigger, task, text: input, trace } = queue[0]!
+      const postId = 'postId' in trigger ? trigger.postId : undefined
+      const method = trigger.kind === 'direct' && task && task === this.task ? 'steer' : 'run'
+      const role = this.id
+      try {
+        this.client ??= this.ctx.createClient(this.member, this.observer)
+        await this.client[method]({
+          playbook,
+          deliveryId,
+          postId,
+          task,
+          input,
+          trace,
+          heartbeat: trigger.kind === 'heartbeat',
+          signal,
+        })
+      } catch (error) {
+        if (signal.aborted) return
+        queue.shift()
+        this.syncQueue()
+        this.ctx.record({
+          type: 'member.delivery_failed',
+          role,
+          deliveryId,
+          method,
+          detail: String(error),
+        })
+        this.observer.onError(error)
+        continue
       }
+      if (signal.aborted) return
+      queue.shift()
+      this.syncQueue()
+      const time = new Date().toISOString()
+      this.state.lastDeliveryAt = time
+      this.join(time)
+      this.ctx.record({ type: 'member.delivered', role, deliveryId, method }, time)
+      this.ctx.membership(this, 'deliver', time, { deliveryId, method, postId })
+      this.ctx.host.log('delivered', role + ' ' + method + ' delivery=' + deliveryId)
     }
+    this.draining = false
   }
 }

@@ -9,19 +9,21 @@
 
 ## Client 契约
 
-[Controller](member.md#reconcile) 决定何时执行。Backend 通过 [Client](../core/src/runtime/client.ts) 把这个决定落实为一次执行，负责接入模型、工具、会话和取消机制。
+[Controller](member.md#reconcile) 为每条输入调用一次 [Client](../core/src/runtime/client.ts)。`run(input)` 和 `steer(input)` 返回的 Promise 在插件接收消息后完成。拒绝表示投递失败。输入包含 `deliveryId`、`playbook`、单条正文 `input`、`heartbeat` 和取消信号 `signal`，路由消息还可携带 `postId`、`task` 和循环追踪信息。关闭时等待 `close()` 清理相关资源。
 
-| 操作 | 对 Backend 的要求 |
+| MemberObserver 回调 | 插件职责 |
 | --- | --- |
-| `run({playbook, heartbeat, batchId, input, signal})` | 按给定身份执行一批输入，支持取消。普通成员直到本轮结束才返回结果字符串 |
-| `steer(input)` | 可选。只针对正在执行的这一轮。成功接收返回 `true`，确定未送达返回 `false`，无法判断时抛错 |
-| `close()` | 结束关联资源，处理仍在建立中的连接和未结束的执行。宿主关闭时等待清理完成 |
+| `onBusy(input)` | 接手工作时同步标忙。开始处理下一条时更新任务上下文，保持忙碌 |
+| `onActivity(kind, name?)` | 上报模型、工具、等待等活动，只传类型和可选名称 |
+| `onSteer(input)` | 尝试原生补充前关联消息来源，调用返回的函数报告 accepted、declined 或 unknown |
+| `onResult(result)`、`onError(error)` | 提供结果或故障诊断 |
+| `onIdle()` | 插件确认已无工作时通知 Controller |
 
-`heartbeat` 标明整批输入是否都来自提醒。接收输入与完成执行有不同的时点。如果普通 Client 在提交成功时就返回，调度器会过早报告空闲，甚至并发执行下一批工作。MainClient 另有[投递契约](#mainclient-与宿主通知)。
+Codex、DSH 和 ACP 共用[插件收件箱](../plugins/acp/src/inbox.ts)。它串行使用原生会话，仅在当前任务可接收补充时尝试原生 steer。明确拒绝时按原顺序执行，结果不明时告警并避免重放。未决的补充请求结束后才能复用会话。其他 Backend 可自行安排积压处理。MainClient 另有[投递契约](#mainclient-与宿主通知)。
 
 ### ClientRegistry
 
-宿主在 Main Session 建立 ClientRegistry。打开 Board 时按 `playbook/role` 注册工厂，或者为默认 Backend 提供工厂。每个工厂接收一个 Member。Controller 在首次派发时获取自己的 Client，后续批次复用。同岗位的两个人可以共享工厂，各自持有连接和执行状态。
+宿主在 Main Session 建立 ClientRegistry。打开 Board 时按 `playbook/role` 注册工厂，或者为默认 Backend 提供工厂。每个工厂接收 Member 和 MemberObserver。Controller 在首次派发时获取自己的 Client，后续输入复用。同岗位的两个人可以共享工厂，各自持有连接和执行状态。
 
 ### 绑定上下文与工具
 
@@ -35,14 +37,14 @@
 
 1. 调用 [BoardBinding.previousSession](../core/src/runtime/index.ts) 查候选引用。Backend、Harness、模型选择和工作目录都要匹配。私有引用留在宿主侧，成员不能据此获得新绑定权限。
 2. 由 Backend 判断能否恢复。没有兼容引用、明确找不到会话，或适配器在提交前明确无法恢复时，可新建会话。其他错误按后端契约报告，不能假定输入从未送达。
-3. 绑定成功调用 `bound` 记录新引用。新会话在确认接收前用 `newSessionPrompt` 补充上下文。曾经处理过工作的成员会得到目标和最近进展、协作消息的线索，按需回查原文。复用已有会话时保留原上下文。
-4. 确认本轮接收后调用 `received`，关联正确的 batch ID。`released` 解除当前连接，储存的 ID 可以继续作为候选，直到下一次绑定替换它。
+3. 绑定成功调用 `bound` 记录新引用。新会话在提交首条提示词前用 `newSessionPrompt` 补充上下文。曾经处理过工作的成员会得到目标和最近进展、协作消息的线索，按需回查原文。复用已有会话时保留原上下文。
+4. 插件自行校验原生会话和轮次，丢弃迟到的活动。`released` 解除当前连接，储存的 ID 可以继续作为候选，直到下一次绑定替换它。
 
-失败的批次不会自动重放。若旧执行可能仍在运行，抛出 `ExecutionUnconfirmed`，由 Controller 阻断该成员并通知 Leader。若仅一次 `steer` 结果不明，报告该输入的风险。重新派发前检查旧执行、工作区和外部副作用。
+失败的消息不会自动重放。若旧执行可能仍在运行，抛出 `ExecutionUnconfirmed`，由 Controller 阻断该成员并通知 Leader。若仅一次 `steer` 结果不明，报告该输入的风险。重新派发前检查旧执行、工作区和外部副作用。
 
 ## MainClient 与宿主通知
 
-每个团队的 Leader Controller 都使用同一个 MainClient。它按顺序向现有主会话交付通知，返回 `{ delivered: true }` 表示宿主已接收。用户轮次的启停由宿主控制。关闭某一块 Board 只取消该绑定的待投递输入，不能关闭其他团队共用的主会话。
+每个团队的 Leader Controller 都使用同一个 MainClient。它按顺序向现有主会话交付通知，Promise 完成表示宿主已接收。用户轮次的启停由宿主控制。关闭某一块 Board 只取消该绑定的待投递输入，不能关闭其他团队共用的主会话。
 
 Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main Session，无需指定 Playbook，也不会打开 Board。普通成员由 Controller 唤醒。等待独立于 MainClient 的串行投递队列，投递可以随时唤醒等待者。
 
@@ -73,19 +75,19 @@ Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main S
 
 - 使用 PATH 上已登录的 `codex` 和本机 CLI 配置。只支持只读和工作区写入沙箱。成员拒绝交互式命令、文件与权限审批。不要假定主会话的临时权限会传递给成员。
 - 启动时禁用继承的 Teamwork Leader 插件。每轮提交前分页检查实际 MCP 工具清单，若仍存在 Leader 工具就停止派发。动态工具调用还会核对 thread ID 与 turn ID。
-- `turn/start` 后跟踪接收与 `turn/completed`，将结果交给 Leader。`turn/steer` 校验预期 turn ID，明确已无活动轮次时允许后续派发。运行超过 30 分钟未确认结束时报告故障。关闭时尝试 `turn/interrupt` 并释放进程。
+- `turn/start` 后跟踪接收与 `turn/completed`，将结果交给 Leader。`turn/steer` 校验预期 turn ID，明确已无活动轮次时允许后续派发。模型增量和工具事件重置静默计数，连续 60 次 30 秒检查均无活动才报告停滞。系统休眠后的一次迟到检查只计一次。关闭时尝试 `turn/interrupt` 并释放进程。
 
 ### DSH 子 Agent
 
-[会话适配器](../plugins/dsh/src/sessions.ts) 使用支持 `continuable` 的本地 Provider，先预留子会话 ID，在构建首轮工具集前绑定成员。具备会话持久化和查询服务时，后续输入送入同一子会话并等待 `subagent/end`。缺少服务时会告知 Leader，每批启动新的本地子 Agent。
+[会话适配器](../plugins/dsh/src/sessions.ts) 使用支持 `continuable` 的本地 Provider，先预留子会话 ID，在构建首轮工具集前绑定成员。具备会话持久化和查询服务时，后续输入送入同一子会话并等待 `subagent/end`。缺少服务时会告知 Leader，每条新输入启动新的本地子 Agent。
 
-若 DSH 在接收前明确报告子会话无法继续，撤回旧绑定并提醒 Leader，再用新会话承接输入。运行中的 `steer` 在下一个可接收的步骤前交付。当前轮先结束时返回未送达，让 Controller 保留该输入。
+若 DSH 在接收前明确报告子会话无法继续，撤回旧绑定并提醒 Leader，再用新会话承接输入。运行中的 `steer` 在下一个可接收的步骤前交付。当前轮先结束时返回未送达，由插件收件箱保留该输入。
 
 ### ACP 适配器
 
 两个宿主共享 [ACP Client](../plugins/acp/src/index.ts)。适配器命令来自宿主配置，使用本机账户环境和自身沙箱。DSH 的 shell 限制不会自动传给外部进程。Teamwork 拒绝 ACP 的额外权限申请。DSH 通过[外部 Provider](../plugins/dsh/src/acp.ts) 将每轮执行登记到宿主。
 
-首次打开尝试 `resumeSessionId`。每次绑定都重新提供角色说明和工具。[MCP 中继](../plugins/acp/src/mcp.ts) 通过私有 Unix socket 服务一个成员。部分适配器在首轮才初始化 MCP，轮次结束仍未握手会被视为失败。调用失败会关闭连接与中继，下一批再尝试恢复。
+首次打开尝试 `resumeSessionId`。每次绑定都重新提供角色说明和工具。[MCP 中继](../plugins/acp/src/mcp.ts) 通过私有 Unix socket 服务一个成员。部分适配器在首轮才初始化 MCP，轮次结束仍未握手会被视为失败。调用失败会关闭连接与中继，下一条输入再尝试恢复。
 
 `acpx.steerTurn` 明确不支持时可以排队继续。`ACP_TURN_NOT_ACTIVE` 和超时无法证明输入未送达，需要核对。避免另起一轮模拟当前轮的补充输入。
 

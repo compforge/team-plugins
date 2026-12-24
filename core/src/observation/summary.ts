@@ -1,33 +1,37 @@
 import type { BoardMember } from '../board/index.js'
-import { memberActivity, identity } from '../runtime/member.js'
+import {
+  activity,
+  busy,
+  idle,
+  condition,
+  block,
+  initialStatus,
+  identity,
+  type MemberStatus,
+} from '../runtime/member.js'
 import type { FaultReason, PlaybookEvent, Trigger } from './events.js'
 
-type Queued = Extract<PlaybookEvent, { type: 'member.queued' }>
 type RecordedMember = BoardMember & { latestProgress?: string }
-type Membership = Omit<
-  RecordedMember,
-  'id' | 'name' | 'role' | 'phase' | 'pending' | 'current' | 'identity'
->
-
-interface Batch {
+interface Delivery {
   role: string
-  batchId: string
-  started: string
-  received?: string
-  progressAt?: string
-  fault?: FaultReason
-  finished?: string
+  deliveryId: string
+  queued: string
+  trigger: Trigger
+  method?: 'run' | 'steer'
+  outcome?: 'delivered' | 'failed'
+  steering?: 'accepted' | 'declined' | 'unknown'
   waitMs?: number
-  pickupMs?: number
-  workMs?: number
-  outcome?: 'delivered' | 'completed' | 'failed'
-  triggers: Trigger[]
-  source: Trigger['kind'] | 'mixed' | 'unknown'
 }
-const elapsed = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from))
+interface BusyInterval {
+  role: string
+  id: string
+  started: string
+  finished?: string
+  fault?: FaultReason
+}
 
-/** @spec Count one dispatch per batch. A fan-in must retain every trigger without inflating dispatch counts.
- * @case id=fan-in,desc=`two posts in one batch`,expect=`two causes and one dispatch`
+/** @spec Delivery acknowledges admission. Only backend signals delimit a busy interval.
+ * @case id=busy-inbox,desc=several messages while busy,expect=independent deliveries in one interval
  * @link docs/observation.md
  */
 export function summarize(events: PlaybookEvent[]) {
@@ -41,9 +45,9 @@ export function summarize(events: PlaybookEvent[]) {
     const activation = group.find((e) => e.type === 'playbook.activated')
     const definitions = new Map(activation?.roles.map((p) => [p.id, p]))
     const participants = new Map(definitions)
-    const membership = new Map<string, Membership>()
+    const membership = new Map<string, MemberStatus & { latestProgress?: string }>()
     const byRole = new Map<string, { role: string; assignments: number; subscriptions: number }>()
-    function activity(role: string) {
+    function stats(role: string) {
       let row = byRole.get(role)
       if (!row) {
         row = { role, assignments: 0, subscriptions: 0 }
@@ -52,34 +56,19 @@ export function summarize(events: PlaybookEvent[]) {
       return row
     }
     const hasMain = activation?.roles[0]?.id === 'main'
-    if (hasMain) membership.set('main', { joinedAt: activation.time, lastActiveAt: activation.time })
+    if (hasMain) membership.set('main', initialStatus(activation.time, activation.time))
     const goals: { playbook?: string; text?: string; createdAt: string }[] = []
-    const pending = new Map<string, Queued>()
-    const byId = new Map<string, Batch>()
+    const byId = new Map<string, Delivery>()
+    const busyIntervals: BusyInterval[] = []
+    const active = new Map<string, BusyInterval>()
+    const failures = new Map<string, number>()
     const faults = new Map<string, FaultReason>()
     const bindings = new Map<string, { backend: string; session?: string; model?: string }>()
     const coordination = { inputs: 0, messages: 0, followups: 0, interrupts: 0 }
     let posts = 0,
       closed: string | undefined
     for (const e of group) {
-      if (e.type === 'member.bound' || e.type === 'member.received') {
-        const member = membership.get(e.role) ?? {}
-        member.joinedAt ??= e.time
-        if (e.type === 'member.received') {
-          member.lastWakeAt = e.time
-          member.lastActiveAt = e.time
-        }
-        membership.set(e.role, member)
-      }
       const member = 'role' in e ? membership.get(e.role) : undefined
-      if (
-        member &&
-        (e.type === 'member.progress' ||
-          e.type === 'member.completed' ||
-          e.type === 'member.failed' ||
-          (e.type !== 'board.read' && e.type.startsWith('board.')))
-      )
-        member.lastActiveAt = e.time
       switch (e.type) {
         case 'board.goal_completed':
           goals.splice(e.index, 1)
@@ -96,7 +85,7 @@ export function summarize(events: PlaybookEvent[]) {
           if (e.action === 'interrupt') coordination.interrupts++
           break
         case 'member.created': {
-          membership.set(e.role, {})
+          membership.set(e.role, initialStatus(e.time))
           const definition = definitions.get(e.definition)
           if (e.first) participants.delete(e.definition)
           participants.set(e.role, {
@@ -109,84 +98,80 @@ export function summarize(events: PlaybookEvent[]) {
           break
         }
         case 'member.bound':
+          if (member) member.joinedAt ??= e.time
           bindings.set(e.role, { backend: e.backend, session: e.session, model: e.model })
           break
         case 'member.released':
           if (bindings.get(e.role)?.session === e.session) bindings.delete(e.role)
           break
+        case 'member.busy': {
+          if (member) busy(member, e.time)
+          const interval = { role: e.role, id: e.id, started: e.time }
+          busyIntervals.push(interval)
+          active.set(e.role, interval)
+          break
+        }
+        case 'member.failed':
+          failures.set(e.role, (failures.get(e.role) ?? 0) + 1)
+          break
+        case 'member.idle':
         case 'member.faulted': {
-          faults.set(e.role, e.reason)
-          const b = e.batchId && byId.get(e.batchId)
-          if (b) b.fault = e.reason
+          const interval = active.get(e.role)
+          if (interval) interval.finished = e.time
+          active.delete(e.role)
+          if (e.type === 'member.faulted') {
+            faults.set(e.role, e.reason)
+            if (interval) interval.fault = e.reason
+            if (member) block(member, e.reason, e.time)
+          } else if (member) idle(member, e.time)
           break
         }
-        case 'member.heartbeat':
-          if (member) member.lastHeartbeatAt = e.time
+        case 'member.activity':
+          if (member) activity(member, e.activity, e.time)
           break
-        case 'member.progress': {
-          const b = byId.get(e.batchId)
-          if (b) b.progressAt = e.time
+        case 'member.silent':
+          if (member) condition(member, 'Responsive', 'Unknown', 'NoRecentActivity', e.time)
           break
-        }
+        case 'member.reminder':
+          if (member) member.lastReminderAt = e.time
+          break
         case 'member.queued': {
-          // Count each input once, including pending work, regardless of batch boundaries.
           const role = participants.get(e.role)?.role ?? e.role?.split('@', 1)[0] ?? 'Unknown'
           if (e.role !== 'main') {
-            if (e.trigger?.kind === 'direct') activity(role).assignments++
-            if (e.trigger?.kind === 'subscription') activity(role).subscriptions++
+            if (e.trigger?.kind === 'direct') stats(role).assignments++
+            if (e.trigger?.kind === 'subscription') stats(role).subscriptions++
           }
-          pending.set(e.queueId, e)
+          byId.set(e.deliveryId, {
+            role: e.role,
+            deliveryId: e.deliveryId,
+            queued: e.time,
+            trigger: e.trigger,
+          })
+          if (member) {
+            member.pending++
+            if (member.phase === 'idle') member.phase = 'queued'
+          }
           break
         }
         case 'member.steered': {
-          const input = pending.get(e.queueId)
-          pending.delete(e.queueId)
-          const batch = byId.get(e.batchId)
-          if (batch && input && e.outcome === 'accepted') batch.triggers.push(input.trigger)
-          break
-        }
-        case 'member.dispatched': {
-          const inputs = e.queueIds.map((id) => pending.get(id)).filter((x) => x !== undefined)
-          for (const id of e.queueIds) pending.delete(id)
-          const triggers = inputs.map((i) => i.trigger).filter(Boolean)
-          const kinds = new Set(triggers.map((t) => t.kind))
-          const source =
-            triggers.length !== e.queueIds.length
-              ? 'unknown'
-              : kinds.size > 1
-                ? 'mixed'
-                : (triggers[0]?.kind ?? 'unknown')
-          byId.set(e.batchId, {
-            role: e.role,
-            batchId: e.batchId,
-            started: e.time,
-            triggers,
-            source,
-            waitMs: inputs[0] && elapsed(inputs[0].time, e.time),
-          })
-          break
-        }
-        case 'member.received': {
-          const b = byId.get(e.batchId)
-          if (b) {
-            b.received = e.time
-            b.pickupMs = elapsed(b.started, e.time)
-          }
+          const d = byId.get(e.deliveryId)
+          if (d) d.steering = e.outcome
           break
         }
         case 'member.delivered':
-        case 'member.completed':
-        case 'member.failed': {
-          const b = byId.get(e.batchId)
-          if (b) {
-            b.outcome =
-              e.type === 'member.delivered'
-                ? 'delivered'
-                : e.type === 'member.failed'
-                  ? 'failed'
-                  : 'completed'
-            b.finished = e.time
-            if (b.received) b.workMs = elapsed(b.received, e.time)
+        case 'member.delivery_failed': {
+          const d = byId.get(e.deliveryId)
+          if (!d) break
+          d.method = e.method
+          d.outcome = e.type === 'member.delivered' ? 'delivered' : 'failed'
+          d.waitMs = Math.max(0, Date.parse(e.time) - Date.parse(d.queued))
+          if (member) {
+            member.pending--
+            if (!member.pending && member.phase === 'queued') member.phase = 'idle'
+            if (e.type === 'member.delivered') {
+              member.joinedAt ??= e.time
+              member.lastDeliveryAt = e.time
+            }
           }
           break
         }
@@ -195,8 +180,6 @@ export function summarize(events: PlaybookEvent[]) {
           if (e.kind === 'progress' && member) {
             member.lastProgressAt = e.time
             member.latestProgress = e.input?.content
-            const batch = e.batchId && byId.get(e.batchId)
-            if (batch) batch.progressAt = e.time
           }
           break
         case 'playbook.closed':
@@ -206,15 +189,14 @@ export function summarize(events: PlaybookEvent[]) {
     }
     // Host deliveries have a separate lifecycle from delegated turns.
     const all = [...byId.values()]
-    const batches = all.filter((b) => b.role !== 'main')
+    const deliveries = all.filter((b) => b.role !== 'main')
     const roster: RecordedMember[] = []
     const roles = [...participants.values()].map((role) => {
       const jobs = all.filter((b) => b.role === role.id)
-      const queue = [...pending.values()].filter((e) => e.role === role.id)
+      const queue = jobs.filter((d) => !d.outcome)
       const fault = faults.get(role.id)
       const member = membership.get(role.id)
       if (member) {
-        const active = jobs.findLast((b) => !b.outcome)
         roster.push({
           id: role.id,
           identity: identity(
@@ -224,21 +206,7 @@ export function summarize(events: PlaybookEvent[]) {
           ),
           name: role.name ?? role.id,
           role: hasMain && role.id === 'main' ? 'leader' : (role.role ?? role.id),
-          joinedAt: member.joinedAt,
-          lastWakeAt: member.lastWakeAt,
-          lastActiveAt: member.lastActiveAt,
-          lastProgressAt: member.lastProgressAt,
-          lastHeartbeatAt: member.lastHeartbeatAt,
-          ...(member.latestProgress !== undefined && { latestProgress: member.latestProgress }),
-          ...memberActivity(
-            queue.length,
-            !!fault,
-            active && {
-              batchId: active.batchId,
-              receivedAt: active.received,
-              progressAt: active.progressAt,
-            },
-          ),
+          ...member,
         })
       }
       return {
@@ -246,9 +214,9 @@ export function summarize(events: PlaybookEvent[]) {
         ...bindings.get(role.id),
         fault,
         queued: queue.length,
-        dispatched: jobs.length,
-        failed: jobs.filter((b) => b.outcome === 'failed').length,
-        inFlight: jobs.filter((b) => !b.outcome).length,
+        delivered: jobs.filter((d) => d.outcome === 'delivered').length,
+        failed: failures.get(role.id) ?? 0,
+        busy: active.has(role.id),
       }
     })
     const first = group[0]!
@@ -271,12 +239,12 @@ export function summarize(events: PlaybookEvent[]) {
       goals,
       posts,
       coordination: Object.values(coordination).some(Boolean) ? coordination : undefined,
-      queued: [...pending.values()].filter((e) => e.role !== 'main').length,
+      queued: deliveries.filter((d) => !d.outcome).length,
       roles,
-      batches,
-      dispatches: batches.length,
+      deliveries,
+      busyIntervals,
       bySource: Object.fromEntries(
-        Object.entries(Object.groupBy(batches, (b) => b.source)).map(([k, v]) => [k, v.length]),
+        Object.entries(Object.groupBy(deliveries, (d) => d.trigger.kind)).map(([k, v]) => [k, v.length]),
       ),
     }
   })

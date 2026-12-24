@@ -400,7 +400,7 @@ for (const scope of ['Playbook', 'role']) {
 }
 
 test(
-  'A native DSH member receives a reminder on the next step of its current batch',
+  'A native DSH member receives a reminder on the next step of its current message',
   { timeout: 15000 },
   async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() })
@@ -568,14 +568,14 @@ for (const mode of ['reusable', 'no persistence', 'unavailable', 'delivery rejec
     const child = model.requests.filter((r) => r.sessionId === ids[0]).at(-1)
     const history = JSON.stringify(child.messages)
     assert.match(history, /You are developer@api/)
-    assert.match(history, /lastWakeAt/)
+    assert.match(history, /lastDeliveryAt/)
     assert.match(history, /Choose time zone/)
     assert.doesNotMatch(history, /Fresh session for/)
     assert.match(history, /createdAt/)
     const leaderText = () =>
       JSON.stringify(model.requests.filter((r) => r.sessionId === 'leader').at(-1).messages)
     assert.match(leaderText(), /developer@api.*Which time zone/)
-    if (mode === 'no persistence') assert.match(leaderText(), /fresh DSH session for each batch/)
+    if (mode === 'no persistence') assert.match(leaderText(), /fresh DSH session for each new input/)
     if (mode === 'unavailable' || mode === 'delivery rejected') {
       t.mock.method(ctx.subagents, 'sendMessage', async () => {
         throw new SubagentError(

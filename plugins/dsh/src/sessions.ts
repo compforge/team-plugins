@@ -1,4 +1,10 @@
-import { resolveHarnesses, registerAcpClients, ModelPreferences } from '@compforge/teamwork-acp'
+import {
+  memberClient,
+  type BackendInput,
+  resolveHarnesses,
+  registerAcpClients,
+  ModelPreferences,
+} from '@compforge/teamwork-acp'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -12,7 +18,6 @@ import {
   type ClientFactory,
   ClientRegistry,
   type Member,
-  type RunInput,
   type Playbook,
   type Seat,
 } from '@compforge/teamwork'
@@ -28,6 +33,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 interface Child extends Seat {
   steer?: { input: string; resolve: (accepted: boolean) => void }
+  activity: BackendInput['activity']
   pending?: ReturnType<typeof Promise.withResolvers<SubagentRunEndInfo>>
 }
 
@@ -93,18 +99,18 @@ export function nativeSessions(ctx: Context) {
       if (!reusable)
         playbook.warnings.push(
           role.id +
-            ' uses a fresh DSH session for each batch. Include any necessary context in follow-ups.',
+            ' uses a fresh DSH session for each new input. Include any necessary context in follow-ups.',
         )
     }
-    function bind(id: SessionId, memberId: string) {
-      children.set(id, { run, id: memberId })
+    function bind(id: SessionId, memberId: string, activity: BackendInput['activity']) {
+      children.set(id, { run, id: memberId, activity })
       const ids = owned.get(parent) ?? new Set<SessionId>()
       owned.set(parent, ids)
       ids.add(id)
     }
     async function runNative(
       { spec: { role }, metadata: { id: memberId } }: Member,
-      { input, signal, batchId }: RunInput,
+      { input, signal, activity, ready }: BackendInput,
       preferences: ModelPreferences,
       attach: (child: Child) => void,
     ) {
@@ -113,10 +119,11 @@ export function nativeSessions(ctx: Context) {
       if (saved) {
         const previous = SessionId(saved)
         const restoring = !children.has(previous)
-        if (restoring) bind(previous, memberId)
+        if (restoring) bind(previous, memberId, activity)
         const child = children.get(previous)!
         if (child.run !== run || child.id !== memberId)
           throw new Error('DSH session already bound to another member')
+        child.activity = activity
         const pending = Promise.withResolvers<SubagentRunEndInfo>()
         child.pending = pending
         try {
@@ -128,7 +135,7 @@ export function nativeSessions(ctx: Context) {
                 if (restoring)
                   run.bound(memberId, 'dsh', previous, ctx.agents.get(previous)?.model.current()?.model)
                 attach(child)
-                run.received(memberId, batchId)
+                ready()
               }),
             pending.promise,
           ])
@@ -173,7 +180,7 @@ export function nativeSessions(ctx: Context) {
         model = preferences.select(available.map((entry) => entry.id))
       }
       const childId = SessionId(randomUUID())
-      bind(childId, memberId)
+      bind(childId, memberId, activity)
       try {
         const text = run.newSessionPrompt(memberId, input)
         const activation = await ctx.subagents.startActivation({
@@ -191,7 +198,7 @@ export function nativeSessions(ctx: Context) {
         const selected = ctx.agents.get(childId)?.model.current()?.model
         run.bound(memberId, 'dsh', childId, selected)
         attach(children.get(childId)!)
-        run.received(memberId, batchId)
+        ready()
         const result = await activation.result
         if (result.stopReason !== 'completed')
           throw new Error(memberId + ' stopped: ' + result.stopReason)
@@ -205,10 +212,10 @@ export function nativeSessions(ctx: Context) {
           children.delete(childId)
       }
     }
-    const createClient: ClientFactory = (member) => {
+    const createClient: ClientFactory = (member, observer) => {
       const preferences = new ModelPreferences(member.spec.role.config.models)
       let current: Child | undefined
-      return {
+      return memberClient(observer, {
         async run(turn) {
           try {
             return await runNative(member, turn, preferences, (child) => {
@@ -238,7 +245,7 @@ export function nativeSessions(ctx: Context) {
           current.steer = { input, resolve }
           return promise
         },
-      }
+      })
     }
     for (const role of playbook.roles.values()) team.clients.register(role.identity, createClient)
     const run = team.open(playbook, {
@@ -277,6 +284,18 @@ export function nativeSessions(ctx: Context) {
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'idle') settling.delete(agent)
   })
+  ctx.on('agent/assistant-stream', ({ agent }) => {
+    children.get(agent.id)?.activity('model')
+  })
+  ctx.on('tools/execute', async ({ agent, name }, next) => {
+    const activity = agent && children.get(agent.id)?.activity
+    activity?.('tool', name)
+    try {
+      return await next()
+    } finally {
+      activity?.('waiting')
+    }
+  })
   ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
@@ -294,7 +313,7 @@ export function nativeSessions(ctx: Context) {
       heartbeats.add(run.id)
       return true
     })
-    // Attach context only to the current batch's next model step. Steering could start a new turn.
+    // Attach context only to the current turn's next model step. Steering could start a new turn.
     const child = children.get(agent.id)
     if (child) {
       const steer = child.steer

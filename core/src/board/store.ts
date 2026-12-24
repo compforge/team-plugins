@@ -1,3 +1,4 @@
+import { initialStatus } from '../runtime/member.js'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -107,7 +108,9 @@ function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
     for (const member of members) {
       member.phase = 'idle'
       member.pending = 0
-      delete member.current
+      delete member.busySince
+      delete member.activity
+      member.conditions = initialStatus(meta.updated).conditions
       if (member.id === 'main') member.role = 'leader'
     }
   const goals: Goal[] = []

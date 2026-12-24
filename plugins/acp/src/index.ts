@@ -1,3 +1,4 @@
+import { memberClient, type Backend, type BackendInput } from './inbox.js'
 import { randomUUID } from 'node:crypto'
 import {
   createAcpRuntime,
@@ -13,14 +14,12 @@ import {
   guidance,
   type BoardBinding,
   type Seat,
-  type RunInput,
-  type Client,
   type ClientRegistry,
 } from '@compforge/teamwork'
 import { ModelPreferences } from './models.js'
 import { serveMember } from './mcp.js'
 
-export { ModelPreferences }
+export { ModelPreferences, memberClient, type Backend, type BackendInput }
 
 export { resolveHarnesses } from './harnesses.js'
 export { leaderTools, LeaderBoards } from './leader.js'
@@ -30,7 +29,7 @@ export { output, memberOutput } from './mcp.js'
 class MemberError extends Error {}
 
 type Dispatch = (
-  turn: RunInput,
+  turn: BackendInput,
   execute: (cwd: string, signal: AbortSignal) => Promise<string>,
 ) => Promise<string>
 
@@ -45,13 +44,13 @@ export function registerAcpClients(
   for (const [roleId, command] of commands) {
     clients.register(
       run.playbook.roles.get(roleId)!.identity,
-      ({ metadata: { id }, spec: { role } }) => {
+      ({ metadata: { id }, spec: { role } }, observer) => {
         const skills = role.skills.length
           ? 'Check your own skill catalog for ' +
             role.skills.join(', ') +
             '. Report unavailable skills to the Leader.'
           : ''
-        return acpClient({ run, id }, command, skills, onError, dispatch)
+        return memberClient(observer, acpClient({ run, id }, command, skills, onError, dispatch))
       },
     )
   }
@@ -185,9 +184,8 @@ async function connect(
             deadline.removeEventListener('abort', expire)
           }
         },
-        async invoke(text: string, signal: AbortSignal, batchId: string) {
+        async invoke(text: string, signal: AbortSignal, input: BackendInput) {
           signal.throwIfAborted()
-          seat.run.received(seat.id, batchId)
           const turn = acp.startTurn({
             handle,
             text,
@@ -196,8 +194,15 @@ async function connect(
             requestId: randomUUID(),
             timeoutMs: 1800000,
           })
+          input.ready()
           let output = ''
           for await (const event of turn.events) {
+            if (event.type === 'text_delta') input.activity('model')
+            if (event.type === 'tool_call')
+              input.activity(
+                event.status === 'completed' || event.status === 'failed' ? 'waiting' : 'tool',
+                event.kind,
+              )
             if (
               event.type === 'text_delta' &&
               event.stream !== 'thought' &&
@@ -244,14 +249,14 @@ function acpClient(
   skills: string,
   onError: (error: unknown) => void,
   dispatch: Dispatch,
-): Client {
+): Backend {
   const { run, id } = seat
   const preferences = new ModelPreferences(run.role(id).config.models)
   let session: { cwd: string; connection: Promise<Connection> } | undefined
   let steering: ((text: string) => Promise<boolean>) | undefined
   let closing: Promise<void> | undefined
 
-  async function execute({ input, batchId }: RunInput, cwd: string, signal: AbortSignal) {
+  async function execute(turn: BackendInput, cwd: string, signal: AbortSignal) {
     signal.throwIfAborted()
     const first = !session
     session ??= { cwd, connection: connect(seat, cwd, command, onError, signal, preferences) }
@@ -262,18 +267,18 @@ function acpClient(
     })
     try {
       signal.throwIfAborted()
-      let prompt = input
+      let prompt = turn.input
       if (first) {
         prompt =
           guidance(seat, skills) +
           '\nUse only the assigned teamwork MCP connection for collaboration. Do not create another Playbook. Report denied permissions or missing tools.\n\n' +
-          input
+          turn.input
         if (!client.resumed) prompt = run.newSessionPrompt(id, prompt)
       }
       steering = (text) => client.steer(text, signal)
-      return await client.invoke(prompt, signal, batchId)
+      return await client.invoke(prompt, signal, turn)
     } catch (error) {
-      // A failed turn may have acted. Only a later batch can open a new connection.
+      // A failed turn may have acted. Only a later input can open a new connection.
       steering = undefined
       if (!run.closed) {
         if (client.session) run.released(id, client.session)
