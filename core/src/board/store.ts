@@ -125,12 +125,11 @@ function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
     const op = operation(row.payload)
     lastGoalTime = Math.max(lastGoalTime, Date.parse(op.time))
     const saved = op.detail as Goal
-    // Older Boards assigned unique creation times within each playbook.
-    const id = saved.id ?? playbook + '/' + saved.createdAt
+    if (!saved.id) throw new Error('Invalid Board goal history: missing goal ID')
     if (op.action === 'add') {
-      goals.push({ ...saved, id, playbook, updatedAt: saved.updatedAt ?? saved.createdAt })
+      goals.push(saved)
     } else {
-      const i = goals.findIndex((g) => g.id === id)
+      const i = goals.findIndex((g) => g.id === saved.id)
       if (i < 0) throw new Error('Invalid Board goal history')
       if (op.action === 'update') goals[i] = saved
       else goals.splice(i, 1)

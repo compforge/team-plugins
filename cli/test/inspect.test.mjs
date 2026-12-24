@@ -299,6 +299,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     ...second,
     id: 'goals',
     type: 'board.goal_added',
+    goalId: 'lighting',
     role: 'main',
     input: 'Check lighting',
   }
@@ -360,17 +361,31 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const [legacy, omitted] = (await current()).runs
   assert.deepEqual(legacy.goals, [])
   assert.deepEqual(omitted.goals, [
-    { playbook: 'gallery', createdAt: goals.time, updatedAt: goals.time },
+    { id: goals.goalId, playbook: 'gallery', createdAt: goals.time, updatedAt: goals.time },
   ])
   const recorded = async () => (await (await get('events/reading')).json()).runs[0]
-  const open = [{ playbook: 'gallery', text: goals.input, createdAt: goals.time, updatedAt: goals.time }]
+  const open = [
+    {
+      id: goals.goalId,
+      playbook: 'gallery',
+      text: goals.input,
+      createdAt: goals.time,
+      updatedAt: goals.time,
+    },
+  ]
   assert.deepEqual((await recorded()).goals, open)
   assert.deepEqual(JSON.parse(run('stats', 'reading').stdout).runs[0].goals, open)
   assert.equal(run('board', 'reading').status, 1) // Event logs alone never create a Board.
   const stats = run('stats', 'reading').stdout
   assert.doesNotMatch(stats, /Only for the Leader/)
   assert.equal(JSON.parse(stats).runs[0].coordination.inputs, 1)
-  reading.record({ ...second, type: 'board.goal_completed', role: 'main', id: 'done', index: 0 })
+  reading.record({
+    ...second,
+    type: 'board.goal_completed',
+    role: 'main',
+    id: 'done',
+    goalId: goals.goalId,
+  })
   await reading.flush()
   assert.deepEqual((await recorded()).goals, [])
   const parallel = journal('codex', 'parallel', 'metadata')

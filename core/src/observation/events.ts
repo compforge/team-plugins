@@ -34,8 +34,7 @@ export type Observation =
       maxMembers?: number
     }
   | { type: 'board.goal_completed'; role: 'main'; goalId: string }
-  | { type: 'board.goal_completed'; role: 'main'; index: number }
-  | { type: 'board.goal_added'; role: 'main'; goalId?: string; input?: string }
+  | { type: 'board.goal_added'; role: 'main'; goalId: string; input?: string }
   | { type: 'board.goal_updated'; role: 'main'; goalId: string; createdAt: string; input?: string }
   | { type: 'playbook.closed'; reason: string }
   | { type: 'user.input'; input?: string }

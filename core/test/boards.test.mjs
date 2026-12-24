@@ -3,7 +3,6 @@ import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, statSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -153,35 +152,6 @@ test('same member on separate Boards has no shared context across sessions, harn
       .mode & 0o777,
     0o600,
   )
-})
-
-test('an open goal saved before IDs can be edited and completed across activations', () => {
-  const original = new BoardBinding(playbook, 'Done', host, scope)
-  original.board.completeGoal('main', original.board.goals('main')[0].id)
-  original.board.upsertGoal('main', 'Open')
-  original.close()
-  const db = new DatabaseSync(
-    join(process.env.HOME, '.teamwork/sessions/codex/thread-one/patch-review/board.sqlite'),
-  )
-  try {
-    db.exec(
-      "UPDATE operations SET payload=json_remove(payload, '$.detail.id', '$.detail.updatedAt') WHERE json_extract(payload, '$.zone')='goals'",
-    )
-  } finally {
-    db.close()
-  }
-  const { goals } = snapshot()
-  assert.equal(goals.length, 1)
-  const [goal] = goals
-  assert.ok(goal.id)
-  assert.equal(goal.updatedAt, goal.createdAt)
-  const run = new BoardBinding(playbook, undefined, host, scope)
-  const revised = run.board.upsertGoal('main', 'Revised', goal.id)
-  run.close()
-  const next = new BoardBinding(playbook, undefined, host, scope)
-  assert.deepEqual(next.board.completeGoal('main', goal.id), revised)
-  next.close()
-  assert.deepEqual(snapshot().goals, [])
 })
 
 test('goal revisions survive reopen in creation order and completion preserves the final text', () => {
