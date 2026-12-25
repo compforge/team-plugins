@@ -28,6 +28,54 @@ const thread = z.object({
   model: id.optional(),
   sandbox: z.object({ type: z.enum(['readOnly', 'workspaceWrite']) }),
 })
+const approvalPolicy = z.union([
+  z.enum(['on-request', 'on-failure', 'untrusted', 'never']),
+  z.object({ granular: z.record(z.string(), z.boolean()) }),
+])
+const approvalsReviewer = z.enum(['user', 'auto_review', 'guardian_subagent'])
+const approvalConfig = z.object({
+  config: z.object({
+    approval_policy: approvalPolicy.nullish(),
+    approvals_reviewer: approvalsReviewer.nullish(),
+  }),
+})
+const approvalDefaults = thread.extend({ approvalPolicy, approvalsReviewer })
+
+/** @spec Resume with the current Harness approvals even when the rollout saved different settings.
+ * @why Project trust and managed requirements can change defaults that config/read leaves unset.
+ * @case id=untrusted-resume,desc=unset policy in an untrusted project,expect=use Codex's effective policy
+ * @link docs/harness.md#codex-app-server
+ */
+async function resumeApprovals(
+  server: AppServer,
+  cwd: string,
+  model: string | undefined,
+  signal: AbortSignal,
+) {
+  let operation = 'config/read'
+  try {
+    const { config } = approvalConfig.parse(
+      await server.request('config/read', { cwd }, undefined, signal),
+    )
+    if (config.approval_policy && config.approvals_reviewer)
+      return { approvalPolicy: config.approval_policy, approvalsReviewer: config.approvals_reviewer }
+
+    // The private server already runs in cwd. An explicit cwd can persist project trust on start.
+    operation = 'thread/start'
+    const defaults = approvalDefaults.parse(
+      await server.request('thread/start', { ephemeral: true, model }, undefined, signal),
+    )
+    operation = 'thread/unsubscribe'
+    await server.request('thread/unsubscribe', { threadId: defaults.thread.id }, undefined, signal)
+    return { approvalPolicy: defaults.approvalPolicy, approvalsReviewer: defaults.approvalsReviewer }
+  } catch (error) {
+    signal.throwIfAborted()
+    // Config diagnostics can contain private Harness settings.
+    const reason = error instanceof RpcError ? ' (RPC ' + error.code + ')' : ''
+    throw new Error('Cannot resolve Codex approvals for resume during ' + operation + reason)
+  }
+}
+
 const threadHealth = z.object({
   thread: z.object({ id, status: z.object({ type: z.string() }) }),
 })
@@ -150,7 +198,7 @@ export class CodexClient implements Backend {
   }
 
   private request(method: string, params: unknown) {
-    // No delegation of human approval to a background model.
+    // Codex routes approvals. The member cannot answer interactive requests on the user's behalf.
     switch (method) {
       case 'item/commandExecution/requestApproval':
       case 'item/fileChange/requestApproval':
@@ -253,8 +301,6 @@ export class CodexClient implements Backend {
     const options = {
       cwd: this.cwd,
       model,
-      approvalPolicy: 'on-request',
-      approvalsReviewer: 'user',
       developerInstructions:
         guidance(
           this.seat,
@@ -264,8 +310,12 @@ export class CodexClient implements Backend {
     }
     let opened
     if (previous) {
+      const approvals = await resumeApprovals(server, this.cwd, model, signal)
+      signal.throwIfAborted()
       try {
-        opened = thread.parse(await server.request('thread/resume', { ...options, threadId: previous }))
+        opened = thread.parse(
+          await server.request('thread/resume', { ...options, ...approvals, threadId: previous }),
+        )
         if (opened.thread.id !== previous) throw new Error('Unexpected Codex resume identity')
       } catch (error) {
         if (!(

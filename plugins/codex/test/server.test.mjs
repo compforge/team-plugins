@@ -116,6 +116,56 @@ test('Main keeps only the latest due heartbeat per team and drains before idle',
   })
 })
 
+test('Main drops only expired idle notices before blocking and after a wakeup', async () => {
+  const main = new CodexMainClient(() => false)
+  const signal = new AbortController().signal
+  const busy = () => true
+  const send = (playbook, input, idleSignal) =>
+    main.run({ playbook, input, idleSignal, signal, heartbeat: false, deliveryId: input })
+  const old = new AbortController()
+  await send('a', 'old idle', old.signal)
+  old.abort()
+  const waiting = main.wait({ seconds: 45, signal, busy })
+  const stale = new AbortController()
+  const delivery = send('a', 'superseded idle', stale.signal)
+  queueMicrotask(() => stale.abort())
+  await delivery
+  await send('b', 'current idle', new AbortController().signal)
+  assert.deepEqual(await waiting, {
+    status: 'updated',
+    notices: [{ playbook: 'b', text: 'current idle' }],
+  })
+  await send('a', 'old idle', old.signal)
+  await send('a', 'system:idle')
+  await send('a', 'member failed')
+  assert.deepEqual(await main.wait({ seconds: 0, signal, busy }), {
+    status: 'updated',
+    notices: [
+      { playbook: 'a', text: 'system:idle' },
+      { playbook: 'a', text: 'member failed' },
+    ],
+  })
+})
+
+test('expired idle wakeups do not reset the wait deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const main = new CodexMainClient(() => false)
+  const signal = new AbortController().signal
+  const waiting = main.wait({ seconds: 45, signal, busy: () => true })
+  t.mock.timers.tick(44_000)
+  await main.run({
+    playbook: 'a',
+    input: 'expired',
+    deliveryId: 'old',
+    heartbeat: false,
+    idleSignal: AbortSignal.abort(),
+    signal,
+  })
+  await assert.rejects(main.wait({ seconds: 0, signal, busy: () => true }), /already pending/)
+  t.mock.timers.tick(1000)
+  assert.deepEqual(await waiting, { status: 'timeout' })
+})
+
 async function drain(call, notices = []) {
   for (let i = 0; i < 12; i++) {
     const result = await call('wait_updates', { seconds: 3 })
@@ -945,6 +995,42 @@ test('Codex does not start a thread when every candidate is missing', async (t) 
   assert.ok(!log().some((frame) => ['thread/start', 'turn/start'].includes(frame.method)))
 })
 
+test('wait_updates only reports the latest idle transition for the current goals', async (t) => {
+  const { call, assign, received } = await appFixture(t)
+  const check = () => call('wait_updates', { seconds: 0 })
+  const [goal] = (await call('read_goals')).goals
+  const finish = async () => {
+    await assign('hold')
+    await received()
+    await assign('steer')
+    for (let i = 0; i < 100; i++) {
+      if ((await call('read_members')).members[1].phase === 'idle') return
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    assert.fail('Member did not become idle')
+  }
+  await finish()
+  await assign('hold')
+  await received()
+  assert.deepEqual(await check(), { status: 'timeout' })
+  await assign('steer')
+  await drain(call)
+  await finish()
+  await finish()
+  const current = await check()
+  assert.equal(current.status, 'updated')
+  assert.deepEqual(
+    current.notices.map((n) => JSON.parse(n.text).sender),
+    ['system:idle'],
+  )
+  await finish()
+  await call('write_goal', { playbook: goal.playbook, action: 'upsert', id: goal.id, text: 'New scope' })
+  assert.deepEqual(await check(), { status: 'idle' })
+  await finish()
+  await call('write_goal', { playbook: goal.playbook, action: 'complete', id: goal.id })
+  assert.deepEqual(await check(), { status: 'idle' })
+})
+
 test('each Codex Client prefers its own successful model after reconnect', async (t) => {
   const { call, log, assign, initialGoal } = await appFixture(t)
   await assign('verify')
@@ -986,6 +1072,7 @@ test(
     assert.equal(state.members[1].lastResult, 'Verified')
     const first = log()
     const start = first.find((r) => r.method === 'thread/start')
+    assert.ok(!first.some((r) => r.method === 'config/read'))
     assert.equal(start.params.model, 'example')
     assert.deepEqual(start.params.dynamicTools.map((t) => t.name).sort(), [
       'post_message',
@@ -994,6 +1081,15 @@ test(
       'read_messages',
     ])
     assert.equal(first.find((r) => r.id === 'approval').result.decision, 'decline')
+    assert.deepEqual(first.find((r) => r.id === 'file').result, { decision: 'decline' })
+    assert.deepEqual(first.find((r) => r.id === 'permissions').result, {
+      permissions: {},
+      scope: 'turn',
+    })
+    assert.deepEqual(first.find((r) => r.id === 'elicitation').result, {
+      action: 'decline',
+      content: null,
+    })
     for (const id of [
       'late',
       'forbidden',
@@ -1030,9 +1126,96 @@ test(
         !missing,
       )
     }
+    const starts = log().filter((r) => r.method === 'thread/start')
+    assert.equal(starts.length, 2)
+    for (const { params } of starts) {
+      assert.ok(!('approvalPolicy' in params))
+      assert.ok(!('approvalsReviewer' in params))
+    }
     assert.equal((await call('read_messages', { receiver: 'main' })).messages.length, 3)
   },
 )
+test('Codex resolves missing approval settings without giving the temporary thread work', async (t) => {
+  const {
+    call,
+    initialGoal: { cwd },
+    log,
+    assign,
+  } = await appFixture(t)
+  await assign('verify')
+  await drain(call)
+  const original = log().find((r) => r.method === 'turn/start').params.threadId
+  for (const [config, defaults] of [
+    [
+      { approval_policy: null, approvals_reviewer: null },
+      { approvalPolicy: 'untrusted', approvalsReviewer: 'user' },
+    ],
+    [
+      { approval_policy: 'on-request' },
+      { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review' },
+    ],
+  ]) {
+    await call.restart()
+    const offset = log().length
+    writeFileSync(join(cwd, 'approvals.json'), JSON.stringify({ config, defaults }))
+    await call('playbook_list', { cwd })
+    await assign('resume')
+    assert.equal((await drain(call)).members[1].lastResult, 'Verified')
+    const frames = log().slice(offset)
+    const lifecycle = frames.filter((r) => r.method?.startsWith('thread/') || r.method === 'config/read')
+    assert.deepEqual(
+      lifecycle.map((r) => r.method),
+      ['config/read', 'thread/start', 'thread/unsubscribe', 'thread/resume'],
+    )
+    const [read, probe, release, resume] = lifecycle
+    assert.equal(read.params.cwd, resume.params.cwd)
+    assert.deepEqual(probe.params, { ephemeral: true, model: 'example' })
+    assert.notEqual(release.params.threadId, original)
+    assert.equal(resume.params.approvalPolicy, defaults.approvalPolicy)
+    assert.equal(resume.params.approvalsReviewer, defaults.approvalsReviewer)
+    assert.deepEqual(
+      frames.filter((r) => r.method === 'turn/start').map((r) => r.params.threadId),
+      [original],
+    )
+  }
+})
+
+test('Codex fails closed on approval lookup errors and unsupported sandboxes', async (t) => {
+  const {
+    call,
+    initialGoal: { cwd },
+    log,
+    assign,
+  } = await appFixture(t)
+  await assign('verify')
+  await drain(call)
+  for (const [settings, failure] of [
+    [{ error: 'private-setting' }, /config\/read.*-32600/],
+    [{ config: { approval_policy: 'never', approvals_reviewer: 'private-setting' } }, /config\/read/],
+    [
+      { config: { approval_policy: 'never', approvals_reviewer: 'user' }, sandbox: 'dangerFullAccess' },
+      /sandbox/,
+    ],
+  ]) {
+    await call.restart()
+    writeFileSync(join(cwd, 'approvals.json'), JSON.stringify(settings))
+    await call('playbook_list', { cwd })
+    await assign('resume')
+    const state = await drain(call)
+    assert.match(state.members[1].failure, failure)
+    assert.doesNotMatch(JSON.stringify(state), /private-setting/)
+  }
+  await call.close()
+  assert.doesNotMatch(JSON.stringify(log()), /private-setting/)
+  assert.equal(log().filter((r) => r.method === 'thread/start').length, 1)
+  assert.equal(log().filter((r) => r.method === 'thread/resume').length, 1)
+  assert.equal(log().filter((r) => r.method === 'turn/start').length, 1)
+  assert.doesNotMatch(
+    readFileSync(join(cwd, '.teamwork/sessions/codex/app-main/events.jsonl'), 'utf8'),
+    /private-setting/,
+  )
+})
+
 for (const correction of ['steer', 'decline'])
   test('App Server applies a correction once: ' + correction, { timeout: 10000 }, async (t) => {
     const { call, log, assign, received } = await appFixture(t)
@@ -1184,6 +1367,25 @@ test(
     configure('two')
     await exercise()
     await call.restart()
+    const policy = {
+      granular: {
+        sandbox_approval: true,
+        rules: false,
+        skill_approval: true,
+        request_permissions: false,
+        mcp_elicitations: true,
+      },
+    }
+    writeFileSync(
+      join(cwd, 'one/approvals.json'),
+      JSON.stringify({
+        config: {
+          approval_policy: policy,
+          approvals_reviewer: 'auto_review',
+          instructions: 'private-setting',
+        },
+      }),
+    )
     configure('three')
     await exercise()
     await call.close()
@@ -1194,8 +1396,17 @@ test(
     assert.deepEqual(threads('one'), ['thread/start', 'thread/resume'])
     assert.deepEqual(threads('two'), ['thread/start'])
     assert.deepEqual(threads('three'), ['thread/start'])
+    const rpc = readFileSync(join(cwd, 'rpc.log'), 'utf8')
+    assert.doesNotMatch(rpc, /private-setting/)
+    const resume = rpc
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
+      .find((r) => r.method === 'thread/resume')
+    assert.deepEqual(resume.params.approvalPolicy, policy)
+    assert.equal(resume.params.approvalsReviewer, 'auto_review')
     const history = readFileSync(join(directory, 'sessions/codex/first/events.jsonl'), 'utf8')
-    assert.doesNotMatch(history, /private-marker|CODEX_HOME|fingerprint/)
+    assert.doesNotMatch(history, /private-marker|CODEX_HOME|fingerprint|private-setting/)
     assert.deepEqual(
       new Set(
         history

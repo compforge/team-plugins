@@ -9,6 +9,7 @@ export interface Delivery {
   text: string
   task?: string
   trigger: Trigger
+  idleSignal?: AbortSignal
 }
 
 /** @spec One push source per member. Snapshot a routed Board post before waking the MemberController.
@@ -29,11 +30,12 @@ export class MessageSource {
     })
   }
 
-  system({ message, source, delivery }: Envelope) {
+  system({ message, source, delivery, idleSignal }: Envelope) {
     const { systemId, references = [] } = message
     this.enqueue({
       id: randomUUID(),
       text: JSON.stringify(message),
+      idleSignal,
       task: message.task,
       trigger: {
         kind: 'system',

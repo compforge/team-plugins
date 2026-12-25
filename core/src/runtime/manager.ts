@@ -7,6 +7,7 @@ import type { Observation, MessageTrigger } from '../observation/events.js'
 import { MemberController, type ControllerContext } from './controllers/member/index.js'
 import { membersTopic } from './controllers/board/roster.js'
 import type { BoardControllers } from './controllers/board/index.js'
+import type { Envelope } from './controllers/system.js'
 import { metadata } from './member.js'
 import type { Host } from './index.js'
 
@@ -54,6 +55,7 @@ export class Roster implements MessageRouter {
   readonly main: MemberController
   private readonly context: ControllerContext
   private readonly abort = new AbortController()
+  private idle?: AbortController
   private get signal() {
     return this.abort.signal
   }
@@ -79,7 +81,10 @@ export class Roster implements MessageRouter {
       save,
       membership,
       notice: (text) => this.notice(text),
-      changed: () => this.controllers.change('member.changed'),
+      changed: () => {
+        if (this.idle && this.busy) this.expireIdle()
+        this.controllers.change('member.changed')
+      },
     }
     const main = metadata(playbook.name, playbook.leader, 'main')
     this.main = new MemberController(
@@ -205,6 +210,22 @@ export class Roster implements MessageRouter {
   get mainReminderDue() {
     return !this.closed && this.main.reviewDue && this.busy
   }
+  /** @spec An idle notice belongs to one uninterrupted idle period and one revision of the Board goals.
+   * @why Main may still be admitting older deliveries when work resumes.
+   * @link docs/harness.md#codex-leader
+   */
+  system(envelope: Envelope, receiver: string) {
+    const member = this.get(receiver)
+    if (envelope.source !== 'idle') return member.system(envelope)
+    this.idle = new AbortController()
+    member.system({ ...envelope, idleSignal: this.idle.signal })
+    // An earlier recommendation from the same reconciliation can already have queued work.
+    if (this.busy) this.expireIdle()
+  }
+  expireIdle() {
+    this.idle?.abort()
+    this.idle = undefined
+  }
   reconcileProbes(now: number) {
     for (const member of this.addresses.values()) member.reconcileProbes(now)
   }
@@ -261,6 +282,7 @@ export class Roster implements MessageRouter {
   }
 
   async close() {
+    this.expireIdle()
     this.abort.abort()
     const pending = Array.from(this.addresses.values(), (controller) => controller.close())
     for (const m of this.addresses.values()) this.directory.remove(m.member.metadata.identity)

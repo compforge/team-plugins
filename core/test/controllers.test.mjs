@@ -16,6 +16,7 @@ async function definition(name = 'patch-review') {
 }
 
 function fixture(t, work = async () => 'done', probes) {
+  const idleSignals = new Map()
   const events = [],
     notices = [],
     inputs = []
@@ -28,12 +29,42 @@ function fixture(t, work = async () => 'done', probes) {
         return work(input)
       },
     })),
-    new MainClient(({ playbook, input }) => notices.push([playbook, JSON.parse(input)])),
+    new MainClient(({ playbook, input, idleSignal }) => {
+      if (idleSignal) idleSignals.set(playbook, idleSignal)
+      notices.push([playbook, JSON.parse(input)])
+    }),
   )
   t.after(() => team.close())
   const host = { observe: (e) => events.push(e), log() {} }
-  return { team, host, events, notices, inputs }
+  return { team, host, events, notices, inputs, idleSignals }
 }
+
+test('idle notices expire per Board on new work, goal changes and close', async (t) => {
+  const { team, host, idleSignals, notices } = fixture(t)
+  const a = team.open(await definition('a'), host, 'first')
+  const b = team.open(await definition('b'), host)
+  const send = (run) => run.sendMessage('main', { receivers: ['developer'], content: 'go' })
+  send(a)
+  send(b)
+  await tick()
+  const first = idleSignals.get('a')
+  const other = idleSignals.get('b')
+  assert.equal(first.aborted, false)
+  assert.equal(other.aborted, false)
+  assert.ok(notices.every(([, message]) => !('idleSignal' in message)))
+  send(a)
+  assert.equal(first.aborted, true)
+  await tick()
+  const next = idleSignals.get('a')
+  const [goal] = a.board.goals('main')
+  a.board.upsertGoal('main', goal.text, goal.id)
+  assert.equal(next.aborted, false)
+  a.board.completeGoal('main', goal.id)
+  assert.equal(next.aborted, true)
+  assert.equal(other.aborted, false)
+  await b.close()
+  assert.equal(other.aborted, true)
+})
 
 test('a default controller observes time, goals, members and ordered posts without generating reads or recursive posts', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
