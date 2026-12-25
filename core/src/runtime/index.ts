@@ -70,7 +70,9 @@ export class BoardBinding {
     this.store = new BoardStore(scope, playbook.name, this.id)
     this.controllers = new BoardControllers(
       boards.controllers(),
-      (published) => ({
+      (published, rosterChanges) => ({
+        rosterChanges,
+        watched: (topic) => this.roster.watched(topic),
         name: playbook.name,
         goals: this.board.goalSnapshot(),
         members: this.roster.observations(),
@@ -80,6 +82,9 @@ export class BoardBinding {
           read: (id) => this.store.read(id),
         },
       }),
+      ({ sender, topic, content }) => {
+        if (topic) this.board.publishSystem(sender, topic, content)
+      },
       (id, now) => this.roster.get(id).markSilent(now),
       (envelope, receiver) => this.roster.get(receiver).system(envelope),
       (event) => this.record(event),
@@ -104,33 +109,46 @@ export class BoardBinding {
       () => this.roster.list(),
       this.roster,
       (event, time = new Date().toISOString(), detail) => {
-        const m = this.roster.get(event.role)
-        m.onBoard(event, time)
-        switch (event.type) {
-          case 'board.goal_added':
-          case 'board.goal_updated':
-          case 'board.goal_completed': {
-            const action = {
-              'board.goal_added': 'add',
-              'board.goal_updated': 'update',
-              'board.goal_completed': 'complete',
-            }[event.type]
-            this.operation(m, 'goals', action, detail, time)
-            this.controllers.change('goal.changed')
-            break
-          }
-          case 'board.published':
-            this.operation(m, 'messages', 'publish', detail, time)
-            break
-          case 'board.read': {
-            const zone = event.via === 'members' || event.via === 'goals' ? event.via : 'messages'
-            this.operation(
-              m,
-              zone,
-              zone === 'messages' ? event.via : 'read',
-              zone === 'messages' ? { postIds: event.postIds } : undefined,
-              time,
-            )
+        if (event.type === 'board.published' && event.role.startsWith('system:')) {
+          this.store.save(this.roster.list(), {
+            time,
+            activationId: this.id,
+            zone: 'messages',
+            action: 'publish',
+            member: event.role,
+            role: event.role,
+            identity: event.role,
+            detail,
+          })
+        } else {
+          const m = this.roster.get(event.role)
+          m.onBoard(event, time)
+          switch (event.type) {
+            case 'board.goal_added':
+            case 'board.goal_updated':
+            case 'board.goal_completed': {
+              const action = {
+                'board.goal_added': 'add',
+                'board.goal_updated': 'update',
+                'board.goal_completed': 'complete',
+              }[event.type]
+              this.operation(m, 'goals', action, detail, time)
+              this.controllers.change('goal.changed')
+              break
+            }
+            case 'board.published':
+              this.operation(m, 'messages', 'publish', detail, time)
+              break
+            case 'board.read': {
+              const zone = event.via === 'members' || event.via === 'goals' ? event.via : 'messages'
+              this.operation(
+                m,
+                zone,
+                zone === 'messages' ? event.via : 'read',
+                zone === 'messages' ? { postIds: event.postIds } : undefined,
+                time,
+              )
+            }
           }
         }
         if (event.type === 'board.published' && event.input) {
@@ -332,6 +350,10 @@ export class BoardBinding {
     if (input.kind === 'progress' && sender !== this.main && sender.member.status.phase !== 'running')
       throw new Error('Progress requires a busy member')
     return this.board.publish(id, input, sender.activeTask)
+  }
+  removeMember(actor: string, member: string, force = false) {
+    if (actor !== 'main') throw new Error('Only the Leader can remove members')
+    return this.roster.remove(member, force, this.id)
   }
   readMessage(id: string, message: string) {
     return this.board.read(id, message)

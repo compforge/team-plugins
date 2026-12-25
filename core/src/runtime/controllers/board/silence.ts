@@ -11,6 +11,7 @@ export class SilenceController implements BoardController {
 
   reconcile(board: ReadonlyBoard, now: number) {
     const effects: BoardEffect[] = []
+    for (const change of board.rosterChanges) for (const id of change.removed) this.reported.delete(id)
     for (const m of board.members) {
       if (m.id === 'main') continue
       const silent = m.conditions.some((c) => c.type === 'Silent' && c.status === 'True')

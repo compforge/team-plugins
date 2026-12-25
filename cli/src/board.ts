@@ -8,6 +8,7 @@ export function roleOf(sender: string) {
 export function fields(message: Message): [string, unknown][] {
   const data: [string, unknown][] = [['content', message.content]]
   if (message.receivers.length) data.push(['receivers', message.receivers])
+  if (message.kind === 'progress' && message.where) data.push(['where', message.where])
   if (message.task) data.push(['task', message.task])
   if (message.replyTo) data.push(['replyTo', message.replyTo])
   return data
@@ -69,7 +70,7 @@ export function messagesMarkdown(
             ...(m.activity ? ['Activity ' + m.activity.kind + ' since ' + m.activity.startedAt] : []),
             'Last delivery ' + (m.lastDeliveryAt ?? '—'),
             'Last activity ' + (m.lastActivityAt ?? '—'),
-            'Last progress ' + (m.lastProgressAt ?? '—'),
+            'Last progress ' + (m.progress?.reportedAt ?? '—'),
             'Last reminder ' + (m.lastReminderAt ?? '—'),
           ].join(' · '),
       )

@@ -36,6 +36,7 @@ function tool<S extends z.ZodRawShape>(
     // MCP validates before the handler. Direct callers validate inside call.
     memberSchema: (playbook: string) => z.strictObject(shape, { error: memberError(playbook) }),
     call: (seat: Seat, input: unknown) => {
+      seat.signal?.throwIfAborted()
       return invoke(seat, inputSchema.parse(input, { error: memberError(seat.run.playbook.name) }))
     },
   }
@@ -56,9 +57,12 @@ export const messageTools = [
     'post_message',
     'Post a message to the shared Board. Every member can read it. Use a role ID to reach its task owner or first member, creating the first member if needed. You can also address existing members or post a watched topic. Only main can create a new role@name. kind defaults to message. Use question for a question, answer with replyTo for a response, or progress for an update. A reply defaults to the original sender and task. Direct posts with a matching task may reach a running member. For quiet progress omit receivers, topic and replyTo.',
     {
-      content: str,
+      content: str.describe('For progress, describe your work, what is complete and any blockers.'),
+      where: opt.describe(
+        'Progress only. Current workspace or resource, when relevant. Omission clears the previous location.',
+      ),
       kind,
-      topic: opt,
+      topic: opt.describe('Exact topic. The system. prefix is reserved.'),
       receivers: z.array(str).optional(),
       task: opt,
       replyTo: opt.describe('ID of a message on this Board. Required for kind answer.'),
@@ -99,7 +103,7 @@ export const messageTools = [
   ),
   tool(
     'read_members',
-    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Send to a role ID or an existing member ID. Members show phase, activity and conditions. Silent indicates missing activity. Healthy reports a backend check. Neither proves work has stopped. Pending counts inputs awaiting backend admission. A running member can have zero pending inputs. Members see only their own team. Main also receives results and faults.',
+    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Send to a role ID or an existing member ID. Members show phase, activity, conditions and the latest reported progress. Check its task and time. Use read_messages with progress.messageId for the full post. Silent indicates missing activity. Healthy reports a backend check. Neither proves work has stopped. Pending counts inputs awaiting backend admission. A running member can have zero pending inputs. Members see only their own team. Main also receives results and faults.',
     {},
     ({ run, id }) => run.readMembers(id),
   ),

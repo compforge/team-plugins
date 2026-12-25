@@ -442,6 +442,23 @@ th:first-child {
 .zones td {
   padding-block: 7px;
 }
+.member-progress {
+  display: grid;
+  gap: 4px;
+  width: clamp(200px, 19vw, 320px);
+}
+.member-progress,
+.member-progress button,
+.progress-context {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.member-progress .row,
+.progress-context {
+  color: var(--muted);
+  font-size: 12px;
+}
 .zones ol {
   margin: 0;
   padding-left: 22px;

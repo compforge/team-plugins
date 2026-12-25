@@ -338,7 +338,7 @@ test('silence only triggers health and repeated checks update a single condition
   )
   assert.equal(state().conditions.filter((c) => c.type === 'Healthy').length, 1)
   assert.equal(state().lastActivityAt, before.lastActivityAt)
-  assert.equal(state().lastProgressAt, before.lastProgressAt)
+  assert.deepEqual(state().progress, before.progress)
   assert.equal(state().phase, 'running')
   assert.equal(inputs.length, 1)
   assert.equal(run.board.list('main').messages.length, 1)
@@ -484,4 +484,112 @@ test('a client without health does not run unrelated probes or delay the silence
   assert.equal(warnings().length, 1)
   assert.match(warnings()[0][1].content, /No health probe/)
   assert.ok(state().conditions.every((c) => !c.lastProbeTime))
+})
+
+const rosterTopic = 'system.roles.developer.members.changed'
+
+test('watched membership changes are durable ordered posts, one per action, never activity', async (t) => {
+  const { team, host, events, inputs } = fixture(t)
+  const book = await definition()
+  book.roles.get('reviewer').watch.push(rosterTopic)
+  const run = team.open(book, host)
+  const send = (...receivers) => run.sendMessage('main', { receivers, content: 'work' })
+  const first = send('developer@one')
+  send('developer@two', 'developer@three')
+  send('developer@two')
+  await tick()
+  const notices = () =>
+    run.board.list('main', { topic: rosterTopic }).messages.map((m) => run.readMessage('main', m.id))
+  assert.equal(run.board.list('main').messages[0].id, first.id)
+  assert.deepEqual(
+    notices().map((m) => m.sender),
+    ['system:roster', 'system:roster'],
+  )
+  assert.match(notices()[0].content, /0 -> 1/)
+  assert.match(notices()[1].content, /1 -> 3\nAdded: developer@two, developer@three/)
+  assert.equal(inputs.filter((i) => JSON.parse(i.input).topic === rosterTopic).length, 2)
+  for (const id of ['main', 'developer@two'])
+    assert.throws(() => run.sendMessage(id, { content: 'fake', topic: rosterTopic }), /reserved/)
+  await run.removeMember('main', 'developer@one')
+  assert.deepEqual(send('developer').receivers, ['developer@two'])
+  await tick()
+  await run.removeMember('main', 'developer@two')
+  await run.removeMember('main', 'developer@three')
+  await tick()
+  assert.match(notices().at(-1).content, /1 -> 0\nAdded: none\nRemoved: developer@three\nMembers: none/)
+  assert.equal(notices().length, 5)
+  assert.equal(
+    events.some((e) => e.type === 'controller.failed'),
+    false,
+  )
+  assert.equal(
+    summarize(events)[0].roster.some((m) => m.role === 'developer'),
+    false,
+  )
+})
+
+test('unwatched roles stay quiet and forced removal isolates queued, active and late work', async (t) => {
+  const done = Promise.withResolvers()
+  const { team, host, events, inputs } = fixture(t, () => done.promise)
+  const run = team.open(await definition(), host)
+  const send = () => run.sendMessage('main', { receivers: ['developer@api'], content: 'work' })
+  assert.throws(() => run.removeMember('reviewer', 'developer@api'), /Leader/)
+  await assert.rejects(run.removeMember('main', 'main'), /main/)
+  send()
+  const rejected = run.removeMember('main', 'developer@api')
+  const queued = run.removeMember('main', 'developer@api', true)
+  await assert.rejects(rejected, /force/)
+  assert.equal((await queued).pending, 1)
+  assert.equal(inputs.length, 0)
+  send()
+  await tick()
+  await assert.rejects(run.removeMember('main', 'developer@api'), /force/)
+  const result = await run.removeMember('main', 'developer@api', true)
+  assert.match(result.warning, /still be active/)
+  assert.equal(inputs[0].signal.aborted, true)
+  send()
+  await tick()
+  assert.equal(inputs[1].signal.aborted, false)
+  done.resolve('done')
+  await tick()
+  assert.equal(
+    events.filter((e) => e.type === 'member.completed' && e.role === 'developer@api').length,
+    1,
+  )
+  assert.equal(run.board.list('main', { topic: rosterTopic }).messages.length, 0)
+  assert.equal(run.status().members[1].phase, 'idle')
+})
+
+test('removing a faulted member preserves uncertainty and frees capacity', async (t) => {
+  const { ExecutionUnconfirmed } = await import('../dist/index.js')
+  const { team, host } = fixture(t, async () => {
+    throw new ExecutionUnconfirmed('disconnected')
+  })
+  const book = await definition()
+  book.config.maxMembers = 1
+  const run = team.open(book, host)
+  run.sendMessage('main', { receivers: ['developer'], content: 'work' })
+  await tick()
+  const result = await run.removeMember('main', 'developer')
+  assert.equal(result.fault.reason, 'disconnected')
+  assert.match(result.warning, /prior effects/)
+  assert.deepEqual(run.sendMessage('main', { receivers: ['reviewer'], content: 'check' }).receivers, [
+    'reviewer',
+  ])
+})
+
+test('a self-watch cannot reallocate the last removed member', async (t) => {
+  const { team, host } = fixture(t)
+  const book = await definition()
+  book.roles.get('developer').watch.push(rosterTopic)
+  const run = team.open(book, host)
+  run.sendMessage('main', { receivers: ['developer'], content: 'work' })
+  await tick()
+  await run.removeMember('main', 'developer')
+  await tick()
+  assert.deepEqual(
+    run.status().members.map((m) => m.id),
+    ['main'],
+  )
+  assert.equal(run.board.list('main', { topic: rosterTopic }).messages.length, 2)
 })

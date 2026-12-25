@@ -417,8 +417,19 @@ test(
 test('Board tools page through matching progress and read full evidence beyond the preview', async (t) => {
   const { call, initialGoal } = await connect(t)
   await call('write_goal', initialGoal)
-  const { message: first } = await call('post_message', { kind: 'progress', content: 'Checkpoint one' })
+  const { message: first } = await call('post_message', {
+    kind: 'progress',
+    where: 'docs/api.md',
+    content: 'Checkpoint one',
+  })
+  assert.equal(first.where, 'docs/api.md')
+  assert.equal((await call('read_members')).members[0].progress.messageId, first.id)
+  await assert.rejects(
+    call('post_message', { where: 'docs/api.md', content: 'invalid' }),
+    /Only progress/,
+  )
   await call('post_message', { kind: 'progress', content: 'Unrelated update' })
+  assert.equal((await call('read_members')).members[0].progress.where, undefined)
   const { message: last } = await call('post_message', {
     kind: 'progress',
     content: 'x'.repeat(9000) + 'Checkpoint two',
@@ -1073,6 +1084,7 @@ test('the Leader posts once and watched handoffs finish without native actions',
     'read_goals',
     'read_members',
     'read_messages',
+    'remove_member',
     'wait_updates',
     'write_goal',
   ])
@@ -1234,3 +1246,19 @@ test(
     assert.ok(!existsSync(join(cwd, '.teamwork/config.json')))
   },
 )
+
+test('Leader removes an exact local member from the selected Board', async (t) => {
+  const { call, initialGoal } = await connect(t)
+  const { playbook } = initialGoal
+  await call('write_goal', initialGoal)
+  await assert.rejects(call('remove_member', { member: 'developer' }))
+  await assert.rejects(call('remove_member', { playbook, member: 'main' }), /main/)
+  await call('post_message', { playbook, receivers: ['developer'], content: 'review' })
+  await drain(call)
+  const result = await call('remove_member', { playbook, member: 'developer' })
+  assert.equal(result.removed, true)
+  assert.deepEqual(
+    (await call('read_members', { playbook })).members.map((m) => m.id),
+    ['main'],
+  )
+})

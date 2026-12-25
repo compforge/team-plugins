@@ -24,7 +24,7 @@ Inspector 依次从当前 Codex Home 和本地配置中声明的 Codex Home 读�
 
 **All Playbooks** 合并展示各队数据，点击 Playbook 标签聚焦一个团队。合并只发生在 Inspector，成员的工具访问仍限定在自己的 Board。
 
-- **Members** 展示本地地址、完整身份、阶段和活动时间。刚排队的成员可能尚未加入。点击成员跳到 Timeline 查看操作。
+- **Members** 展示本地地址、完整身份、阶段和活动时间。刚排队的成员可能尚未加入。点击成员跳到 Timeline 查看操作。**Latest progress** 显示最近一次汇报的任务、位置、正文预览和时间。点击预览阅读原帖，点击 **History** 查看该 Board 上对应地址的历史汇报。
 - **Goals** 按创建时间列出未完成目标。在 Timeline 选择 **Goals**，按目标 ID 对照 `board.goal_added`、`board.goal_updated` 和 `board.goal_completed` 中的各版内容。
 - **Messages** 从最新 20 条开始，底部最新。上滑加载更早消息，**Jump to latest** 返回最新。箭头显示显式收件人，订阅者可能不在箭头中。点击主题筛选，**Reply to** 跳到已加载的原文，时间旁的菜单可查看类型、角色、任务和完整 ID。
 
@@ -72,7 +72,9 @@ teamwork board <session> --playbook patch-review --history --format json
 
 在 Timeline 按事件的 `source` 定位 Board Controller。例如，`source` 为 `loop` 的提醒在成员收到的消息中显示为 `sender: "system:loop"`。规则产生提醒时记录 `controller.triggered`，用 `systemId` 关联系统消息，`postIds` 可以回查触发告警的共享帖子。冷却或同轮已有告警时可见 `controller.suppressed`，规则异常记录为 `controller.failed`。未命中的时钟检查不产生告警事件。
 
-`system_message.delivered` 表示 Client 接收主动通知或插件取走成员提醒。成员已报告进展、结束工作或关闭绑定时，未取走的进展提醒记录为 `system_message.expired`。交付确认不代表 Agent 已采取行动。系统消息不计入共享帖子或直接委派次数。
+`system_message.delivered` 表示 Client 接收主动通知或插件取走成员提醒。成员已报告进展、结束工作或关闭绑定时，未取走的进展提醒记录为 `system_message.expired`。交付确认不代表 Agent 已采取行动。定向提醒不计入共享帖子或直接委派次数。通过系统主题发布的帖子记录为 `board.published`，按订阅统计投递。
+
+`member.removed` 记录移除前的阶段、待投递数、是否强制及已有故障。时间线在此结束该成员的区间，历史记录保留。区间结束只表示绑定失效，不能证明旧进程已停止。
 
 ### 委派与投递统计
 
@@ -84,7 +86,7 @@ teamwork stats <thread-id>
 teamwork tail <thread-id>
 ```
 
-这些命令读取 Codex 日志。`stats` 按每次运行输出摘要，`delegation` 中包含 `assignments`、`subscriptions` 和 `byRole`。`roster` 可以对照最近活动、进展和提醒时间。目标统计仅覆盖当次记录，完整在办目标看 Board。`tail` 从头输出完整 JSON 行并跟随追加。
+这些命令读取 Codex 日志。`stats` 按每次运行输出摘要，`delegation` 中包含 `assignments`、`subscriptions` 和 `byRole`。`roster` 可以对照最近活动、进展和提醒时间。目标统计仅覆盖当次记录，完整在办目标看 Board。仅记录元数据时，摘要中的 `progress` 只保留消息 ID 和汇报时间。`tail` 从头输出完整 JSON 行并跟随追加。
 
 ### 上下文使用
 

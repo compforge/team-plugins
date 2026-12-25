@@ -156,16 +156,25 @@ export class Board {
   publish(id: string, input: MessageInput, activeTask?: string) {
     this.role(id)
     const draft = prepareMessage(id, input, (ref) => this.store.read(ref), activeTask)
-    const { receivers, subscribers, deliver } = this.router.plan(
-      draft,
-      !!input.replyTo && input.receivers === undefined,
-    )
+    const implicit = !!input.replyTo && input.receivers === undefined
+    if (implicit && this.store.removedSince(draft.receivers[0]!, input.replyTo!))
+      throw new Error('Original sender was removed. Specify a current receiver.')
+    return this.post(draft, implicit)
+  }
+
+  publishSystem(sender: `system:${string}`, topic: string, content: string) {
+    if (!topic.startsWith('system.')) throw new Error('Expected a system topic')
+    return this.post({ sender, topic, content, receivers: [], kind: 'message' }, false)
+  }
+
+  private post(draft: ReturnType<typeof prepareMessage>, implicit: boolean) {
+    const { receivers, subscribers, deliver } = this.router.plan(draft, implicit)
     const message = createMessage(draft, receivers)
     this.record(
       {
         type: 'board.published',
         kind: message.kind,
-        role: id,
+        role: message.sender,
         postId: message.id,
         topic: message.topic,
         input: message,

@@ -452,10 +452,10 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     role: 'main',
     postId: 'r',
     subscribers: [],
-    input: { content: 'Lighting checked' },
+    input: { kind: 'progress', content: 'Lighting checked' },
   })
   await reading.flush()
-  assert.equal((await recorded()).roster[0].latestProgress, 'Lighting checked')
+  assert.equal((await recorded()).roster[0].progress.content, 'Lighting checked')
   const linked = await (await get('events/reading?board=gallery')).json()
   assert.doesNotMatch(JSON.stringify(linked), /Summer|Lighting checked/)
   assert.equal(linked.runs[0].posts, 2)
@@ -502,7 +502,11 @@ test(
     first.close()
     const second = new BoardBinding(playbook, 'Check lighting', host, scope)
     second.board.read('main', message.id)
-    const progress = second.sendMessage('main', { kind: 'progress', content: 'Lighting checked' })
+    const progress = second.sendMessage('main', {
+      kind: 'progress',
+      where: 'Gallery A',
+      content: 'Lighting checked',
+    })
     second.close()
     new BoardBinding(playbook, 'Other harness', host, { ...scope, harness: 'dsh' }).close()
     const current = json('thread')
@@ -518,6 +522,8 @@ test(
     assert.equal(current.history, undefined)
     const md = run('thread').stdout
     assert.match(md, /main as leader/)
+    assert.match(md, /#### where\n\n~~~text\nGallery A/)
+    assert.equal(current.members[0].progress.where, 'Gallery A')
     assert.match(md, /0 pending · Ready True .*Responsive Unknown/)
     assert.match(md, /Last delivery .*Last activity .*Last progress .*Last reminder /)
     assert.match(md, /~~~~text\nSummer \*\*exhibit\*\*\n~~~\nsecond\n~~~~/)
@@ -595,7 +601,11 @@ test(
     assert.equal(board.history, undefined)
     const activity = await (await get('activity/thread/patch-review')).json()
     assert.equal(activity.history.length, history.length)
-    assert.doesNotMatch(JSON.stringify(activity), /Summer|Lighting checked/)
+    assert.doesNotMatch(JSON.stringify(activity), /Summer|Lighting checked|Gallery A/)
+    assert.deepEqual(activity.members[0].progress, {
+      messageId: progress.id,
+      reportedAt: progress.createdAt,
+    })
     const view = project({ boards: [activity], events: [], runs: [] })
     assert.ok(view.groups[0].saved.has(message.id))
     assert.equal(view.groups[0].posts.length, 2)

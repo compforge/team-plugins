@@ -3,14 +3,24 @@ import type { BoardMember, Goal } from '../../../board/index.js'
 import type { Message } from '../../../board/message.js'
 import type { BoardStore } from '../../../board/store.js'
 
-export type BoardChange = 'tick' | 'message.published' | 'member.changed' | 'goal.changed'
+export type BoardChange =
+  'roster.changed' | 'tick' | 'message.published' | 'member.changed' | 'goal.changed'
 
 export interface Publication {
   readonly message: Message
   readonly subscribers: readonly string[]
 }
 
+export interface RosterChange {
+  readonly role: string
+  readonly added: readonly string[]
+  readonly removed: readonly string[]
+  readonly members: readonly string[]
+}
+
 export interface ReadonlyBoard {
+  watched(topic: string): boolean
+  readonly rosterChanges: readonly RosterChange[]
   readonly name: string
   readonly members: readonly Readonly<
     BoardMember & {

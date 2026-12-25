@@ -46,13 +46,13 @@ export function registerAcpClients(
     if (harness.backend !== 'acp') continue
     clients.register(
       run.playbook.roles.get(roleId)!.identity,
-      ({ metadata: { id }, spec: { role } }, observer) => {
+      ({ metadata: { id }, spec: { role }, signal }, observer) => {
         const skills = role.skills.length
           ? 'Check your own skill catalog for ' +
             role.skills.join(', ') +
             '. Report unavailable skills to the Leader.'
           : ''
-        return memberClient(observer, acpClient({ run, id }, harness, skills, onError, dispatch))
+        return memberClient(observer, acpClient({ run, id, signal }, harness, skills, onError, dispatch))
       },
     )
   }
@@ -158,6 +158,8 @@ async function connect(
       const model = await selectModel(acp, handle, preferences.candidates, signal, onError)
       // ACP session/load takes the protocol ID, which can differ from the agent's own ID.
       const session = handle.backendSessionId
+      signal.throwIfAborted()
+      seat.signal?.throwIfAborted()
       seat.run.bound(seat.id, 'acp', session, model)
       return {
         session,
@@ -283,7 +285,7 @@ function acpClient(
     } catch (error) {
       // A failed turn may have acted. Only a later input can open a new connection.
       steering = undefined
-      if (!run.closed) {
+      if (!run.closed && !seat.signal?.aborted) {
         if (client.session) run.released(id, client.session)
         session = undefined
         closing = client.close()

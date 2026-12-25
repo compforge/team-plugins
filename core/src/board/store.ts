@@ -186,9 +186,17 @@ export function readBoard(harness: string, session: string, playbook: string): B
 
 export function readBoardActivity(harness: string, session: string, playbook: string) {
   return inspect(harness, session, playbook, (db, board) => {
+    // The activity view omits report text and locations, including the roster copy.
+    for (const member of board.members) {
+      if (!member.progress) continue
+      const { messageId, reportedAt } = member.progress
+      member.progress = { messageId, reportedAt }
+    }
     const history = db
       .prepare(
-        'SELECT coalesce(posts.activity,operations.payload) AS payload FROM operations LEFT JOIN posts USING(seq) ORDER BY operations.seq',
+        `SELECT coalesce(CASE WHEN posts.kind='progress' THEN json_remove(posts.activity,'$.detail.where')
+           ELSE posts.activity END, operations.payload) AS payload
+         FROM operations LEFT JOIN posts USING(seq) ORDER BY operations.seq`,
       )
       .all()
       .map((row) => operation(row.payload))
@@ -325,10 +333,21 @@ export class BoardStore {
     this.sessions = sessions
     const latest = this.db
       .prepare(
-        "SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind='progress')",
+        "SELECT sender,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts WHERE kind!='progress' GROUP BY sender)",
       )
-      .all() as Pick<Message, 'sender' | 'kind' | 'id'>[]
-    return { ...board, lastGoalTime, latest }
+      .all() as Pick<Message, 'sender' | 'id'>[]
+    return { ...board, lastGoalTime, latest: latest.filter((p) => !this.removedSince(p.sender, p.id)) }
+  }
+
+  // History is immutable. A reused local address starts with no inherited task ownership.
+  removedSince(member: string, post: string) {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM operations
+      WHERE json_extract(payload,'$.action')='remove' AND json_extract(payload,'$.member')=?
+      AND seq > (SELECT seq FROM posts WHERE id=?) LIMIT 1`,
+      )
+      .get(member, post)
   }
 
   // Use the latest explicit assignment from Main on this Board. The address is
@@ -336,7 +355,7 @@ export class BoardStore {
   assigned(role: string, task: string) {
     const row = this.db
       .prepare(
-        `SELECT json_extract(payload,'$.detail.receivers') AS ids
+        `SELECT id, json_extract(payload,'$.detail.receivers') AS ids
          FROM posts JOIN operations USING(seq)
          WHERE sender='main' AND kind='message'
            AND json_extract(payload,'$.detail.task')=?
@@ -350,7 +369,7 @@ export class BoardStore {
     const ids = (JSON.parse(String(row.ids)) as unknown[]).filter(
       (id): id is string => typeof id === 'string' && (id === role || id.startsWith(role + '@')),
     )
-    if (ids.length === 1) return ids[0]
+    if (ids.length === 1 && !this.removedSince(ids[0]!, String(row.id))) return ids[0]
   }
 
   /** Resolve replies from this Board's original posts, including those before reentry. */
@@ -359,6 +378,8 @@ export class BoardStore {
       .prepare(
         `SELECT DISTINCT sender FROM posts JOIN operations USING(seq)
          WHERE role=? AND kind='message' AND sender!='main'
+           AND NOT EXISTS (SELECT 1 FROM operations r WHERE json_extract(r.payload,'$.action')='remove'
+             AND json_extract(r.payload,'$.member')=posts.sender AND r.seq>posts.seq)
            AND json_extract(payload,'$.detail.task')=?
          LIMIT 2`,
       )
@@ -375,7 +396,7 @@ export class BoardStore {
   }
 
   save(members: BoardMember[], operation?: BoardOperation) {
-    if (!this.scope && operation?.action !== 'publish') return
+    if (!this.scope && operation?.action !== 'publish' && operation?.action !== 'remove') return
     const updated = new Date().toISOString()
     this.db.exec('BEGIN IMMEDIATE')
     try {

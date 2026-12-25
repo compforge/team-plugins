@@ -233,7 +233,7 @@ export class CodexClient implements Backend {
       (method, data) => this.request(method, data),
       (error) => {
         if (this.active) this.active.done.reject(error)
-        else if (this.server === server && this.threadId && !run.closed) {
+        else if (this.server === server && this.threadId && !run.closed && !this.seat.signal?.aborted) {
           run.released(id, this.threadId)
           this.threadId = undefined
           this.server = undefined
@@ -329,7 +329,7 @@ export class CodexClient implements Backend {
       this.preferences.lastSuccessful = this.model
       return end.items?.findLast((item) => item.type === 'agentMessage')?.text ?? active.output ?? ''
     } catch (error) {
-      if (!run.closed && this.threadId) run.released(id, this.threadId)
+      if (!run.closed && !signal.aborted && this.threadId) run.released(id, this.threadId)
       if (!this.closing) await this.disconnect()
       if (
         submitted &&

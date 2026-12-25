@@ -7,6 +7,7 @@ import {
   clearProbes,
   block,
   initialStatus,
+  reportedProgress,
   identity,
   type MemberStatus,
   type MemberCondition,
@@ -14,14 +15,13 @@ import {
 } from '../runtime/member.js'
 import type { FaultReason, PlaybookEvent, Trigger } from './events.js'
 
-type RecordedMember = BoardMember & { latestProgress?: string }
 interface Delivery {
   role: string
   deliveryId: string
   queued: string
   trigger: Trigger
   method?: 'run' | 'steer'
-  outcome?: 'delivered' | 'failed'
+  outcome?: 'delivered' | 'failed' | 'cancelled'
   steering?: 'accepted' | 'declined' | 'unknown'
   waitMs?: number
 }
@@ -105,7 +105,7 @@ export function summarize(events: PlaybookEvent[]) {
     const activation = group.find((e) => e.type === 'playbook.activated')
     const definitions = new Map(activation?.roles.map((p) => [p.id, p]))
     const participants = new Map(definitions)
-    const membership = new Map<string, MemberStatus & { latestProgress?: string }>()
+    const membership = new Map<string, MemberStatus>()
     const byRole = new Map<string, { role: string; assignments: number; subscriptions: number }>()
     function stats(role: string) {
       let row = byRole.get(role)
@@ -166,6 +166,25 @@ export function summarize(events: PlaybookEvent[]) {
             watch: e.first && definition ? definition.watch : [],
           })
           break
+        }
+        case 'member.removed': {
+          membership.delete(e.role)
+          bindings.delete(e.role)
+          faults.delete(e.role)
+          const interval = active.get(e.role)
+          if (interval) interval.finished = e.time
+          active.delete(e.role)
+          for (const job of byId.values())
+            if (job.role === e.role && !job.outcome) job.outcome = 'cancelled'
+          const participant = participants.get(e.role)
+          if (participant?.watch.length) {
+            const successor = [...participants.values()].find(
+              (p) => p.role === participant.role && membership.has(p.id),
+            )
+            if (successor) successor.watch = participant.watch
+            participant.watch = []
+          }
+          continue
         }
         case 'member.bound':
           if (member) {
@@ -258,10 +277,7 @@ export function summarize(events: PlaybookEvent[]) {
         }
         case 'board.published':
           posts++
-          if (e.kind === 'progress' && member) {
-            member.lastProgressAt = e.time
-            member.latestProgress = e.input?.content
-          }
+          if (e.kind === 'progress' && member) member.progress = reportedProgress(e, e.time)
           break
         case 'playbook.closed':
           closed = e.reason
@@ -272,7 +288,7 @@ export function summarize(events: PlaybookEvent[]) {
     // Host deliveries have a separate lifecycle from delegated turns.
     const all = [...byId.values()]
     const deliveries = all.filter((b) => b.role !== 'main')
-    const roster: RecordedMember[] = []
+    const roster: BoardMember[] = []
     const roles = [...participants.values()].map((role) => {
       const jobs = all.filter((b) => b.role === role.id)
       const queue = jobs.filter((d) => !d.outcome)

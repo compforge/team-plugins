@@ -66,7 +66,12 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   run.sendMessage(developer, { topic: 'changes.ready', content: 'Tests passed' })
   await tick()
   assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
-  run.board.report(developer, 'Check historic dates')
+  const report = run.board.publish(developer, {
+    kind: 'progress',
+    where: 'src/dates',
+    task: 'dates',
+    content: 'Check historic dates',
+  })
   run.sendMessage(developer, { content: 'shared question', receivers: ['main'] })
   run.board.report('main', 'Review in progress')
   const goal = run.board.goals('main')[0]
@@ -85,6 +90,9 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
     const [main, api] = run.board.members('main')
     assert.equal(main.role, 'leader')
+    assert.equal(api.progress.messageId, report.id)
+    assert.equal(api.progress.where, 'src/dates')
+    assert.ok(run.newSessionPrompt(developer, 'Continue').includes(report.id))
     assert.equal(api.identity, 'patch-review/developer/api')
     assert.deepEqual(snapshot().members[1], { ...previous.members[1], conditions: api.conditions })
     assert.deepEqual(
@@ -499,6 +507,56 @@ test('reopening a Board retains posts but starts a fresh loop window', async () 
     assert.equal(
       events.filter((e) => e.type === 'controller.triggered' && e.source === 'loop').length,
       0,
+    )
+  } finally {
+    await run.close()
+  }
+})
+
+test('removal survives restore without losing evidence or resurrecting old task and session bindings', async () => {
+  const book = await loadPlaybook(definition)
+  const topic = 'system.roles.developer.members.changed'
+  book.leader.watch.push(topic)
+  const runtime = {
+    ...host,
+    clients: new ScriptedClients(() => ({
+      async close() {},
+      async run() {
+        return 'done'
+      },
+    })),
+  }
+  let run = new BoardBinding(book, undefined, runtime, scope)
+  const member = 'developer@api'
+  run.sendMessage('main', { receivers: ['developer@first'], content: 'first' })
+  run.sendMessage('main', { receivers: [member], task: 'prior', content: 'work' })
+  await tick()
+  run.bound(member, 'codex', 'previous')
+  const post = run.sendMessage(member, { task: 'prior', content: 'evidence' })
+  await run.removeMember('main', member)
+  await tick()
+  await run.close()
+  run = new BoardBinding(book, undefined, runtime, scope)
+  try {
+    await tick()
+    assert.equal(run.board.list('main', { topic }).messages.length, 3)
+    assert.deepEqual(
+      run.status().members.map((m) => m.id),
+      ['main', 'developer@first'],
+    )
+    assert.equal(run.readMessage('main', post.id).content, 'evidence')
+    assert.throws(() => run.sendMessage('main', { replyTo: post.id, content: 'late' }), /removed/)
+    assert.throws(
+      () => run.sendMessage('developer@first', { receivers: [member], content: 'late' }),
+      /UNKNOWN_MEMBER/,
+    )
+    run.sendMessage('main', { receivers: [member], content: 'fresh' })
+    await tick()
+    assert.equal(run.previousSession(member, 'codex'), undefined)
+    assert.throws(() => run.sendMessage('main', { replyTo: post.id, content: 'late' }), /removed/)
+    assert.deepEqual(
+      run.sendMessage('main', { receivers: ['developer'], task: 'prior', content: 'new' }).receivers,
+      ['developer@first'],
     )
   } finally {
     await run.close()

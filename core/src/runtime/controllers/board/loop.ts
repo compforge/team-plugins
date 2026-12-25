@@ -20,12 +20,18 @@ export class LoopController implements BoardController {
 
   reconcile(board: ReadonlyBoard, now: number) {
     const alerts: Recommendation[] = []
+    const removed = new Set(board.rosterChanges.flatMap((change) => change.removed))
     for (const [key, exchange] of this.exchanges) {
+      if (exchange.pair.some((id) => removed.has(id))) {
+        this.exchanges.delete(key)
+        continue
+      }
       exchange.turns = exchange.turns.filter((t) => now - t.time <= windowMs)
       if (!exchange.turns.length && exchange.quietUntil <= now) this.exchanges.delete(key)
     }
     for (const { message, subscribers } of board.messages.published) {
       const { sender, task, receivers, id } = message
+      if (removed.has(sender) || sender.startsWith('system:')) continue
       if (sender === 'main') {
         // An explicit same-task message to both peers starts a new discussion.
         if (receivers.length >= 2) {
@@ -37,7 +43,7 @@ export class LoopController implements BoardController {
         continue
       }
       for (const peer of subscribers) {
-        if (peer === 'main' || peer === sender) continue
+        if (removed.has(peer) || peer === 'main' || peer === sender) continue
         const pair = [sender, peer].sort()
         const key = JSON.stringify([task, ...pair])
         let exchange = this.exchanges.get(key)
