@@ -65,13 +65,21 @@ Controller 只看队首。直接消息有非空 `task` 且命中插件报告的�
 | `joinedAt` | Main 打开 Board 或普通成员首次绑定、首次投递成功中先发生的时间 |
 | `lastDeliveryAt` | Client 最近一次确认接收输入的时间 |
 | `lastActivityAt` | 插件最近一次报告模型、工具、等待或其他活动的时间。同类活动每 5 秒至多记录一个样本，内存状态实时更新 |
-| `lastProgressAt` | 该成员最近一次发布共享进展的时间 |
+| `progress` | Member Controller 从成员最近一次进展汇报生成的[快照](#工作进展) |
 | `lastReminderAt` | Controller 最近一次产生提醒的时间，实际送达可能更晚 |
 | `fault` | 仅向 Leader 提供故障 ID、原因和发现时间 |
 
 `Ready` 表示 Controller 是否允许投递，忙碌时仍可为 `True`。阻断后为 `False`。`Responsive` 在空闲和刚开始忙碌时为 `Unknown`，有活动时为 `True`。忙碌期间持续 10 分钟没有新活动，下一次检查将它改为 `Unknown`。已确认断连时为 `False`。单凭沉默不会重放消息或阻断成员。
 
 普通失败会通知 Leader，失败的输入不自动重试。若已确认执行停止，后续工作可以继续。若 Backend 报告 `ExecutionUnconfirmed`，Controller 在本次绑定内阻断该成员。Leader 应检查 `members[].fault`，确认旧执行已停止并核对文件、消息和外部副作用，再安排重叠工作。其他成员可以继续。
+
+### 工作进展
+
+`read_members` 返回每位成员最近一次主动汇报的 `progress`。其中 `task` 关联团队任务，可选的 `where` 表示工作位置或资源，`content` 说明具体工作和进展。正文超过 120 个 Unicode 码点时截断并加省略号，用 `read_messages({ids: [progress.messageId]})` 读取原文。
+
+`reportedAt` 取自原帖的发布时间。新的汇报整体替换旧快照，省略 `where` 会清空上次的位置。成员空闲、切换任务、更换后端会话或恢复 Board 后保留最后一次汇报。移除成员后，同名新成员从空快照开始，原帖仍可查阅。
+
+结合 `phase`、任务分派和汇报时间判断当前情况。汇报可能过时，不能单凭位置认定成员占用某项资源。工具活动和健康探测都不会更新工作进展。
 
 ### Probe
 

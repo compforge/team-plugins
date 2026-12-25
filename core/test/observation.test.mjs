@@ -204,15 +204,15 @@ test('activity, published progress and reminders have independent clocks', async
   assert.equal(stats.posts, 2)
   assert.equal(stats.deliveries.length, 1)
   assert.equal(stats.roster[1].lastActivityAt, signal)
-  assert.equal(stats.roster[1].latestProgress, 'Running tests')
-  assert.equal(stats.roster[1].lastProgressAt, report.createdAt)
+  assert.equal(stats.roster[1].progress.content, 'Running tests')
+  assert.equal(stats.roster[1].progress.reportedAt, report.createdAt)
   assert.ok(stats.roster[1].lastReminderAt > signal)
   assert.equal(stats.roster[0].lastReminderAt, stats.roster[1].lastReminderAt)
   assert.deepEqual(stats.roster[1].conditions, state().conditions)
   activity('model')
   assert.equal(responsive().status, 'True')
   assert.equal(state().activity.kind, 'model')
-  assert.equal(state().lastProgressAt, report.createdAt)
+  assert.equal(state().progress.reportedAt, report.createdAt)
   turn.resolve('done')
   await tick()
   assert.equal(state().activity, undefined)
@@ -270,27 +270,36 @@ test('goal history replays creation times and completion without disclosing omit
   const added = run.board.upsertGoal('main', 'another goal')
   const entry = run.board.upsertGoal('main', 'updated goal', added.id)
   run.board.completeGoal('main', run.board.goals('main')[0].id)
-  const post = run.sendMessage('main', { kind: 'progress', content: 'shared progress' })
+  const post = run.sendMessage('main', {
+    kind: 'progress',
+    where: 'shared/file',
+    task: 'shared-task',
+    content: 'shared progress',
+  })
   run.close()
   await Promise.all([full.flush(), metadata.flush()])
   const { events } = await readEvents('codex', 'full')
   const [stats] = summarize(events)
   assert.deepEqual(stats.goals, [entry])
   assert.equal(stats.roster[0].role, 'leader')
-  assert.equal(stats.roster[0].latestProgress, 'shared progress')
-  assert.equal(stats.roster[0].lastProgressAt, post.createdAt)
+  assert.deepEqual(stats.roster[0].progress, {
+    messageId: post.id,
+    reportedAt: post.createdAt,
+    task: 'shared-task',
+    where: 'shared/file',
+    content: 'shared progress',
+  })
   const { events: omitted } = await readEvents('codex', 'metadata')
   assert.doesNotMatch(
     JSON.stringify(omitted),
-    /shared initial goal|updated goal|shared progress|"input"/,
+    /shared initial goal|updated goal|shared progress|shared-task|shared\/file|"input"/,
   )
   const [summary] = summarize(omitted)
   assert.deepEqual(JSON.parse(JSON.stringify(summary.goals)), [
     { id: entry.id, playbook: entry.playbook, createdAt: entry.createdAt, updatedAt: entry.updatedAt },
   ])
   assert.equal(summary.posts, 1)
-  assert.equal(summary.roster[0].latestProgress, undefined)
-  assert.equal(summary.roster[0].lastProgressAt, post.createdAt)
+  assert.deepEqual(summary.roster[0].progress, { messageId: post.id, reportedAt: post.createdAt })
   assert.equal(summary.deliveries.length, 0)
   assert.deepEqual(summarize([events[0]])[0].goals, [])
 })

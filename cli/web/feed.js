@@ -70,9 +70,29 @@ function team(name) {
   return link
 }
 
+function latestProgress(member, openProgress) {
+  const report = member.progress
+  if (!report) return '—'
+  const context = [report.task, report.where].filter(Boolean).join(' · ')
+  const link = button(report.content ?? 'Open report', () => openProgress(member, report.messageId))
+  link.title = 'Open original progress report'
+  return el(
+    'div',
+    'member-progress',
+    ...(context ? [small(context)] : []),
+    link,
+    el(
+      'div',
+      'row',
+      boardTime(report.reportedAt),
+      button('History', () => openProgress(member)),
+    ),
+  )
+}
+
 // @spec A Board spans activations. Filtering or exporting messages leaves members and open goals intact.
 // @link docs/observation.md#查看-board
-export function current({ board, path, read, controls, openTime, conversation }) {
+export function current({ board, path, read, controls, openTime, openProgress, conversation }) {
   const members = el('section', 'panel', el('h2', '', 'Members · ' + board.members.length))
   members.append(
     board.members.length
@@ -81,10 +101,10 @@ export function current({ board, path, read, controls, openTime, conversation })
             'Member',
             'Harness / Backend / Model',
             'State',
+            'Latest progress',
             'Conditions',
             'Joined / Last delivery',
             'Active / Reminder',
-            'Last progress',
           ],
           board.members.map((m) => [
             board.multi
@@ -121,6 +141,7 @@ export function current({ board, path, read, controls, openTime, conversation })
                 ? [el('div', '', [m.activity.kind, m.activity.name].filter(Boolean).join(' · '))]
                 : []),
             ),
+            latestProgress(m, openProgress),
             el(
               'div',
               '',
@@ -135,7 +156,6 @@ export function current({ board, path, read, controls, openTime, conversation })
             ),
             el('div', '', boardTime(m.joinedAt), el('br', ''), small(boardTime(m.lastDeliveryAt))),
             el('div', '', boardTime(m.lastActivityAt), el('br', ''), small(boardTime(m.lastReminderAt))),
-            boardTime(m.lastProgressAt),
           ]),
         )
       : small('No members.'),
@@ -240,6 +260,16 @@ function message(board, post, openTime) {
   toggle.setAttribute('aria-label', toggle.title)
   toggle.setAttribute('aria-expanded', 'false')
   const content = el('div', '', messageHeader(post, toggle), details)
+  if (post.kind === 'progress' && (post.task || post.where))
+    content.append(
+      el(
+        'div',
+        'progress-context',
+        [post.task && 'Task ' + post.task, post.where && 'Where ' + post.where]
+          .filter(Boolean)
+          .join(' · '),
+      ),
+    )
   if (post.replyTo) {
     const reply = button(
       '↳ Reply to ' + short(post.replyTo),

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { BoardMember } from '../../../board/index.js'
-import type { Message } from '../../../board/message.js'
 import type { Role } from '../../../loader/index.js'
 import type { Observation } from '../../../observation/events.js'
 import type { Envelope } from '../system.js'
@@ -13,6 +12,7 @@ import {
   silent,
   idle,
   initialStatus,
+  reportedProgress,
   type Member,
   type MemberMetadata,
   type MemberBinding,
@@ -59,7 +59,6 @@ export class MemberController {
   private readonly abort = new AbortController()
   private draining = false
   private task?: string
-  private latestProgress?: string
   private latestMessage?: string
   private lastResult?: string
   private failure?: string
@@ -150,30 +149,27 @@ export class MemberController {
     }
   }
   restore(previous: BoardMember, now: string) {
-    const { joinedAt, lastDeliveryAt, lastActivityAt, lastProgressAt, lastReminderAt } = previous
+    const { joinedAt, lastDeliveryAt, lastActivityAt, progress, lastReminderAt } = previous
     this.priorWork = !!lastDeliveryAt
     Object.assign(this.state, {
       joinedAt,
       lastDeliveryAt,
       lastActivityAt,
-      lastProgressAt,
+      progress,
       lastReminderAt,
     })
     if (this.ctx.review) this.reviewedAt = now
   }
-  remember(post: Pick<Message, 'kind' | 'id'>) {
-    if (post.kind === 'progress') this.latestProgress = post.id
-    else this.latestMessage = post.id
+  rememberMessage(id: string) {
+    this.latestMessage = id
   }
   onBoard(event: Extract<Observation, { type: `board.${string}` }>, time: string) {
     if (event.type === 'board.read' && this.ctx.review && event.via !== 'read') this.reviewedAt = time
     if (event.type !== 'board.published') return
-    this.remember({ id: event.postId, kind: event.kind })
-    if (event.kind === 'progress') {
-      this.state.lastProgressAt = time
-      this.ctx.changed()
-      this.expireReminder()
-    }
+    if (event.kind !== 'progress') return this.rememberMessage(event.postId)
+    this.state.progress = reportedProgress(event, time)
+    this.ctx.changed()
+    this.expireReminder()
   }
   newSessionPrompt(input: string) {
     if (!this.priorWork) return input
@@ -181,7 +177,7 @@ export class MemberController {
       'Fresh session for ' +
         this.id +
         '. Use read_goals and check prior effects before acting on current work.',
-      ...[this.latestProgress, this.latestMessage]
+      ...[this.state.progress?.messageId, this.latestMessage]
         .filter(Boolean)
         .map((message) => 'read_messages(' + JSON.stringify({ ids: [message] }) + ')'),
       input,

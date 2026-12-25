@@ -49,6 +49,7 @@ export type {
   MemberSpec,
   MemberMetadata,
   MemberStatus,
+  MemberProgress,
   MemberActivity,
   MemberCondition,
 } from './runtime/member.js'

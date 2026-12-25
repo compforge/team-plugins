@@ -186,9 +186,17 @@ export function readBoard(harness: string, session: string, playbook: string): B
 
 export function readBoardActivity(harness: string, session: string, playbook: string) {
   return inspect(harness, session, playbook, (db, board) => {
+    // The activity view omits report text and locations, including the roster copy.
+    for (const member of board.members) {
+      if (!member.progress) continue
+      const { messageId, reportedAt } = member.progress
+      member.progress = { messageId, reportedAt }
+    }
     const history = db
       .prepare(
-        'SELECT coalesce(posts.activity,operations.payload) AS payload FROM operations LEFT JOIN posts USING(seq) ORDER BY operations.seq',
+        `SELECT coalesce(CASE WHEN posts.kind='progress' THEN json_remove(posts.activity,'$.detail.where')
+           ELSE posts.activity END, operations.payload) AS payload
+         FROM operations LEFT JOIN posts USING(seq) ORDER BY operations.seq`,
       )
       .all()
       .map((row) => operation(row.payload))
@@ -325,9 +333,9 @@ export class BoardStore {
     this.sessions = sessions
     const latest = this.db
       .prepare(
-        "SELECT sender,kind,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts GROUP BY sender,kind='progress')",
+        "SELECT sender,id FROM posts WHERE seq IN (SELECT max(seq) FROM posts WHERE kind!='progress' GROUP BY sender)",
       )
-      .all() as Pick<Message, 'sender' | 'kind' | 'id'>[]
+      .all() as Pick<Message, 'sender' | 'id'>[]
     return { ...board, lastGoalTime, latest: latest.filter((p) => !this.removedSince(p.sender, p.id)) }
   }
 

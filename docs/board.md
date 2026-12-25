@@ -54,6 +54,14 @@ Playbook 根目录配置 `maxGoals` 限制同时打开的目标数，必须是�
 
 `Progress`、`Question`、`Answer` 共用 Message 的字段和投递机制，通过 `kind` 区分。`kind` 默认为 `message`。`question` 用于提问，`answer` 必须提供 `replyTo`。回复默认继承原任务并发给原发送人。`progress` 报告进展，省略收件人、主题和回复目标时只留下记录。四种消息遵守相同的投递规则。
 
+只有 `kind: "progress"` 可以携带非空字符串 `where`，表示当前工作位置或资源。多个成员可以保留相同的 `task`，分别用 `content` 说明自己正在做什么、进展和阻塞。具体位置的含义由 Playbook 约定，运行时不解析或锁定资源。
+
+```json
+{"kind":"progress","task":"pagination","where":"src/api","content":"负责分页接口，已完成参数解析，正在补充测试。"}
+```
+
+开始较长的工作、位置或范围变化、取得重要进展或收到汇报提醒时，更新完整的[工作进展](member.md#工作进展)。简单任务可以直接交付。需要他人协助时直接联系对方。避免在共享消息中写入凭据。
+
 运行时还可以向指定成员发送[系统消息](#board-controller)，例如提醒 Leader 查看一组反复往来的帖子。用 `read_messages({ids: [...]})` 能查到引用的帖子，提醒本身只发给收件人。
 
 以下为 [patch-review](../examples/patch-review/PLAYBOOK.md) 中不同成员分别发出的消息。第二条发布后才知道评审会通过还是要求修改。Playbook 描述角色要做什么、关心什么、共享什么，实际工作流由运行期间的事件决定（Event-driven Choreography）。

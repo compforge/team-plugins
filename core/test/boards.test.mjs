@@ -66,7 +66,12 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   run.sendMessage(developer, { topic: 'changes.ready', content: 'Tests passed' })
   await tick()
   assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
-  run.board.report(developer, 'Check historic dates')
+  const report = run.board.publish(developer, {
+    kind: 'progress',
+    where: 'src/dates',
+    task: 'dates',
+    content: 'Check historic dates',
+  })
   run.sendMessage(developer, { content: 'shared question', receivers: ['main'] })
   run.board.report('main', 'Review in progress')
   const goal = run.board.goals('main')[0]
@@ -85,6 +90,9 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
     const [main, api] = run.board.members('main')
     assert.equal(main.role, 'leader')
+    assert.equal(api.progress.messageId, report.id)
+    assert.equal(api.progress.where, 'src/dates')
+    assert.ok(run.newSessionPrompt(developer, 'Continue').includes(report.id))
     assert.equal(api.identity, 'patch-review/developer/api')
     assert.deepEqual(snapshot().members[1], { ...previous.members[1], conditions: api.conditions })
     assert.deepEqual(

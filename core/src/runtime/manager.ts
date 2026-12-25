@@ -297,7 +297,7 @@ export class Roster implements MessageRouter {
       const role = this.playbook.roles.get(previous.role)
       if (role) this.restoreMember(role, previous.name)?.restore(previous, now)
     }
-    for (const post of saved.latest) this.find(post.sender)?.remember(post)
+    for (const post of saved.latest) this.find(post.sender)?.rememberMessage(post.id)
   }
   private freeSlots() {
     return (this.playbook.config.maxMembers ?? Infinity) - (this.addresses.size - 1)

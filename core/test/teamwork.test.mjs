@@ -957,9 +957,10 @@ test('progress is shared without wakeups, liveness and Board reads never replace
   assert.match(run.takeReminder(id), /post_message/)
   assert.equal(run.takeReminder(id), undefined)
   t.mock.timers.tick(60_000)
-  const post = run.sendMessage(id, { kind: 'progress', content: 'Checking tests' })
+  const post = run.sendMessage(id, { kind: 'progress', where: 'src/api', content: 'Checking tests' })
+  assert.equal(run.readMembers(id).members[1].progress.where, 'src/api')
   assert.equal(post.kind, 'progress')
-  assert.equal(post.createdAt, run.board.members('main')[1].lastProgressAt)
+  assert.equal(post.createdAt, run.board.members('main')[1].progress.reportedAt)
   assert.equal(post.content, 'Checking tests')
   run.sendMessage('main', { kind: 'progress', content: 'Reviewing tests' })
   assert.deepEqual(
@@ -981,6 +982,8 @@ test('progress is shared without wakeups, liveness and Board reads never replace
   work.resolve('ready')
   await tick()
   assert.equal(calls.length, 1)
+  assert.equal(run.status().members[1].progress.where, undefined)
+  assert.equal(run.status().members[1].progress.content, 'Tests passed')
   assert.throws(() => run.sendMessage(id, { kind: 'progress', content: 'late' }), /busy member/)
 })
 
@@ -1009,4 +1012,52 @@ test('topic-only exchanges notify the Leader once without vetoing any wakeup', a
   assert.equal(events.filter((e) => e.type === 'controller.suppressed' && e.source === 'loop').length, 2)
   assert.equal(events.filter((e) => e.type === 'controller.triggered' && e.source === 'idle').length, 1)
   assert.equal(run.busy, false)
+})
+
+test('progress snapshots inherit the shared task, keep individual locations and reset on replacement', async (t) => {
+  const work = Promise.withResolvers()
+  const { run } = await setup(t, () => work.promise)
+  const receivers = ['developer@api', 'developer@web']
+  run.sendMessage('main', { task: 'pagination', receivers, content: 'implement' })
+  await tick()
+  const content = '🧪'.repeat(120) + 'full result'
+  const api = run.sendMessage(receivers[0], { kind: 'progress', where: 'src/api', content })
+  run.sendMessage(receivers[1], { kind: 'progress', where: 'src/web', content: 'Rendering' })
+  const [, first, second] = run.readMembers('main').members
+  assert.deepEqual(first.progress, {
+    messageId: api.id,
+    task: 'pagination',
+    where: 'src/api',
+    content: '🧪'.repeat(120) + '…',
+    reportedAt: api.createdAt,
+  })
+  assert.equal(second.progress.task, 'pagination')
+  assert.equal(second.progress.where, 'src/web')
+  assert.equal(run.readMessage(receivers[1], api.id).content, content)
+  first.progress.where = 'changed'
+  assert.equal(run.readMembers(receivers[1]).members[1].progress.where, 'src/api')
+  work.resolve('ok')
+  await tick()
+  await run.removeMember('main', receivers[0])
+  run.sendMessage('main', { receivers: [receivers[0]], content: 'replace' })
+  await tick()
+  assert.equal(run.status().members.find((m) => m.id === receivers[0]).progress, undefined)
+  assert.equal(run.readMessage('main', api.id).where, 'src/api')
+})
+
+test('invalid progress locations are rejected before routing', async (t) => {
+  const { run } = await setup(t)
+  for (const input of [
+    { kind: 'progress', where: '  ' },
+    { kind: 'progress', where: 42 },
+    { where: 'src' },
+    { kind: 'question', where: 'src' },
+  ]) {
+    assert.throws(
+      () => run.sendMessage('main', { ...input, content: 'test', receivers: ['developer'] }),
+      /where/,
+    )
+  }
+  assert.equal(run.status().members.length, 1)
+  assert.equal(run.board.list('main').messages.length, 0)
 })

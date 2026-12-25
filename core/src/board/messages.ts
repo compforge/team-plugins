@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { required } from '../loader/index.js'
-import { isMessageKind, type Message } from './message.js'
+import { isMessageKind, previewContent, type Message } from './message.js'
 import type { BoardOperation } from './store.js'
 
 export interface BoardQuery {
@@ -166,11 +166,10 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
     let remaining = 8192 - 2
     for (const { seq, preview, topic, ...meta } of rows) {
       if (messages.length === limit) break
-      const chars = Array.from(preview)
       const post = {
         ...meta,
         ...(topic != null && { topic }),
-        preview: chars.length > 120 ? chars.slice(0, 120).join('') + '…' : chars.join(''),
+        preview: previewContent(preview),
       }
       remaining -= Buffer.byteLength(JSON.stringify(post)) + (messages.length ? 1 : 0)
       if (remaining < 0) {

@@ -51,7 +51,13 @@ satisfy an independent check.
   Reassess on timeout and wait again if needed. On idle, verify results.
   On yield, end the turn and let the host notify you. Avoid short polls
   and parallel waits. Ending a Codex turn requires new input to resume.
-- Check read_members for results, failures and pending work. Use read_messages
+- For substantial work, report what you are doing and what is complete
+  with post_message using kind progress. Keep the task label. Include where
+  for a relevant workspace or resource. Omit receivers, topic and replyTo
+  for quiet updates. Refresh the report when location, scope or progress
+  changes materially. Simple work can go straight to delivery.
+- Check read_members for results, failures and pending work. Check the latest
+  progress against the current task and time. Use read_messages
   for missing context or full evidence by ID. Check prior effects before any
   reassignment. Silence may follow host sleep. A health check only reports
   backend state. Never take over on silence alone. Even a faulted member may

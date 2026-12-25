@@ -1,5 +1,6 @@
 import type { Role } from '../loader/index.js'
-import type { FaultReason } from '../observation/events.js'
+import { previewContent } from '../board/message.js'
+import type { Observation, FaultReason } from '../observation/events.js'
 
 export interface MemberMetadata {
   readonly id: string
@@ -33,6 +34,32 @@ export interface MemberBinding {
   model?: string
 }
 
+export interface MemberProgress {
+  messageId: string
+  reportedAt: string
+  task?: string
+  where?: string
+  content?: string
+}
+
+/** @spec A progress report replaces the entire previous snapshot. Metadata-only journals retain only the post reference and time.
+ * @case id=move,desc=the next report omits the workspace,expect=no previous location is inherited
+ * @link docs/member.md#工作进展
+ */
+export function reportedProgress(
+  { postId, input }: Extract<Observation, { type: 'board.published' }>,
+  reportedAt: string,
+): MemberProgress {
+  const ref = { messageId: postId, reportedAt }
+  if (input?.kind !== 'progress') return ref
+  return {
+    ...ref,
+    ...(input.task !== undefined && { task: input.task }),
+    ...(input.where !== undefined && { where: input.where }),
+    content: previewContent(input.content),
+  }
+}
+
 export interface MemberStatus extends Partial<MemberBinding> {
   phase: 'idle' | 'queued' | 'running' | 'faulted'
   pending: number
@@ -43,7 +70,7 @@ export interface MemberStatus extends Partial<MemberBinding> {
   joinedAt?: string
   lastDeliveryAt?: string
   lastActivityAt?: string
-  lastProgressAt?: string
+  progress?: MemberProgress
   lastReminderAt?: string
 }
 

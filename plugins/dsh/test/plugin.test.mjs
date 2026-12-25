@@ -229,6 +229,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   const stale = ctx.tools.get('post_message', leader)
   const { message: post } = await invoke(leader, 'post_message', {
     kind: 'progress',
+    where: 'src/app.ts',
     content: 'Reviewed imports',
   })
   await restart()
@@ -237,6 +238,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   assert.deepEqual((await invoke(leader, 'read_goals')).goals, [first.goal])
   const reopened = await invoke(leader, 'post_message', { content: 'Continuing review' })
   assert.notEqual(reopened.activation, first.activation)
+  assert.equal((await invoke(leader, 'read_members')).members[0].progress.where, 'src/app.ts')
   await assert.rejects(
     stale.execute({ content: 'late' }, { agent: leader, signal: new AbortController().signal }),
     /Inactive Playbook binding/,

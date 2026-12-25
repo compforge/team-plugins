@@ -7,6 +7,7 @@ import {
   clearProbes,
   block,
   initialStatus,
+  reportedProgress,
   identity,
   type MemberStatus,
   type MemberCondition,
@@ -14,7 +15,6 @@ import {
 } from '../runtime/member.js'
 import type { FaultReason, PlaybookEvent, Trigger } from './events.js'
 
-type RecordedMember = BoardMember & { latestProgress?: string }
 interface Delivery {
   role: string
   deliveryId: string
@@ -105,7 +105,7 @@ export function summarize(events: PlaybookEvent[]) {
     const activation = group.find((e) => e.type === 'playbook.activated')
     const definitions = new Map(activation?.roles.map((p) => [p.id, p]))
     const participants = new Map(definitions)
-    const membership = new Map<string, MemberStatus & { latestProgress?: string }>()
+    const membership = new Map<string, MemberStatus>()
     const byRole = new Map<string, { role: string; assignments: number; subscriptions: number }>()
     function stats(role: string) {
       let row = byRole.get(role)
@@ -277,10 +277,7 @@ export function summarize(events: PlaybookEvent[]) {
         }
         case 'board.published':
           posts++
-          if (e.kind === 'progress' && member) {
-            member.lastProgressAt = e.time
-            member.latestProgress = e.input?.content
-          }
+          if (e.kind === 'progress' && member) member.progress = reportedProgress(e, e.time)
           break
         case 'playbook.closed':
           closed = e.reason
@@ -291,7 +288,7 @@ export function summarize(events: PlaybookEvent[]) {
     // Host deliveries have a separate lifecycle from delegated turns.
     const all = [...byId.values()]
     const deliveries = all.filter((b) => b.role !== 'main')
-    const roster: RecordedMember[] = []
+    const roster: BoardMember[] = []
     const roles = [...participants.values()].map((role) => {
       const jobs = all.filter((b) => b.role === role.id)
       const queue = jobs.filter((d) => !d.outcome)

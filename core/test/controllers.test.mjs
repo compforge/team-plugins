@@ -338,7 +338,7 @@ test('silence only triggers health and repeated checks update a single condition
   )
   assert.equal(state().conditions.filter((c) => c.type === 'Healthy').length, 1)
   assert.equal(state().lastActivityAt, before.lastActivityAt)
-  assert.equal(state().lastProgressAt, before.lastProgressAt)
+  assert.deepEqual(state().progress, before.progress)
   assert.equal(state().phase, 'running')
   assert.equal(inputs.length, 1)
   assert.equal(run.board.list('main').messages.length, 1)

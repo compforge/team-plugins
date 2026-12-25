@@ -24,7 +24,7 @@ Inspector 依次从当前 Codex Home 和本地配置中声明的 Codex Home 读�
 
 **All Playbooks** 合并展示各队数据，点击 Playbook 标签聚焦一个团队。合并只发生在 Inspector，成员的工具访问仍限定在自己的 Board。
 
-- **Members** 展示本地地址、完整身份、阶段和活动时间。刚排队的成员可能尚未加入。点击成员跳到 Timeline 查看操作。
+- **Members** 展示本地地址、完整身份、阶段和活动时间。刚排队的成员可能尚未加入。点击成员跳到 Timeline 查看操作。**Latest progress** 显示最近一次汇报的任务、位置、正文预览和时间。点击预览阅读原帖，点击 **History** 查看该 Board 上对应地址的历史汇报。
 - **Goals** 按创建时间列出未完成目标。在 Timeline 选择 **Goals**，按目标 ID 对照 `board.goal_added`、`board.goal_updated` 和 `board.goal_completed` 中的各版内容。
 - **Messages** 从最新 20 条开始，底部最新。上滑加载更早消息，**Jump to latest** 返回最新。箭头显示显式收件人，订阅者可能不在箭头中。点击主题筛选，**Reply to** 跳到已加载的原文，时间旁的菜单可查看类型、角色、任务和完整 ID。
 
@@ -86,7 +86,7 @@ teamwork stats <thread-id>
 teamwork tail <thread-id>
 ```
 
-这些命令读取 Codex 日志。`stats` 按每次运行输出摘要，`delegation` 中包含 `assignments`、`subscriptions` 和 `byRole`。`roster` 可以对照最近活动、进展和提醒时间。目标统计仅覆盖当次记录，完整在办目标看 Board。`tail` 从头输出完整 JSON 行并跟随追加。
+这些命令读取 Codex 日志。`stats` 按每次运行输出摘要，`delegation` 中包含 `assignments`、`subscriptions` 和 `byRole`。`roster` 可以对照最近活动、进展和提醒时间。目标统计仅覆盖当次记录，完整在办目标看 Board。仅记录元数据时，摘要中的 `progress` 只保留消息 ID 和汇报时间。`tail` 从头输出完整 JSON 行并跟随追加。
 
 ### 上下文使用
 

@@ -16,7 +16,7 @@ export class HeartbeatController implements BoardController {
       if (m.id === 'main' || m.phase !== 'running' || !m.busySince || m.reminderPending) continue
       const baseline = Math.max(
         at(m.busySince),
-        at(m.lastProgressAt),
+        at(m.progress?.reportedAt),
         at(m.lastReminderAt),
         m.reminderDeliveredAt ?? 0,
       )
@@ -25,7 +25,7 @@ export class HeartbeatController implements BoardController {
           receivers: [m.id],
           delivery: 'reminder',
           content:
-            'Playbook heartbeat: check your assignment. Use post_message with kind progress for updates. Ask the member who can resolve a blocker, or ask main for help.',
+            'Playbook heartbeat: check your assignment. Use post_message with kind progress. Include where when relevant and describe your work, progress and blockers in content. Ask the member who can resolve a blocker, or ask main for help.',
         })
     }
     return messages

@@ -114,6 +114,7 @@ function go(tab, text = '', filters) {
       : undefined
   search.value = text
   for (const node of document.querySelectorAll('#tools select')) node.value = ''
+  if (filters?.kind) $('#kind').value = filters.kind
   $('#download').disabled = true
   void refresh(true)
 }
@@ -133,6 +134,10 @@ function openBoard(group, id = '', publisher, topic) {
   go('Board', id, { participant: publisher, category: topic })
 }
 
+function openProgress(member, id = '') {
+  filter = member.playbook ?? detail.board.playbook
+  go('Board', id, { participant: member.id, kind: 'progress' })
+}
 function listing() {
   const cutoff = Date.now() - Number($('#range').value) * 86400000
   const needle = query.value.trim().toLowerCase()
@@ -262,7 +267,7 @@ function render() {
   search.placeholder = isBoard ? 'Search messages, topics or IDs…' : 'Filter by member, topic or ID…'
   if (isBoard) {
     if (detail.board) {
-      conversation = current({ ...detail, controls, openTime, conversation })
+      conversation = current({ ...detail, controls, openTime, openProgress, conversation })
     } else {
       content.replaceChildren()
       conversation = undefined

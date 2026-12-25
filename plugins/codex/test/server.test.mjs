@@ -417,8 +417,19 @@ test(
 test('Board tools page through matching progress and read full evidence beyond the preview', async (t) => {
   const { call, initialGoal } = await connect(t)
   await call('write_goal', initialGoal)
-  const { message: first } = await call('post_message', { kind: 'progress', content: 'Checkpoint one' })
+  const { message: first } = await call('post_message', {
+    kind: 'progress',
+    where: 'docs/api.md',
+    content: 'Checkpoint one',
+  })
+  assert.equal(first.where, 'docs/api.md')
+  assert.equal((await call('read_members')).members[0].progress.messageId, first.id)
+  await assert.rejects(
+    call('post_message', { where: 'docs/api.md', content: 'invalid' }),
+    /Only progress/,
+  )
   await call('post_message', { kind: 'progress', content: 'Unrelated update' })
+  assert.equal((await call('read_members')).members[0].progress.where, undefined)
   const { message: last } = await call('post_message', {
     kind: 'progress',
     content: 'x'.repeat(9000) + 'Checkpoint two',
