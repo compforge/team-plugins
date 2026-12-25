@@ -90,7 +90,7 @@ teamwork tail <thread-id>
 
 ### 上下文使用
 
-在有 Codex 记录的 Timeline 中，Inspector 在启动时加载当前目录及[具名 Harness](harness.md#角色配置) 的 Codex Home，按主线程与成员绑定记录的目录标识读取对应 `sessions` 下的 rollout。无匹配目录时留空。以 `token_count` 中的 `last_token_usage.total_tokens` 为样本，显示最新用量和可用时的窗口占比。只在内存保留时间、计数和窗口大小，原始对话不会写入 Teamwork 或传给浏览器。
+在有 Codex 记录的 Timeline 中，Inspector 在启动时加载当前目录及[具名 Harness](harness.md#角色配置) 的 Codex Home，按主线程与成员绑定记录的目录标识读取对应 `sessions` 下的 rollout。如果记录的目录中没有 Main 的采样，Inspector 会按 Main 线程 ID 在其余已配置的 Codex Home 中查找。以 `token_count` 中的 `last_token_usage.total_tokens` 为样本，显示最新用量和可用时的窗口占比。只在内存保留时间、计数和窗口大小，原始对话不会写入 Teamwork 或传给浏览器。
 
 Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下降本身不能证明发生过压缩。没有相应用量样本的会话仍可查看活动。
 
