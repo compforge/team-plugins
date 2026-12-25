@@ -119,6 +119,10 @@ function usageReader(home: string) {
   }
 }
 
+/** @why The Leader MCP process can use a different Codex home from the Main thread.
+ * @case id=main-other-home,desc=Main rollout is in another configured home,expect=its samples are displayed
+ * @link docs/observation.md#上下文使用
+ */
 export function codexContext(homes: Map<string, string>) {
   const readers = new Map(Array.from(homes, ([id, path]) => [id, usageReader(path)]))
   const fallback = homes.keys().next().value
@@ -132,7 +136,9 @@ export function codexContext(homes: Map<string, string>) {
       groups.set(home, starts)
     }
     const first = events.find((e) => e.type === 'playbook.activated')
-    include(first?.codexHomeId ?? fallback, main, events[0]!.time)
+    const mainHome = first?.codexHomeId ?? fallback
+    const mainStart = events[0]!.time
+    include(mainHome, main, mainStart)
     for (const e of events) {
       if (
         e.type === 'member.bound' &&
@@ -143,6 +149,17 @@ export function codexContext(homes: Map<string, string>) {
     }
     const result: Record<string, Sample[]> = {}
     for (const [home, starts] of groups) Object.assign(result, await readers.get(home)!(starts))
+    if (!result[main]) {
+      const start = new Map([[main, Date.parse(mainStart)]])
+      for (const [home, read] of readers) {
+        if (home === mainHome) continue
+        const points = (await read(start))[main]
+        if (points) {
+          result[main] = points
+          break
+        }
+      }
+    }
     return result
   }
 }

@@ -138,6 +138,7 @@ test('Inspector resolves journal home IDs against configured Codex homes only', 
   const homes = await codexHomes(config)
   const homeId = (path) => [...homes].find(([, p]) => p === path)[0]
   const main = randomUUID(),
+    mainInOtherHome = randomUUID(),
     child = randomUUID(),
     unknown = randomUUID()
   for (const [home, used] of [
@@ -146,7 +147,8 @@ test('Inspector resolves journal home IDs against configured Codex homes only', 
   ]) {
     const dir = join(home, 'sessions', '2026', '12', '01')
     await mkdir(dir, { recursive: true })
-    for (const id of [main, child, unknown])
+    const threads = home === second ? [main, child, unknown, mainInOtherHome] : [main, child, unknown]
+    for (const id of threads)
       await writeFile(
         join(dir, 'rollout-ts-' + id + '.jsonl'),
         JSON.stringify({
@@ -161,9 +163,11 @@ test('Inspector resolves journal home IDs against configured Codex homes only', 
     { ...binding(child, 'editor', 'codex-app-server'), codexHomeId: homeId(second) },
     { ...binding(unknown, 'other', 'codex-app-server'), codexHomeId: second },
   ]
-  const context = await codexContext(homes)(main, events)
+  const readContext = codexContext(homes)
+  const context = await readContext(main, events)
   assert.equal(context[main][0].used, 111)
   assert.equal(context[child][0].used, 222)
   assert.equal(context[unknown], undefined)
   assert.ok(!JSON.stringify(context).includes(root))
+  assert.equal((await readContext(mainInOtherHome, events))[mainInOtherHome]?.[0]?.used, 222)
 })
