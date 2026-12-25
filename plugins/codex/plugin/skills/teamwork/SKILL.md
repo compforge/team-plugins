@@ -48,9 +48,12 @@ satisfy an independent check.
 
 - Continue independent work. When only required feedback remains, call
   wait_updates without arguments. Process updated notices by playbook.
-  Reassess on timeout and wait again if needed. On idle, verify results.
-  On yield, end the turn and let the host notify you. Avoid short polls
-  and parallel waits. Ending a Codex turn requires new input to resume.
+  A timeout is a normal checkpoint. Long tasks can span several waits
+  without an update. Check read_members if needed and keep waiting.
+  Never nudge a member or reassign work based on timeouts alone.
+  On idle, verify results. On yield, end the turn and let the host notify
+  you. Avoid short polls and parallel waits. Ending a Codex turn requires
+  new input to resume.
 - For substantial work, report what you are doing and what is complete
   with post_message using kind progress. Keep the task label. Include where
   for a relevant workspace or resource. Omit receivers, topic and replyTo

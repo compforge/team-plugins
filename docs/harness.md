@@ -71,7 +71,9 @@ Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main S
 
 ### Codex Leader
 
-[CodexMainClient](../plugins/codex/src/main.ts) 按主线程缓存各团队的通知。已有通知优先返回，Heartbeat 按团队合并，取出时跳过过期提醒。每个主会话同时只允许一次等待，取消等待保留待取通知。
+等待成员反馈时，Leader 可以用 `wait_updates` 让当前轮次保持“怠速”，一有通知就提前返回。默认等满 45 秒仍无通知时，Leader 再判断是否继续等待。
+
+[CodexMainClient](../plugins/codex/src/main.ts) 按主线程缓存各团队的通知。已有通知优先返回，Heartbeat 按团队合并，取出时跳过过期提醒。等待前和返回通知前都会检查 `system:idle`。对应 Board 重新有工作、目标变化或关闭后，旧的空闲提醒失效。每个主会话同时只允许一次等待，取消等待保留待取通知。
 
 可异步处理的建议性工作可以留在后台。主轮结束后需要新输入，通知无法自行开启 Codex 对话。下一轮用 `wait_updates({seconds: 0})` 取已有通知，用 `read_members` 核对结果和故障。宿主进程重启后改查 Board，内存通知不会恢复。
 
@@ -85,7 +87,9 @@ Leader 在只剩必要反馈时调用 `wait_updates`。它作用于整个 Main S
 
 [CodexClient](../plugins/codex/src/client.ts) 为每位成员按需启动私有 [stdio App Server](../plugins/codex/src/app-server.ts)，通过 `thread/resume` 恢复已保存的线程，或用 `thread/start` 创建线程。只有明确的 rollout 缺失错误会让已发起的恢复转为新建。连接断开时，已提交且未确认结束的执行需要排查。
 
-- 使用 PATH 上已登录的 `codex` 和本机 CLI 配置。只支持只读和工作区写入沙箱。成员拒绝交互式命令、文件与权限审批。不要假定主会话的临时权限会传递给成员。
+- 使用所选 Harness 环境中 PATH 上的 `codex` 和对应的登录与配置。新建线程由 Codex 决定审批策略和 reviewer。恢复时，成员通过同一 App Server 的 `config/read` 读取当前工作目录的 `approval_policy` 和 `approvals_reviewer`，用这两项覆盖线程保存的旧值。
+- 若任一项未设置，成员会创建临时线程，让 Codex 根据项目可信度和管理策略等确定两项实际值，随后取消订阅。临时线程可能初始化 MCP 服务，不绑定 Board、不接收任务。无法确定审批设置时停止恢复。
+- 只支持只读和工作区写入沙箱。Codex 可按配置自动审批。成员拒绝发给客户端的交互式命令、文件与权限审批请求以及 MCP elicitation。不要假定主会话的临时权限会传递给成员。
 - 启动时禁用继承的 Teamwork Leader 插件。每轮提交前分页检查实际 MCP 工具清单，若仍存在 Leader 工具就停止派发。动态工具调用还会核对 thread ID 与 turn ID。
 - `turn/start` 后跟踪接收与 `turn/completed`，将结果交给 Leader。`turn/steer` 校验预期 turn ID，明确已无活动轮次时允许后续派发。模型增量和工具事件重置静默计数，连续 60 次 30 秒检查均无活动才报告停滞。系统休眠后的一次迟到检查只计一次。关闭时尝试 `turn/interrupt` 并释放进程。
 

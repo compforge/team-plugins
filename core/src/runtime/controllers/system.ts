@@ -11,5 +11,6 @@ export interface SystemMessage extends Pick<Message, 'topic' | 'receivers' | 'ta
 export interface Envelope {
   readonly source: string
   readonly delivery?: 'reminder'
+  readonly idleSignal?: AbortSignal
   readonly message: SystemMessage
 }

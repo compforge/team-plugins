@@ -38,7 +38,7 @@ codex plugin list -m teamwork
 
 安装或升级后重启 Codex。如果提示 `not configured as a Git marketplace`，运行 `codex plugin marketplace list` 核对市场名和来源。[从源码构建](#从源码构建)的本地市场有单独的更新步骤。
 
-默认成员通过 Codex App Server 执行，使用本机 CLI 的登录和沙箱配置。支持只读和工作区写入，交互式审批请求会被拒绝。请先检查工作区权限。
+默认成员通过 Codex App Server 执行，使用本机 CLI 的登录和沙箱配置。新建和恢复线程都使用所选 [Harness](docs/harness.md#codex-app-server) 的审批策略和 reviewer。Codex 可按配置自动审批，发给成员的交互式请求会被拒绝。仅支持只读和工作区写入沙箱，请先检查工作区权限。
 
 ### DeepSeek Harness
 

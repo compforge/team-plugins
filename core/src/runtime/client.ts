@@ -4,6 +4,8 @@ import type { Member, MemberActivity } from './member.js'
 export interface ClientInput {
   readonly playbook: string
   readonly heartbeat: boolean
+  /** Aborted when a buffered idle notice no longer describes this Board. */
+  readonly idleSignal?: AbortSignal
   readonly deliveryId: string
   readonly postId?: string
   readonly task?: string

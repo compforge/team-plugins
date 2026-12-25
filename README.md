@@ -38,7 +38,7 @@ codex plugin list -m teamwork
 
 Restart Codex after installing or upgrading. If you see `not configured as a Git marketplace`, run `codex plugin marketplace list` to check the name and source. [Local builds](#build-from-source) use a separate update procedure.
 
-Members use Codex App Server by default with the local CLI login and sandbox settings. Check workspace permissions first. Members support read-only and workspace-write sandboxes and decline interactive approval requests.
+Members use Codex App Server by default with the local CLI login and sandbox settings. New and resumed threads use the selected [Harness](docs/harness.md#codex-app-server) approval policy and reviewer. Codex can review requests automatically. Members decline interactive requests sent to them and support only read-only and workspace-write sandboxes. Check workspace permissions first.
 
 ### DeepSeek Harness
 

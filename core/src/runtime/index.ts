@@ -86,7 +86,7 @@ export class BoardBinding {
         if (topic) this.board.publishSystem(sender, topic, content)
       },
       (id, now) => this.roster.get(id).markSilent(now),
-      (envelope, receiver) => this.roster.get(receiver).system(envelope),
+      (envelope, receiver) => this.roster.system(envelope, receiver),
       (event) => this.record(event),
       (event, detail) => host.log(event, playbook.name + ' ' + detail),
     )
@@ -133,6 +133,7 @@ export class BoardBinding {
                 'board.goal_completed': 'complete',
               }[event.type]
               this.operation(m, 'goals', action, detail, time)
+              this.roster.expireIdle()
               this.controllers.change('goal.changed')
               break
             }

@@ -2,13 +2,19 @@
 // A deterministic stdio peer for the bundled plugin. Record traffic only inside the test HOME.
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 
 assert.equal(process.argv[2], 'app-server')
 assert.ok(process.argv.includes('plugins.teamwork@teamwork.enabled=false'))
 const file = (name) => join(process.env.HOME, name)
+const home =
+  process.env.TEAMWORK_TEST_MARKER === 'private-marker' ? process.env.CODEX_HOME : process.env.HOME
+const settings = join(home, 'approvals.json')
+const { config, defaults, sandbox, error } = existsSync(settings)
+  ? JSON.parse(readFileSync(settings, 'utf8'))
+  : { config: { approval_policy: 'never', approvals_reviewer: 'user' } }
 const send = (obj) => console.log(JSON.stringify(obj))
 let threadId, turnId
 function finish(status = 'completed') {
@@ -40,8 +46,22 @@ for await (const frame of createInterface({ input: process.stdin })) {
           nextCursor: 'more',
         })
       break
+    case 'config/read':
+      if (error) send({ id, error: { code: -32600, message: error } })
+      else ok({ config })
+      break
+    case 'thread/unsubscribe':
+      assert.equal(params.threadId, threadId)
+      threadId = undefined
+      ok({ status: 'unsubscribed' })
+      break
     case 'thread/start':
     case 'thread/resume':
+      if (params.ephemeral) {
+        threadId = randomUUID()
+        ok({ thread: { id: threadId, ephemeral: true }, sandbox: { type: 'readOnly' }, ...defaults })
+        break
+      }
       if (process.env.TEAMWORK_TEST_MARKER === 'private-marker')
         appendFileSync(join(process.env.CODEX_HOME, 'threads.log'), method + '\n')
       if (params.threadId && existsSync(file('missing'))) {
@@ -55,7 +75,7 @@ for await (const frame of createInterface({ input: process.stdin })) {
       ok({
         thread: { id: threadId },
         model: params.model ?? 'default-model',
-        sandbox: { type: 'workspaceWrite' },
+        sandbox: { type: sandbox ?? 'workspaceWrite' },
       })
       break
     case 'mcpServerStatus/list':
@@ -88,6 +108,13 @@ for await (const frame of createInterface({ input: process.stdin })) {
         id: 'approval',
         params: { threadId, turnId },
       })
+      send({ method: 'item/fileChange/requestApproval', id: 'file', params: { threadId, turnId } })
+      send({
+        method: 'item/permissions/requestApproval',
+        id: 'permissions',
+        params: { threadId, turnId },
+      })
+      send({ method: 'mcpServer/elicitation/request', id: 'elicitation', params: {} })
       tool('forbidden', 'write_goal', { action: 'upsert', text: 'wrong' })
       tool('foreign', 'read_goals', { playbook: 'other' })
       tool('otherMembers', 'read_members', { playbook: 'other' })

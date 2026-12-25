@@ -411,7 +411,7 @@ export class MemberController {
     const { signal } = this.member
     const queue = this.source.queue
     while (!this.stopped && queue.length) {
-      const { id: deliveryId, trigger, task, text: input } = queue.head!
+      const { id: deliveryId, trigger, task, text: input, idleSignal } = queue.head!
       const postId = 'postId' in trigger ? trigger.postId : undefined
       const method = trigger.kind === 'direct' && task && task === this.task ? 'steer' : 'run'
       const role = this.id
@@ -427,6 +427,7 @@ export class MemberController {
           task,
           input,
           heartbeat: trigger.kind === 'system' && trigger.reminder,
+          idleSignal,
           signal,
         })
       } catch (error) {
