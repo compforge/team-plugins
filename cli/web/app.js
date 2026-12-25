@@ -1,6 +1,6 @@
 import { $, button, el, small, date, table, unique, options, panel } from './ui.js'
 import { playbooks, totals, project, sessionFeed } from './session.js'
-import { current } from './feed.js'
+import { current, rememberMember } from './feed.js'
 import { overview, graph, timeline } from './views.js'
 
 const playbook = $('#playbook'),
@@ -376,7 +376,9 @@ async function refresh(navigate = false, filtering = false) {
     ]
       .filter(Boolean)
       .join(' ')
+    const restore = !navigate && page === 'Board' ? rememberMember() : undefined
     render()
+    restore?.()
     if (navigate) {
       window.scrollTo(0, 0)
       conversation?.resize()

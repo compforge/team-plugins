@@ -438,14 +438,107 @@ th:first-child {
   overflow-x: auto;
   max-height: 260px;
 }
-.zones th,
-.zones td {
-  padding-block: 7px;
+.zones .members {
+  max-height: 440px;
+  padding-block: 14px;
+}
+.members h2 {
+  margin-bottom: 6px;
+}
+.member-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px minmax(0, var(--preview, 1.8fr)) 30px;
+  gap: 10px;
+  align-items: center;
+  min-height: 37px;
+  border-top: 1px solid var(--line);
+}
+.member-row:has(.team) {
+  --preview: 1.1fr;
+}
+.member-row:is(:hover, :focus-within, :has(:popover-open)) {
+  background: #f6faf8;
+}
+.member-address {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.member-address button,
+.member-row > .link,
+.member-row > .badge {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.member-row > .badge {
+  justify-self: start;
+  max-width: 100%;
+  padding: 2px 7px;
+}
+.member-row > .link {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.member-more {
+  padding: 0;
+  height: 30px;
+  font-weight: 700;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.member-more:is(:hover, :focus-visible),
+.member-row:has(:popover-open) .member-more {
+  background: #edf1ef;
+  color: var(--green);
+}
+@media (max-width: 600px) {
+  .member-row {
+    grid-template-columns: minmax(0, 1fr) auto 30px;
+    gap: 6px;
+  }
+  .member-row > :is(.link, small) {
+    display: none;
+  }
+}
+.member-details {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 14px 16px;
+  background: white;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px #17262024;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+.member-details dl {
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  gap: 4px 10px;
+  margin: 10px 0 0;
+}
+.member-details dt {
+  color: var(--muted);
+}
+.member-details dd {
+  margin: 0;
+}
+.member-details dd small {
+  display: block;
 }
 .member-progress {
   display: grid;
   gap: 4px;
-  width: clamp(200px, 19vw, 320px);
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
 }
 .member-progress,
 .member-progress button,
@@ -555,14 +648,6 @@ article:focus {
 .team:focus-visible {
   background: #dce3f8;
   text-decoration: underline;
-}
-.member-address {
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.member-address .link {
-  text-align: left;
-  overflow-wrap: anywhere;
 }
 .zones li .row {
   gap: 7px;

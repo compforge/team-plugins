@@ -1,6 +1,6 @@
 import { lexer } from './marked.js'
 import { messagesMarkdown, roleOf } from './board.js'
-import { $, button, el, small, short, json, date, table, options } from './ui.js'
+import { $, button, el, small, short, json, date, options } from './ui.js'
 
 // Treat post text as untrusted. Render only local formatting. No raw HTML,
 // images, links, attributes or external requests come from the payload.
@@ -70,96 +70,149 @@ function team(name) {
   return link
 }
 
-function latestProgress(member, openProgress) {
+function progressLink(member, openProgress) {
   const report = member.progress
-  if (!report) return '—'
-  const context = [report.task, report.where].filter(Boolean).join(' · ')
   const link = button(report.content ?? 'Open report', () => openProgress(member, report.messageId))
-  link.title = 'Open original progress report'
-  return el(
-    'div',
-    'member-progress',
-    ...(context ? [small(context)] : []),
-    link,
-    el(
-      'div',
-      'row',
-      boardTime(report.reportedAt),
-      button('History', () => openProgress(member)),
-    ),
-  )
+  link.setAttribute('aria-label', 'Open original progress report for ' + member.id)
+  return link
+}
+
+function memberDetails(m, openProgress) {
+  const card = el('div', 'member-details', el('strong', '', m.identity))
+  card.popover = 'auto'
+  const fields = el('dl', '')
+  const field = (label, ...values) => fields.append(el('dt', '', label), el('dd', '', ...values))
+  field('State', m.phase + ' · ' + m.pending + ' pending')
+  if (m.busySince) field('Since', boardTime(m.busySince))
+  if (m.activity) field('Activity', [m.activity.kind, m.activity.name].filter(Boolean).join(' · '))
+  if (m.harness) field('Harness', [m.harness, m.harnessType].filter(Boolean).join(' · '))
+  if (m.backend) field('Backend', m.backend)
+  if (m.model) field('Model', m.model)
+  for (const c of m.conditions) {
+    const condition = el('div', '', [c.status, c.reason, c.message].filter(Boolean).join(' · '))
+    condition.append(el('small', '', 'Changed ', boardTime(c.lastTransitionTime)))
+    if (c.lastProbeTime) condition.append(el('small', '', 'Checked ', boardTime(c.lastProbeTime)))
+    field(c.type, condition)
+  }
+  field('Joined', boardTime(m.joinedAt))
+  field('Last delivery', boardTime(m.lastDeliveryAt))
+  field('Last activity', boardTime(m.lastActivityAt))
+  field('Last reminder', boardTime(m.lastReminderAt))
+  card.append(fields)
+  const report = m.progress
+  if (report) {
+    const progress = el('div', 'member-progress', el('strong', '', 'Latest progress'))
+    const context = [report.task, report.where].filter(Boolean).join(' · ')
+    if (context) progress.append(small(context))
+    progress.append(
+      progressLink(m, openProgress),
+      el(
+        'div',
+        'row',
+        boardTime(report.reportedAt),
+        button('History', () => openProgress(m)),
+      ),
+    )
+    card.append(progress)
+  }
+  return card
+}
+
+// Keep the roster visible beside the card when there's room. The top layer escapes panel scrolling.
+function placeCard(row, card) {
+  const r = row.getBoundingClientRect()
+  const panel = row.parentElement.getBoundingClientRect()
+  if (r.bottom < Math.max(panel.top, 0) || r.top > Math.min(panel.bottom, innerHeight))
+    return card.hidePopover()
+  const space = innerWidth - r.right - 8
+  const beside = space >= 340
+  const below = innerHeight - r.bottom
+  card.style.width = Math.min(420, beside ? space : innerWidth - 16) + 'px'
+  card.style.left = (beside ? r.right : Math.min(r.left, innerWidth - card.offsetWidth - 8)) + 'px'
+  card.style.maxHeight = (beside ? innerHeight - 16 : Math.max(r.top, below) - 8) + 'px'
+  card.style.top =
+    (beside
+      ? Math.max(8, Math.min(r.top, innerHeight - card.offsetHeight - 8))
+      : below >= r.top
+        ? r.bottom
+        : r.top - card.offsetHeight) + 'px'
+}
+
+function repositionMember() {
+  const card = $('.member-details:popover-open')
+  if (card) placeCard(card.parentElement, card)
+}
+window.addEventListener('resize', repositionMember)
+window.addEventListener('scroll', repositionMember)
+
+function memberRow(board, m, openTime, openProgress) {
+  const name = button(m.id, () => openTime(board.multi ? m : board, '', m.id))
+  const address = el('div', 'member-address', ...(board.multi ? [team(m.playbook)] : []), name)
+  const state = el('span', 'badge ' + (m.phase === 'idle' ? 'quiet' : ''), m.phase)
+  if (m.pending) state.append(' · ' + m.pending + ' pending')
+  const preview = m.progress ? progressLink(m, openProgress) : small('—')
+  const card = memberDetails(m, openProgress)
+  const more = el('button', 'member-more', '···')
+  more.popoverTargetElement = card
+  more.setAttribute('aria-label', 'Details for ' + m.identity)
+  const row = el('div', 'member-row', address, state, preview, more, card)
+  row.dataset.member = m.identity
+  let timer
+  card.onbeforetoggle = () => clearTimeout(timer)
+  card.ontoggle = () => {
+    if (card.matches(':popover-open')) placeCard(row, card)
+  }
+  row.onpointerenter = (e) => {
+    if (e.pointerType === 'mouse')
+      timer = setTimeout(() => {
+        if (row.isConnected && !$('.member-details:popover-open')) card.showPopover()
+      }, 180)
+  }
+  row.onpointerleave = (e) => {
+    clearTimeout(timer)
+    if (e.pointerType === 'mouse' && !row.matches(':focus-within')) card.hidePopover()
+  }
+  row.addEventListener('focusin', (e) => {
+    if (e.target.matches(':focus-visible') && e.target !== more) card.showPopover()
+  })
+  row.addEventListener('focusout', (e) => {
+    if (!row.contains(e.relatedTarget)) card.hidePopover()
+  })
+  return row
+}
+
+// Live updates rebuild the Board. Follow the same member across reordering and multi-Board views.
+export function rememberMember() {
+  const card = $('.member-details:popover-open')
+  if (!card) return
+  const row = card.parentElement
+  const focus = row.contains(document.activeElement) ? document.activeElement : undefined
+  const scroll = card.scrollTop
+  const listScroll = row.parentElement.scrollTop
+  return () => {
+    const next = $('.member-row[data-member="' + CSS.escape(row.dataset.member) + '"]')
+    if (!next) return
+    next.parentElement.scrollTop = listScroll
+    const details = next.querySelector('.member-details')
+    details.showPopover()
+    placeCard(next, details)
+    details.scrollTop = scroll
+    if (focus) {
+      const target = [...next.querySelectorAll('button')].find(
+        (b) => b.className === focus.className && b.textContent === focus.textContent,
+      )
+      target?.focus({ preventScroll: true })
+    }
+  }
 }
 
 // @spec A Board spans activations. Filtering or exporting messages leaves members and open goals intact.
 // @link docs/observation.md#查看-board
 export function current({ board, path, read, controls, openTime, openProgress, conversation }) {
-  const members = el('section', 'panel', el('h2', '', 'Members · ' + board.members.length))
-  members.append(
-    board.members.length
-      ? table(
-          [
-            'Member',
-            'Harness / Backend / Model',
-            'State',
-            'Latest progress',
-            'Conditions',
-            'Joined / Last delivery',
-            'Active / Reminder',
-          ],
-          board.members.map((m) => [
-            board.multi
-              ? el(
-                  'div',
-                  'row member-address',
-                  team(m.playbook),
-                  button(m.role + '/' + m.name, () => openTime(m, '', m.id)),
-                )
-              : el(
-                  'div',
-                  '',
-                  button(m.id, () => openTime(board, '', m.id)),
-                  el('br', ''),
-                  small(m.identity),
-                ),
-            el(
-              'div',
-              '',
-              m.harness ?? '—',
-              el('br', ''),
-              small([m.harnessType, m.backend, m.model].filter(Boolean).join(' · ')),
-            ),
-            el(
-              'div',
-              '',
-              el(
-                'span',
-                'badge ' + (m.phase === 'idle' ? 'quiet' : ''),
-                m.phase + (m.pending ? ' · ' + m.pending + ' pending' : ''),
-              ),
-              ...(m.busySince ? [el('div', '', small('Since ' + boardTime(m.busySince)))] : []),
-              ...(m.activity
-                ? [el('div', '', [m.activity.kind, m.activity.name].filter(Boolean).join(' · '))]
-                : []),
-            ),
-            latestProgress(m, openProgress),
-            el(
-              'div',
-              '',
-              ...m.conditions.map((c) => {
-                const line = el('div', '', c.type + ' ' + c.status)
-                line.title = [c.reason, c.message, 'Changed ' + boardTime(c.lastTransitionTime)]
-                  .filter(Boolean)
-                  .join(' · ')
-                if (c.lastProbeTime) line.append(' ', small('Checked ' + boardTime(c.lastProbeTime)))
-                return line
-              }),
-            ),
-            el('div', '', boardTime(m.joinedAt), el('br', ''), small(boardTime(m.lastDeliveryAt))),
-            el('div', '', boardTime(m.lastActivityAt), el('br', ''), small(boardTime(m.lastReminderAt))),
-          ]),
-        )
-      : small('No members.'),
-  )
+  const members = el('section', 'panel members', el('h2', '', 'Members · ' + board.members.length))
+  members.onscroll = repositionMember
+  for (const m of board.members) members.append(memberRow(board, m, openTime, openProgress))
+  if (!board.members.length) members.append(small('No members.'))
   const goals = el('section', 'panel', el('h2', '', 'Goals · ' + board.goals.length))
   if (!board.goals.length) goals.append(small('No open goals.'))
   else
